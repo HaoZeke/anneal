@@ -12,7 +12,7 @@ The earlier harness rows stay in `seeds.csv` and `results.csv`. Their
 revisions are not reachable from a pushed branch, so they are not the
 printed counts. The section after the table sets them out as unverified.
 They also remain on `origin/fix/sc-shelf-waypoint` and
-`origin/record/bench-sc-h2h-n12`.
+`refs/audit/record/bench-sc-h2h-n12`.
 
 | System | Arm | Code revision | Hits | Calls median | Fisher p | Mann-Whitney p calls |
 |---|---|---|---|---|---|---|
