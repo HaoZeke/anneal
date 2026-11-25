@@ -290,9 +290,8 @@ jobs:
       # the alias table names that cannot be fetched fails here. The audit
       # exits 2 when the checkout is shallow or an alias target is absent,
       # and exits 1 on drift or an unresolved revision with no reason.
-      # Record branches are fetched only with --fetch-records, into
-      # refs/audit/record/fetched. refs/audit/record/gmin-184 is a ref,
-      # and that one is fetched by its name.
+      # Audit record refs (refs/audit/record/*) are fetched only with
+      # --fetch-records, each by its full name.
       - name: Paper audit
         if: ${{ !cancelled() }}
         run: |
