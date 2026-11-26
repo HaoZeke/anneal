@@ -8802,9 +8802,11 @@ def record_ref_checks(audit: Audit) -> None:
 # The record/<name> branches are gone from origin, so a record is cited by its
 # full audit ref. The prefix group tells refs/audit/record/<name> from a branch
 # form: record/<name>, <remote>/record/<name>, refs/heads/record/<name> or
-# refs/remotes/<remote>/record/<name>. A path such as paper/data/record/<name>
-# is not a ref.
-_RECORD_CITATION = re.compile(r"(?<![A-Za-z0-9_.-])((?:[A-Za-z0-9_.-]+/)*)record/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
+# refs/remotes/<remote>/record/<name>. A remote may contain a slash, and a
+# record name may too. A path such as paper/data/record/<name> is not a ref.
+# The lookbehind keeps a URL, an absolute path and a $VAR path out.
+_RECORD_CITATION = re.compile(r"(?<![A-Za-z0-9_./$-])((?:[A-Za-z0-9_.-]+/)*)record/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
+_RECORD_NAME_PART = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
 # Test inputs and vendored trees may hold the branch form on purpose.
 _RECORD_CITATION_EXEMPT = ("pytest/", "tests/", "vendor/")
 # Audit record refs cited only as where removed rows are kept. Printed numbers
@@ -8832,13 +8834,27 @@ def record_citation_sources() -> list[str]:
     return paths
 
 
+@functools.cache
+def _tracked_root_entries() -> frozenset[str]:
+    """File and directory names tracked at the repo root of HEAD."""
+    out = git("ls-tree", "--name-only", "HEAD")
+    return frozenset(line for line in out.stdout.splitlines() if line)
+
+
+@functools.cache
+def _tracked_record_dirs() -> frozenset[str]:
+    """Tracked directories under record/, as record/<name> paths."""
+    out = git("ls-tree", "-d", "-r", "--name-only", "HEAD", "record")
+    return frozenset(line for line in out.stdout.splitlines() if line.startswith("record/"))
+
+
 def _record_branch_prefix(prefix: str) -> bool:
     """True when prefix names a branch, not a path in this tree.
 
     Branch forms are an empty prefix, one remote segment such as upstream/,
-    refs/heads/ and refs/remotes/<remote>/. A remote segment is a branch
-    prefix only when that name is not a file or directory at the repo root,
-    so paper/record/<name> stays a path.
+    refs/heads/ and refs/remotes/<remote>/. A remote may contain a slash.
+    A remote segment is a branch prefix only when that name is not tracked
+    at the repo root, so paper/record/<name> stays a path.
     """
     if prefix == "":
         return True
@@ -8846,30 +8862,53 @@ def _record_branch_prefix(prefix: str) -> bool:
         return True
     if prefix.startswith("refs/remotes/") and prefix.endswith("/"):
         remote = prefix[len("refs/remotes/"):-1]
-        return bool(remote) and "/" not in remote and ".." not in remote
+        return bool(remote) and ".." not in remote
     if prefix.count("/") == 1 and not prefix.startswith("refs/"):
-        return not (ROOT / prefix[:-1]).exists()
+        return prefix[:-1] not in _tracked_root_entries()
     return False
+
+
+def _full_record_name(line: str, end: int, name: str) -> tuple[str, int]:
+    """Keep later name segments when they are not a path under a tracked record directory."""
+    while end < len(line) and line[end] == "/":
+        if f"record/{name}" in _tracked_record_dirs():
+            break
+        part = _RECORD_NAME_PART.match(line, end + 1)
+        if part is None:
+            break
+        name = f"{name}/{part.group(0)}"
+        end = part.end()
+    return name, end
+
+
+def _drop_break_hints(text: str, doubled: bool) -> str:
+    """Drop TeX break hints. A Python string writes the backslash twice."""
+    mark = r"\\+allowbreak(\{\})?\s*" if doubled else r"\\allowbreak(\{\})?\s*"
+    text = re.sub(mark, "", text)
+    return re.sub(r"\\+_", "_", text) if doubled else text.replace("\\_", "_")
 
 
 def record_citations(path: str, text: str) -> list[tuple[int, str, bool]]:
     """Each record cited in text, as (line, citation, is the audit ref form).
 
-    TeX break hints between the parts of a ref are dropped first. A bare
-    record/<name>/ that names a directory of this tree is a path and is skipped.
+    TeX break hints between the parts of a ref are dropped first, including
+    the doubled backslash of a Python string. A bare record/<name>/ that names
+    a tracked directory of this tree is a path and is skipped.
     """
-    if path.endswith(".tex"):
-        text = re.sub(r"\\allowbreak(\{\})?\s*", "", text).replace("\\_", "_")
+    if path.endswith((".tex", ".py")):
+        text = _drop_break_hints(text, path.endswith(".py"))
     out = []
     for number, line in enumerate(text.splitlines(), 1):
         for match in _RECORD_CITATION.finditer(line):
             prefix, name = match.groups()
+            name, end = _full_record_name(line, match.end(), name)
             if prefix == "refs/audit/":
                 out.append((number, f"refs/audit/record/{name}", True))
             elif _record_branch_prefix(prefix):
-                if not prefix and line[match.end():].startswith("/") and (ROOT / "record" / name).is_dir():
+                if (not prefix and end < len(line) and line[end] == "/"
+                        and f"record/{name}" in _tracked_record_dirs()):
                     continue
-                out.append((number, match.group(0), False))
+                out.append((number, line[match.start():end], False))
     return out
 
 
@@ -8911,7 +8950,7 @@ def audit_bench_ref_name(ref: str) -> bool:
     """True when ref is the full name refs/audit/bench/<name>."""
     if _AUDIT_BENCH_REF_NAME.fullmatch(ref) is None:
         return False
-    if ".." in ref or ref.endswith(".") or ref.endswith(".lock"):
+    if ".." in ref or ref.endswith((".", ".lock")):
         return False
     return git("check-ref-format", ref).returncode == 0
 

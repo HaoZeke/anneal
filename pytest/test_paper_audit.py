@@ -4119,6 +4119,56 @@ def test_record_citation_sources_cover_scripts_and_docs():
     assert any(path.startswith("docs/") and path.endswith(".org") for path in sources)
 
 
+@pytest.mark.parametrize("text", [
+    "see https://zenodo.org/record/1234567 in the deposit\n",
+    "see /tmp/record/foo on disk\n",
+    "see $TMPDIR/record/foo on disk\n",
+])
+def test_a_url_or_shell_record_path_is_not_a_citation(tmp_path, monkeypatch, text):
+    path = tmp_path / "README.md"
+    path.write_text(text)
+    assert audit_mod.record_citations(str(path), text) == []
+    path.write_text(text + "see refs/audit/record/g3-funnel\n")
+    assert citation_drifts(monkeypatch, [str(path)]) == set()
+
+
+def test_a_python_source_allowbreak_cites_the_audit_record():
+    outside = "paper/jctc/scripts/outside_table.py"
+    morse = "paper/jctc/scripts/morse_g1_table.py"
+    assert (103, "refs/audit/record/outside-perf3-r2", True) in audit_mod.record_citations(
+        outside, (ROOT / outside).read_text())
+    assert (123, "refs/audit/record/g1-develop-stock", True) in audit_mod.record_citations(
+        morse, (ROOT / morse).read_text())
+
+
+def test_an_untracked_root_directory_does_not_hide_a_record_cite(tmp_path, monkeypatch):
+    name = "zz-untracked-record-prefix"
+    directory = ROOT / name
+    assert not directory.exists()
+    directory.mkdir()
+    try:
+        citation = f"{name}/record/g3-funnel"
+        path = tmp_path / "README.md"
+        path.write_text(f"rows on {citation}.\n")
+        assert audit_mod.record_citations(str(path), path.read_text()) == [(1, citation, False)]
+        assert citation_drifts(monkeypatch, [str(path)]) == {
+            (f"{path}:1", "a record is cited by its refs/audit/record ref", citation)}
+    finally:
+        directory.rmdir()
+
+
+@pytest.mark.parametrize("citation", [
+    "refs/remotes/my/fork/record/g3-funnel",
+    "record/nest/child",
+])
+def test_a_slashed_remote_and_a_nested_record_name_are_citations(tmp_path, monkeypatch, citation):
+    path = tmp_path / "README.md"
+    path.write_text(f"rows on {citation}.\n")
+    assert audit_mod.record_citations(str(path), path.read_text()) == [(1, citation, False)]
+    assert citation_drifts(monkeypatch, [str(path)]) == {
+        (f"{path}:1", "a record is cited by its refs/audit/record ref", citation)}
+
+
 def test_a_record_directory_path_is_not_a_citation(tmp_path, monkeypatch):
     path = tmp_path / "README.md"
     path.write_text("bash record/gmin-184/enter.sh and paper/jctc/data/record/foo/rows.csv\n"
