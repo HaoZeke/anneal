@@ -88,10 +88,11 @@ ALIASES = "bench/revision-aliases.csv"
 REVISION_MAP = "bench/unreachable-revisions.csv"
 # Remote branches the alias table cites, plus develop. A missing one means
 # the clone cannot answer the revision checks, so the audit stops.
+# A refs/audit/bench/<name> entry is that ref, fetched by its full name.
 AUDIT_REMOTE_BRANCHES = (
     "develop",
-    "bench/crest-gaps",
-    "bench/gmin-sc3",
+    "refs/audit/bench/crest-gaps",
+    "refs/audit/bench/gmin-sc3",
     "fix/gmin-sc",
     "fix/gmin-sc2",
 )
@@ -99,8 +100,8 @@ AUDIT_REMOTE_BRANCHES = (
 # They join the remote closure when the ref is present. A missing one does
 # not make the clone unauditable: the branch may have been deleted after merge.
 AUDIT_OPTIONAL_REMOTES = (
-    "bench/cov-floor2",
-    "bench/ptcu-gupta",
+    "refs/audit/bench/cov-floor2",
+    "refs/audit/bench/ptcu-gupta",
     "fix/conf-miss4",
     "fix/morse-gmin",
     "fix/sc-portfolio",
@@ -114,7 +115,7 @@ def audit_remote_refs() -> list[str]:
 
     The revision index and the tests that need a pushed commit both read this
     list, so a tip a test picks is one the audit knows."""
-    return [f"refs/remotes/origin/{branch}" for branch in (*AUDIT_REMOTE_BRANCHES, *AUDIT_OPTIONAL_REMOTES)]
+    return [remote_audit_ref(branch) for branch in (*AUDIT_REMOTE_BRANCHES, *AUDIT_OPTIONAL_REMOTES)]
 
 
 # Audit record refs on origin whose commits printed numbers may rest on.
@@ -5495,6 +5496,17 @@ def git_bytes(*args: str, stdin: bytes = b"", env: dict[str, str] | None = None)
     return subprocess.run(["git", *args], cwd=ROOT, input=stdin, capture_output=True, check=False, env=env).stdout
 
 
+def remote_audit_ref(branch: str) -> str:
+    """The ref git reads for a configured remote name.
+
+    ``refs/audit/bench/<name>`` and ``refs/audit/record/<name>`` are already
+    full ref names. Any other name is a branch on origin.
+    """
+    if branch.startswith(("refs/audit/bench/", "refs/audit/record/")):
+        return branch
+    return f"refs/remotes/origin/{branch}"
+
+
 class RevisionIndex:
     """The revision lookups of one audit, from a fixed number of git calls.
 
@@ -5511,7 +5523,7 @@ class RevisionIndex:
         asked = sorted({n for n in names + tips + patched if n})
         out = git("cat-file", "--batch-check", stdin="".join(f"{n}^{{commit}}\n" for n in asked)).stdout.splitlines()
         remote_refs = [
-            f"refs/remotes/origin/{branch}"
+            remote_audit_ref(branch)
             for branch in (*AUDIT_REMOTE_BRANCHES, *AUDIT_OPTIONAL_REMOTES)
         ]
         audited_refs = ["HEAD", *(ref for ref in remote_refs
@@ -5743,9 +5755,10 @@ def unauditable() -> list[str]:
     if not release_tag_available(tag):
         problems.append(f"the release tag {tag} is neither local nor advertised by origin")
     for branch in AUDIT_REMOTE_BRANCHES:
-        remote_ref = f"refs/remotes/origin/{branch}"
+        remote_ref = remote_audit_ref(branch)
         if git("show-ref", "--verify", "--quiet", remote_ref).returncode != 0:
-            problems.append(f"the remote ref origin/{branch} is not present; fetch {branch} from origin")
+            shown = branch if branch.startswith("refs/") else f"origin/{branch}"
+            problems.append(f"the remote ref {shown} is not present; fetch {branch} from origin")
     wanted = [(row[c], row["branch"] if c == "branch_revision" else "develop")
               for row in alias_table() for c in ("pushed_revision", "branch_revision") if row[c]]
     out = git("cat-file", "--batch-check", stdin="".join(f"{rev}^{{commit}}\n" for rev, _ in wanted)).stdout.splitlines()
@@ -8762,12 +8775,18 @@ def _verified_record_ref_tips() -> dict[str, str]:
 
 
 def _commit_on_audit_ref(branch: str, commit: str) -> bool:
-    """True when commit is an ancestor of the verified audit ref for a record ref, or of origin/<branch>."""
+    """True when commit is an ancestor of the verified audit ref, or of origin/<branch>."""
     if branch.startswith(("record/", "refs/audit/record/")):
         ref = branch if branch.startswith("refs/audit/record/") else f"refs/audit/{branch}"
         tip = _verified_record_ref_tips().get(ref)
         return bool(tip) and git("merge-base", "--is-ancestor", commit, tip).returncode == 0
-    return git("merge-base", "--is-ancestor", commit, f"refs/remotes/origin/{branch}").returncode == 0
+    if branch.startswith("refs/audit/bench/"):
+        return git("merge-base", "--is-ancestor", commit, branch).returncode == 0
+    if branch.startswith("bench/"):
+        mirror = f"refs/audit/{branch}"
+        if git("show-ref", "--verify", "--quiet", mirror).returncode == 0:
+            return git("merge-base", "--is-ancestor", commit, mirror).returncode == 0
+    return git("merge-base", "--is-ancestor", commit, remote_audit_ref(branch)).returncode == 0
 
 
 def _verified_record_refs() -> tuple[str, ...]:
@@ -8882,6 +8901,85 @@ def record_citation_checks(audit: Audit) -> None:
                 audit.record(citation in registered, where, f"the cited record ref has a {RECORD_REFS} row",
                              citation, "registered" if citation in registered else "not registered")
     audit.record(cited > 0, "paper", "the record citations are found", cited, "at least one")
+
+
+_AUDIT_BENCH_REF_NAME = re.compile(r"refs/audit/bench/[A-Za-z0-9][A-Za-z0-9._-]*")
+_BENCH_CITATION = re.compile(r"(?<![A-Za-z0-9_.-])((?:[A-Za-z0-9_.-]+/)*)bench/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
+
+
+def audit_bench_ref_name(ref: str) -> bool:
+    """True when ref is the full name refs/audit/bench/<name>."""
+    if _AUDIT_BENCH_REF_NAME.fullmatch(ref) is None:
+        return False
+    if ".." in ref or ref.endswith(".") or ref.endswith(".lock"):
+        return False
+    return git("check-ref-format", ref).returncode == 0
+
+
+@functools.cache
+def origin_audit_bench_refs() -> dict[str, str]:
+    """The refs/audit/bench/* refs on origin, by full name. Empty when origin cannot be reached."""
+    out = git("ls-remote", "origin", "refs/audit/bench/*")
+    if out.returncode != 0:
+        return {}
+    return {ref: sha for sha, ref in (line.split("\t") for line in out.stdout.splitlines())}
+
+
+def audit_bench_mirror_names() -> set[str]:
+    """Names with a refs/audit/bench/<name> ref on origin, or locally when not fetching."""
+    if _FETCH_RECORDS:
+        return {ref.removeprefix("refs/audit/bench/") for ref in origin_audit_bench_refs()}
+    listed = git("for-each-ref", "--format=%(refname)", "refs/audit/bench").stdout.split()
+    return {ref.removeprefix("refs/audit/bench/") for ref in listed}
+
+
+def fetch_audit_bench_refs() -> None:
+    """Fetch each configured refs/audit/bench/<name> ref by its full name."""
+    if not _FETCH_RECORDS:
+        return
+    for branch in (*AUDIT_REMOTE_BRANCHES, *AUDIT_OPTIONAL_REMOTES):
+        if audit_bench_ref_name(branch):
+            git("fetch", "--quiet", "--no-tags", "origin", f"{branch}:{branch}")
+
+
+def bench_citations(path: str, text: str) -> list[tuple[int, str, bool, str]]:
+    """Each bench ref cited in text, as (line, citation, is the audit ref form, name).
+
+    A bench/<name>/ path is not a ref. TeX break hints are dropped first.
+    """
+    if path.endswith(".tex"):
+        text = re.sub(r"\\allowbreak(\{\})?\s*", "", text).replace("\\_", "_")
+    out = []
+    for number, line in enumerate(text.splitlines(), 1):
+        for match in _BENCH_CITATION.finditer(line):
+            prefix, name = match.groups()
+            if line[match.end():].startswith("/"):
+                continue
+            if prefix == "refs/audit/" or prefix.endswith("/refs/audit/"):
+                out.append((number, f"refs/audit/bench/{name}", True, name))
+            elif _record_branch_prefix(prefix):
+                out.append((number, match.group(0), False, name))
+    return out
+
+
+def bench_citation_checks(audit: Audit) -> None:
+    """A bare bench/<name> cite fails when origin has refs/audit/bench/<name>."""
+    mirrors = audit_bench_mirror_names()
+    for path in record_citation_sources():
+        try:
+            text = audit.text(path)
+        except (OSError, UnicodeDecodeError):
+            continue
+        for number, citation, audit_form, name in bench_citations(path, text):
+            if name not in mirrors and not audit_form:
+                continue
+            where = f"{path}:{number}"
+            if not audit_form:
+                audit.record(False, where, "a bench is cited by its refs/audit/bench ref", citation,
+                             f"refs/audit/bench/{name}")
+            else:
+                audit.record(name in mirrors, where, "the cited bench ref is an audit ref",
+                             citation, "present" if name in mirrors else "absent")
 
 
 @functools.cache
@@ -9671,6 +9769,7 @@ def _ratio_arms(label: str, labels: dict[str, str]) -> tuple[str | None, str | N
 
 
 def run(report: bool = False, write_map: bool = False, pre_submission: bool = False) -> int:
+    fetch_audit_bench_refs()
     problems = unauditable()
     if problems:
         for problem in problems:
@@ -9681,7 +9780,8 @@ def run(report: bool = False, write_map: bool = False, pre_submission: bool = Fa
         paired_statistics, manuscript_gmin, withdrawn_benchmarks,
         supporting_information, release, paper_0120,
         gad_published, openconf, conf_miss4, head_to_head, sc96_78_howto, stale_claims,
-        tip4p_panel, covalent_panels, covalent_gfn2, printed_harnesses, record_citation_checks, ase_gofee,
+        tip4p_panel, covalent_panels, covalent_gfn2, printed_harnesses, record_citation_checks,
+        bench_citation_checks, ase_gofee,
         lj_large, bench_prose, manuscript_ase, manuscript_knockouts,
         manuscript_priors, panel_references, generated_tables,
         supporting_numbers, manuscript_new, manuscript_followups, cover_letter,
@@ -9736,13 +9836,14 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--pre-submission", action="store_true",
                         help="fail while any [RERUN: item N] tag or [TODO: Gn] marker remains")
     parser.add_argument("--fetch-records", action="store_true",
-                        help="fetch refs/audit/record/* from origin by name")
+                        help="fetch refs/audit/record/* and refs/audit/bench/* from origin by name")
     args = parser.parse_args(argv)
     global _FETCH_RECORDS
     _FETCH_RECORDS = args.fetch_records
     _record_ref_status.cache_clear()
     origin_audit_record_refs.cache_clear()
     origin_bench_record_heads.cache_clear()
+    origin_audit_bench_refs.cache_clear()
     return run(args.report, args.write_revision_map, args.pre_submission)
 
 

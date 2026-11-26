@@ -21,7 +21,7 @@ the `HEAD^{tree}` field printed by the binary; neither `work/` nor `logs/` is
 committed).
 
 - Arm A (`bc16d35cf13e71c2edaf343b80fd8c41368631d4`) is in the public
-  repository (`Merge pull request #74 from HaoZeke/bench/land1`).
+  repository on `refs/audit/bench/land1` (merge of pull request #74).
 - Arm B (`e3f617afaea225941feb36511fa79a481bd92048`) is not in the public
   repository, and no tree SHA or run log is stored in `rows.csv` or the
   repository. The candidate published branch is `origin/fix/no-motif-soap` at

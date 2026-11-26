@@ -102,8 +102,8 @@ in `bench/openconf-h2h/conf-fix4` was
 
 ## asv
 
-`asv run --python=same --bench Smoke` passes in `bench/paper-0120`,
-`bench/gmin-h2h`, `bench/morse-gmin` and `bench/metal-cluster-h2h`. The
+`asv run --python=same --bench Smoke` passes in `bench/paper-0120/`,
+`bench/gmin-h2h/`, `bench/morse-gmin/` and `bench/metal-cluster-h2h/`. The
 `paper_0120` smoke checks that each example's own budget equals
 `PAPER_BUDGETS` for every panel system but LJ103, which the release
 example lacks.

@@ -406,12 +406,12 @@ def test_an_advertised_release_tag_need_not_be_fetched(monkeypatch):
     [
         ("fix/morse-gmin", "0ef6ba4e39e7a8f2812b75a8e02fcd75a12e19e2"),
         ("fix/sc-portfolio", "17210f1b11c25e1c2031cdb33c4f1cccfb7cc807"),
-        ("bench/ptcu-gupta", "55fde657c867f1220a2b6a9792338c67421ebd68"),
+        ("refs/audit/bench/ptcu-gupta", "55fde657c867f1220a2b6a9792338c67421ebd68"),
     ],
 )
 def test_optional_remote_branches_join_the_remote_closure(branch, revision):
     assert branch in audit_mod.AUDIT_OPTIONAL_REMOTES
-    ref = f"refs/remotes/origin/{branch}"
+    ref = audit_mod.remote_audit_ref(branch)
     if git("show-ref", "--verify", "--quiet", ref).returncode != 0:
         pytest.skip(f"optional remote {ref} is not fetched in this clone")
     index = audit_mod.RevisionIndex((revision,), (), (), ())
@@ -1706,6 +1706,11 @@ def remote_layout(path, *branches):
         env["GIT_COMMITTER_DATE"] = env["GIT_AUTHOR_DATE"] = f"@{1_000_000 + 100 * number} +0000"
         tips[branch] = run("commit-tree", tree, "-m", f"tip of {branch} {number}")
         run("update-ref", f"refs/remotes/origin/{branch}", tips[branch])
+        # The audit reads refs/audit/bench/<name>, not the origin branch.
+        if branch.startswith("bench/"):
+            audit_ref = f"refs/audit/bench/{branch.removeprefix('bench/')}"
+            if audit_ref in audit_mod.audit_remote_refs():
+                run("update-ref", audit_ref, tips[branch])
     return tips
 
 
@@ -3800,7 +3805,7 @@ def committed_record_rows():
 @pytest.mark.parametrize("revision", [SIDE_COMMIT, "b7e90ce985ff"])
 def test_a_revision_on_no_registered_record_ref_is_flagged(revision):
     # e3ed7dad is on refs/audit/record/bench-sc-h2h-n12, which is not registered;
-    # b7e90ce9 is only on origin/bench/cov-floor2, which is not a record ref.
+    # b7e90ce9 is the tip of refs/audit/bench/cov-floor2, which is not a record ref.
     need_origin()
     assert audit_mod.commit_of(revision)
     assert not audit_mod.harness_reachable(revision)
@@ -4065,6 +4070,45 @@ def test_an_audit_ref_citation_needs_a_registry_row(tmp_path, monkeypatch):
     label = "the cited record ref has a " + audit_mod.RECORD_REFS + " row"
     assert citation_drifts(monkeypatch, [str(path)]) == {
         (f"{path}:1", label, "refs/audit/record/g3-funnel")}
+
+
+@pytest.mark.parametrize("citation", [
+    "bench/crest-gaps",
+    "origin/bench/crest-gaps",
+    "upstream/bench/crest-gaps",
+    "refs/heads/bench/crest-gaps",
+    "refs/remotes/origin/bench/crest-gaps",
+])
+def test_a_bare_bench_cite_with_an_audit_mirror_fails(tmp_path, monkeypatch, citation):
+    mirrors = {"refs/audit/bench/crest-gaps": "1729bb1c37d9485f80500fbb617075765ff6db8e"}
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
+    monkeypatch.setattr(audit_mod, "origin_audit_bench_refs", lambda: mirrors)
+    path = tmp_path / "README.md"
+    path.write_text(f"rows on `{citation}`.\n")
+    monkeypatch.setattr(audit_mod, "record_citation_sources", lambda: [str(path)])
+    audit = audit_mod.Audit()
+    audit_mod.bench_citation_checks(audit)
+    assert {(r[1], r[2], r[3]) for r in audit.drifts()} == {
+        (f"{path}:1", "a bench is cited by its refs/audit/bench ref", citation)}
+
+
+def test_an_audit_bench_ref_cite_passes_and_a_name_without_a_mirror_does_not_fail(tmp_path, monkeypatch):
+    mirrors = {"refs/audit/bench/crest-gaps": "1729bb1c37d9485f80500fbb617075765ff6db8e"}
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
+    monkeypatch.setattr(audit_mod, "origin_audit_bench_refs", lambda: mirrors)
+    path = tmp_path / "README.md"
+    path.write_text("see `refs/audit/bench/crest-gaps` and `bench/no-such` and bench/crest-gaps/rows.csv\n")
+    monkeypatch.setattr(audit_mod, "record_citation_sources", lambda: [str(path)])
+    audit = audit_mod.Audit()
+    audit_mod.bench_citation_checks(audit)
+    assert audit.drifts() == []
+
+
+def test_mirrored_bench_cites_use_audit_refs():
+    need_origin()
+    audit = audit_mod.Audit()
+    audit_mod.bench_citation_checks(audit)
+    assert audit.drifts() == []
 
 
 def test_record_citation_sources_cover_scripts_and_docs():
@@ -4845,8 +4889,8 @@ def test_a_merged_branch_that_no_alias_names_is_not_required(monkeypatch, tmp_pa
     run_git("init", "--quiet")
     root = commit("root")
     run_git("tag", "v0.0.1")
-    for branch in ("develop", "bench/crest-gaps", "bench/gmin-sc3", "fix/gmin-sc", "fix/gmin-sc2"):
-        run_git("update-ref", f"refs/remotes/origin/{branch}", root)
+    for branch in audit_mod.AUDIT_REMOTE_BRANCHES:
+        run_git("update-ref", audit_mod.remote_audit_ref(branch), root)
     run_git("checkout", "--quiet", "--detach")
     optional = commit("tip kept by an optional remote")
     run_git("checkout", "--quiet", "--detach", root)
@@ -4855,7 +4899,8 @@ def test_a_merged_branch_that_no_alias_names_is_not_required(monkeypatch, tmp_pa
     run_git("update-ref", "refs/remotes/origin/topic/unnamed", unnamed)
 
     monkeypatch.setattr(audit_mod, "ROOT", repo)
-    optional_ref = "refs/remotes/origin/bench/cov-floor2"
+    optional_ref = audit_mod.remote_audit_ref(
+        next(branch for branch in audit_mod.AUDIT_OPTIONAL_REMOTES if branch.endswith("cov-floor2")))
 
     def index():
         return audit_mod.RevisionIndex((root, optional, unnamed), (), (), ())

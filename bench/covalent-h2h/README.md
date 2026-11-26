@@ -843,7 +843,7 @@ valid reference yet.
   was refused or failed its SCC. The
   rows were measured on `5351f272` (develop `eae26977` with the call
   floor and these systems, a local build head; `b4ddad0d` on
-  `bench/covalent-cov6b` has its tree) with untimed searches on the other
+  `refs/audit/bench/covalent-cov6b` has its tree) with untimed searches on the other
   cores. The example of this series ends seeds 2005 and 2007 at the same
   energies after the same 1e5 calls, and repeats seeds 2000 and 2001 over
   their first 5000 calls.
@@ -878,7 +878,7 @@ floor is 0.70 of the summed covalent radii and never below 0.90 Å:
 1.05 times that floor. The rule has no per-system constant, and an
 objective that names no elements keeps the single floor, so the pins do
 not change. `95aed412` is the floor on `c1c02d16`, pushed as `eac995e8`
-on `bench/cov-floor2`; this series carries the same change on this base.
+on `refs/audit/bench/cov-floor2`; this series carries the same change on this base.
 
 - It was gated against `c1c02d16` on seeds 2000-2011 of Si13 and C20 at
   1e5 calls, both arms in one untimed session with eight runs at a time
@@ -887,7 +887,7 @@ on `bench/cov-floor2`; this series carries the same change on this base.
   (p = 0.86). The Si10, C10 and C20 rows above are without it.
 - The same gate against develop `3c189e92` (`floor-gate/`, untimed,
   eight runs at a time), on this series as it was based on `3c189e92`
-  (`bench/cov-floor-develop`). Develop's example has no Si13 or C20, so
+  (`refs/audit/bench/cov-floor-develop`). Develop's example has no Si13 or C20, so
   the GFN2 arms are `98a69388`, develop with the series up to the Si13
   rows, and `a52726af`, with the floor (`floor-gate/gfn2.csv`), pushed
   as `51abe20f` and `c3566383` with the same trees. On C20 the two arms
