@@ -202,7 +202,7 @@ WHY_OLD = ("no origin branch, kit, bundle or mbox holds the commit; the manuscri
            "table scripts print no number of this row")
 WHY_SC = ("no origin branch, kit, bundle or mbox holds the anneal harness commit of these rerun rows, which stay "
           "in seeds.csv and results.csv; the manuscript, SI and figure and table scripts print no number of this row")
-WHY_E3 = ("origin/record/bench-sc-h2h-n12 holds the harness commit of these earlier rows and no row of "
+WHY_E3 = ("refs/audit/record/bench-sc-h2h-n12 holds the harness commit of these earlier rows and no row of "
           "record-refs.csv registers that branch; the rows stay in seeds.csv, and the manuscript, SI and figure "
           "and table scripts print no number of this row")
 UNVERIFIABLE = [
@@ -8206,6 +8206,69 @@ def _upstream_removed_lines(ref: str, base_ref: str | None, path: str) -> set[st
     return set(forked.stdout.splitlines(keepends=True)) - set(upstream.stdout.splitlines(keepends=True))
 
 
+def _registry_identity(line: str) -> tuple[str, str, str] | None:
+    """Name, sha and tree of a record-refs data row, for either ref form."""
+    raw = line.strip()
+    if not raw or raw.startswith("#"):
+        return None
+    bits = raw.split(",")
+    if len(bits) < 3:
+        return None
+    ref, sha, tree = bits[0].strip(), bits[1].strip(), bits[2].strip()
+    for prefix in ("refs/audit/record/", "record/"):
+        if ref.startswith(prefix):
+            name = ref[len(prefix):]
+            if name and "/" not in name:
+                return name, sha, tree
+    return None
+
+
+def _first_registry_line(old_lines: list[str], cur_lines: list[str]) -> int | None:
+    """The old record-refs data line the current file drops or rewrites.
+
+    Comment lines are not rows. A row whose name, sha and tree stay is the
+    same row when its ref gains the refs/audit/record prefix. Added rows are
+    allowed in any position.
+    """
+    cursor = 0
+    for index, old in enumerate(old_lines, start=1):
+        found = None
+        old_id = _registry_identity(old)
+        for pos in range(cursor, len(cur_lines)):
+            if cur_lines[pos] == old or (old_id is not None and old_id == _registry_identity(cur_lines[pos])):
+                found = pos
+                break
+        if found is None:
+            return index
+        cursor = found + 1
+    return None
+
+
+def _forgiven_registry_removals(base: str) -> set[str]:
+    """Removed record-refs lines that are comments or a same-row ref rename."""
+    diff = git("diff", "--unified=0", base, "HEAD", "--", RECORD_REFS).stdout.splitlines()
+    minus: list[str] = []
+    plus: list[str] = []
+    for line in diff:
+        if line.startswith(("diff ", "index ", "---", "+++", "@@")):
+            continue
+        if line.startswith("-"):
+            minus.append(line[1:])
+        elif line.startswith("+"):
+            plus.append(line[1:])
+    plus_ids = {ident for ident in (_registry_identity(line) for line in plus) if ident}
+    forgiven = set()
+    for line in minus:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            forgiven.add(line)
+            continue
+        ident = _registry_identity(line)
+        if ident is not None and ident in plus_ids:
+            forgiven.add(line)
+    return forgiven
+
+
 def _first_rewritten_line(old_lines: list[str], cur_lines: list[str], allowed_missing: set[str]) -> int | None:
     """The 1-based line of ``old_lines`` that ``cur_lines`` rewrites, or None when it extends them."""
     cursor = 0
@@ -8289,10 +8352,16 @@ def append_only_rows(audit: Audit) -> None:
                 compared_old = [line + "\n" for line in _kept_summary_fields(shown.stdout)]
                 compared_cur = [line + "\n" for line in _kept_summary_fields("".join(cur_lines))]
                 allowed = set()
+            elif path == RECORD_REFS:
+                compared_old = [line for line in old_lines if line.strip() and not line.lstrip().startswith("#")]
+                compared_cur = [line for line in cur_lines if line.strip() and not line.lstrip().startswith("#")]
             if len(compared_cur) < len(compared_old) - len(allowed.intersection(compared_old)):
                 rewritten.append(f"{ref}: truncated ({len(compared_cur)} < {len(compared_old)} lines)")
                 continue
-            idx = _first_rewritten_line(compared_old, compared_cur, allowed)
+            if path == RECORD_REFS and not _summary_projects_ratios(shown.stdout, "".join(cur_lines)):
+                idx = _first_registry_line(compared_old, compared_cur)
+            else:
+                idx = _first_rewritten_line(compared_old, compared_cur, allowed)
             if idx is not None:
                 rewritten.append(f"{ref}: line {idx} rewritten")
         audit.record(
@@ -8322,7 +8391,8 @@ def append_only_rows(audit: Audit) -> None:
             *history_paths,
         ).stdout.splitlines() if history_paths else []
         # A summary whose hit counts and median walls still match may drop or
-        # blank a wall-ratio column. Any other removed line still fails.
+        # blank a wall-ratio column. A same-row ref rename is not a removed
+        # line. Any other removed line still fails.
         ratio_cores: dict[str, tuple[list[str], set[str]]] = {}
         for path in history_paths:
             if not (ROOT / path).is_file():
@@ -8358,7 +8428,8 @@ def append_only_rows(audit: Audit) -> None:
                 if not drop:
                     filtered.append(line)
             history = filtered
-        removed = _unrestored_removals(history)
+        forgiven = _forgiven_registry_removals(base) if base else set()
+        removed = [line for line in _unrestored_removals(history) if line[1:] not in forgiven]
         audit.record(
             not removed,
             "record-file history",

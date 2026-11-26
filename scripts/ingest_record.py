@@ -224,7 +224,7 @@ def refresh_rows_only(root: Path) -> None:
 def production_catalog() -> dict[str, Record]:
     """Record branches BenchBot pushes, and the bench paths each one fills."""
     return {
-        "record/ase-panel": Record(
+        "ase-panel": Record(
             "tab:ase",
             (
                 "bench/ase-lj38/rows.csv",
@@ -238,13 +238,13 @@ def production_catalog() -> dict[str, Record]:
             "rerun pending",
             refresh_ase,
         ),
-        "record/morse-gmin": Record(
+        "morse-gmin": Record(
             "Morse against GMIN",
             ("bench/gmin-panel/rows.csv",),
             "harness not reachable",
             refresh_gmin,
         ),
-        "record/sc-n12": Record(
+        "sc-n12": Record(
             "tab:sc",
             (
                 "bench/metal-cluster-h2h/sc-n12/seeds.csv",
@@ -254,7 +254,7 @@ def production_catalog() -> dict[str, Record]:
             "harness not reachable",
             refresh_rows_only,
         ),
-        "record/gmin-tuned": Record(
+        "gmin-tuned": Record(
             "tab:gmin-tuned",
             ("bench/gmin-tuned/rows-shard2.csv",),
             "harness not reachable",
@@ -466,7 +466,7 @@ def ingest(
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("branch", help="record branch, for example record/ase-panel")
+    parser.add_argument("branch", help="record branch, for example ase-panel")
     parser.add_argument("sha", help="40-character commit the branch must name")
     parser.add_argument("--remote", default="origin")
     args = parser.parse_args(argv)

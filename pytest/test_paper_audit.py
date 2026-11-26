@@ -4600,6 +4600,14 @@ def test_a_flag_off_hash_that_differs_from_base_is_reported():
     assert "hash" in _flag_off_drift(mutate)
 
 
+def test_a_registry_ref_rename_keeps_the_row_and_a_changed_sha_does_not():
+    old = "record/repro-pin,abc,def\n"
+    renamed = "refs/audit/record/repro-pin,abc,def\n"
+    assert audit_mod._registry_identity(old) == ("repro-pin", "abc", "def")
+    assert audit_mod._first_registry_line([old], ["# note\n", renamed, "refs/audit/record/new,1,2\n"]) is None
+    assert audit_mod._first_registry_line([old], ["refs/audit/record/repro-pin,zzz,def\n"]) == 1
+
+
 def test_an_append_only_check_still_names_a_rewritten_line_and_spares_only_an_upstream_removal():
     old = ["a\n", "b\n", "c\n"]
     assert audit_mod._first_rewritten_line(old, [*old, "d\n"], set()) is None
