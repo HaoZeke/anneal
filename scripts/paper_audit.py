@@ -8781,11 +8781,11 @@ def record_ref_checks(audit: Audit) -> None:
 
 
 # The record/<name> branches are gone from origin, so a record is cited by its
-# full audit ref. The prefix group tells refs/audit/record/<name> from the
-# record/<name>, origin/record/<name> and refs/heads/record/<name> branch forms,
-# and from a path such as paper/data/record/<name>, which is not a ref.
+# full audit ref. The prefix group tells refs/audit/record/<name> from a branch
+# form: record/<name>, <remote>/record/<name>, refs/heads/record/<name> or
+# refs/remotes/<remote>/record/<name>. A path such as paper/data/record/<name>
+# is not a ref.
 _RECORD_CITATION = re.compile(r"(?<![A-Za-z0-9_.-])((?:[A-Za-z0-9_.-]+/)*)record/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
-_RECORD_BRANCH_PREFIXES = ("", "origin/", "refs/heads/", "refs/remotes/origin/")
 # Test inputs and vendored trees may hold the branch form on purpose.
 _RECORD_CITATION_EXEMPT = ("pytest/", "tests/", "vendor/")
 # Audit record refs cited only as where removed rows are kept. Printed numbers
@@ -8800,16 +8800,37 @@ ARCHIVE_RECORD_REFS = {
 
 
 def record_citation_sources() -> list[str]:
-    """Tracked files that cite records: the paper, PROVENANCE files, READMEs and docs."""
+    """Tracked files that cite records: the paper, PROVENANCE files, READMEs, docs and scripts."""
     paths = []
     for path in git("ls-files", "-z").stdout.split("\0"):
         if not path or path.startswith(_RECORD_CITATION_EXEMPT):
             continue
         name = path.rsplit("/", 1)[-1]
         if (name.upper().startswith(("README", "PROVENANCE")) or name.lower().endswith("provenance.txt")
-                or name.endswith((".md", ".rst", ".tex"))):
+                or name.endswith((".md", ".rst", ".tex"))
+                or path.startswith(("scripts/", "docs/", "paper/jctc/scripts/"))):
             paths.append(path)
     return paths
+
+
+def _record_branch_prefix(prefix: str) -> bool:
+    """True when prefix names a branch, not a path in this tree.
+
+    Branch forms are an empty prefix, one remote segment such as upstream/,
+    refs/heads/ and refs/remotes/<remote>/. A remote segment is a branch
+    prefix only when that name is not a file or directory at the repo root,
+    so paper/record/<name> stays a path.
+    """
+    if prefix == "":
+        return True
+    if prefix == "refs/heads/":
+        return True
+    if prefix.startswith("refs/remotes/") and prefix.endswith("/"):
+        remote = prefix[len("refs/remotes/"):-1]
+        return bool(remote) and "/" not in remote and ".." not in remote
+    if prefix.count("/") == 1 and not prefix.startswith("refs/"):
+        return not (ROOT / prefix[:-1]).exists()
+    return False
 
 
 def record_citations(path: str, text: str) -> list[tuple[int, str, bool]]:
@@ -8826,7 +8847,7 @@ def record_citations(path: str, text: str) -> list[tuple[int, str, bool]]:
             prefix, name = match.groups()
             if prefix == "refs/audit/":
                 out.append((number, f"refs/audit/record/{name}", True))
-            elif prefix in _RECORD_BRANCH_PREFIXES:
+            elif _record_branch_prefix(prefix):
                 if not prefix and line[match.end():].startswith("/") and (ROOT / "record" / name).is_dir():
                     continue
                 out.append((number, match.group(0), False))

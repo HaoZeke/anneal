@@ -4040,8 +4040,10 @@ def test_the_branch_form_citations_of_the_old_text_fail(tmp_path, monkeypatch):
 @pytest.mark.parametrize("citation", [
     "record/g3-funnel",
     "origin/record/g3-funnel",
+    "upstream/record/g3-funnel",
     "refs/heads/record/g3-funnel",
     "refs/remotes/origin/record/g3-funnel",
+    "refs/remotes/upstream/record/g3-funnel",
 ])
 def test_a_branch_form_record_citation_fails(tmp_path, monkeypatch, citation):
     for name, text in (("README.md", f"rows on `{citation}`.\n"),
@@ -4065,10 +4067,18 @@ def test_an_audit_ref_citation_needs_a_registry_row(tmp_path, monkeypatch):
         (f"{path}:1", label, "refs/audit/record/g3-funnel")}
 
 
+def test_record_citation_sources_cover_scripts_and_docs():
+    sources = audit_mod.record_citation_sources()
+    assert "scripts/paper_audit.py" in sources
+    assert "scripts/covalent_h2h/enter_bench.sh" in sources
+    assert "paper/jctc/scripts/outside_table.py" in sources
+    assert any(path.startswith("docs/") and path.endswith(".org") for path in sources)
+
+
 def test_a_record_directory_path_is_not_a_citation(tmp_path, monkeypatch):
     path = tmp_path / "README.md"
     path.write_text("bash record/gmin-184/enter.sh and paper/jctc/data/record/foo/rows.csv\n"
-                    "see refs/audit/record/gmin-184\n")
+                    "also paper/record/not-a-ref and see refs/audit/record/gmin-184\n")
     assert citation_drifts(monkeypatch, [str(path)]) == set()
     path.write_text("rows on record/gmin-184.\n")
     assert citation_drifts(monkeypatch, [str(path)]) == {
