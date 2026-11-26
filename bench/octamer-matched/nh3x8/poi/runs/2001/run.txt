@@ -1,0 +1,53 @@
+code: anneal
+arm: recommended_molecular
+system: nh3-8
+wall: none
+orbit_complete_on_new: false
+source_commit: b35601b7b7b2325c28f20ac604d267965cd64648
+source_tree: 9ac668b61723fed09525bf8bc5d555d3afceeaaf
+config_sha256: 876927f0452637745d4bfe7b24ed773b1b091141e38954ee42f04c665eefbe27
+molecules: 8
+seed: 2001
+budget: 332675
+polish_on_improve: true
+target_energy_eV: -965.208734903136
+spread_steps: 4
+start_intact: true
+crate: 0.12.0
+wall_s: 4638.804856
+energy_calls: 332627
+timed_calls: 332627
+objective_calls: 332627
+first_hit_ledger: 331190
+first_hit_objective: 331190
+poi_triggers: 2
+poi_charges: 2730
+pot_s: 3486.446947
+outside_s: 1152.357909
+pot_per_call_s: 0.010481551
+outside_per_call_s: 0.003464415
+search_calls: 331075
+polish_calls: 1552
+polish_component_tolerance_eV_per_A: 1.020621e-6
+polished_from_eV: -965.2078518878
+quench: Tric
+quench_call_s: 9.621845e-3
+quench_step_s: 4.288943e-3
+hops: 25987
+stop: Some(Budget)
+encounter: 15 -963.694947359284
+encounter: 2118 -965.164567265239
+encounter: 4150 -965.185369808489
+encounter: 4777 -965.207851887817
+improvement: 0 15 0 -963.694947359284
+improvement: 0 2118 0 -965.164567265239
+improvement: 198 4150 68 -965.185369808489
+improvement: 198 4777 69 -965.207851887817
+basins: 1935
+quenches_converged: 46873
+quenches_capped: 4647
+objective_best_eV: -965.2088062038
+engine_best_eV: -965.2088062038
+gradient_norm_eV_per_A: 1.397611e-4
+FORCE_AUDIT seed 2001 quench_gradient 5.496651e-5 bar 0.0514221 PASS
+best_intact: true
