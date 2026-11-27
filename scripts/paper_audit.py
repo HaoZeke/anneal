@@ -8669,8 +8669,10 @@ def _verified_aliases() -> tuple[tuple[str, str], ...]:
     return tuple(verified_aliases(Audit(), table, index).items())
 
 
-# Direct calls leave network reads off. main() fetches each
-# refs/audit/record/<name> and refs/audit/bench/<name> ref by its full name.
+# main() sets this true on every run, with or without --fetch-records,
+# and fetches each refs/audit/record/<name> and refs/audit/bench/<name>
+# ref by its full name. A direct call does not run main(), so the flag
+# stays at this value until the caller sets it.
 _FETCH_RECORDS = False
 _AUDIT_RECORD_REF_NAME = re.compile(r"refs/audit/record/[A-Za-z0-9][A-Za-z0-9._-]*")
 _BENCH_RECORD_REF = "bench/h2o8-matched"

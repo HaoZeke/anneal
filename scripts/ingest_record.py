@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 # Copyright (c) anneal developers
-"""Fetch a record branch read-only and regenerate the tables it feeds.
+"""Fetch an audit ref read-only and regenerate the tables it feeds.
 
-    python3 scripts/ingest_record.py BRANCH SHA [--remote origin]
+    python3 scripts/ingest_record.py NAME SHA [--remote origin]
 
-The branch is fetched into a temporary ref and that ref is deleted. The
-script does not merge, does not check out a branch, and does not push.
+A bare name is refs/audit/bench/<name>, and record/<name> is
+refs/audit/record/<name>. The ref is fetched into a temporary ref and
+that ref is deleted. The script does not merge, does not check out a
+branch, and does not push.
 Rows are written only when every revision field of every row is a
 commit and every harness commit in them is an ancestor of HEAD, an
 external pin, or a repository URL at a full SHA. A blank, "unknown" or

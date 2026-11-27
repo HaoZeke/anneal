@@ -28,8 +28,9 @@ PAPER_CONSTANTS = audit_mod.load_script(
     "paper_constants_test",
     "paper/jctc/scripts/paper_constants.py",
 ).values()
-# The suite checks origin record refs. Tests call the functions without
-# main(), and main() is what fetches those refs, so the flag is set here.
+# Tests call the audit functions without main(). main() sets the fetch
+# flag on every run, with or without --fetch-records, so the suite sets
+# it here too.
 audit_mod._FETCH_RECORDS = True
 
 CHECKS = (
