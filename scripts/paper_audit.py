@@ -7071,6 +7071,21 @@ NH3_RECORD_TREE = "47353ceea9816654aa80b95d35062d482be10dba"
 _STALE_H2O8 = ("15.47", "8253.5", "8 of 8", "8/8")
 
 
+def _fetch_pinned_records() -> None:
+    """Bring the octamer record commits into this clone.
+
+    They are not ancestors of this series. A fetch by commit id stores
+    the objects without moving FETCH_HEAD.
+    """
+    if not _FETCH_RECORDS:
+        return
+    for commit in (H2O8_STATS_COMMIT, H2O8_ANNEAL_COMMIT, H2O8_MATCHED_COMMIT,
+                   H2O8_CREST_COMMIT, NH3_RECORD_COMMIT):
+        if git("cat-file", "-e", f"{commit}^{{commit}}").returncode == 0:
+            continue
+        git("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "origin", commit)
+
+
 def _record_text(commit: str, path: str) -> str:
     shown = git("show", f"{commit}:{path}")
     return shown.stdout if shown.returncode == 0 else ""
@@ -7244,6 +7259,7 @@ def nh3_prose(row: dict[str, object]) -> str:
 
 def octamer_records(audit: Audit) -> dict[str, dict[str, object]] | None:
     """(H2O)8 first-hit and the ammonia hit rate, read from the record commits."""
+    _fetch_pinned_records()
     pins = (
         (H2O8_STATS_COMMIT, H2O8_STATS_TREE, "bench/h2o8-poi-vs-crest/results.json"),
         (H2O8_ANNEAL_COMMIT, H2O8_ANNEAL_TREE, "bench/octamer-matched/h2o8/poi/results.csv"),
@@ -7956,6 +7972,7 @@ def held_pareto(audit: Audit) -> None:
 
 def crest_table(audit: Audit) -> None:
     """tab:crest and its prose, recomputed from the GFN2-xTB rows; the hexamer counts from rows.csv directly."""
+    _fetch_pinned_records()
     table = load_script("crest_table_audit", "paper/jctc/scripts/crest_table.py")
     block = audit.text(TEX).split(table.MARKS[0], 1)[1].split(table.MARKS[1], 1)[0].strip("\n")
     fresh = table.table()
