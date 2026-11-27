@@ -4481,6 +4481,16 @@ def test_a_failed_bench_ls_remote_stops_before_drift(monkeypatch, capsys):
     assert "drifted" not in captured.err
 
 
+def test_the_bench_readmes_pair_a_commit_with_the_audit_ref():
+    expect = {
+        "bench/pimc-lj38/README.md": ("f0dfa206d6bc0dd0a198e8c2f2ecfca94ae55367", "refs/audit/bench/gad-published"),
+        "bench/ase-lj75/README.md": ("c2de652dca0bc75e2b0cb4afffac91fd656404e4", "refs/audit/bench/ase-lj75"),
+    }
+    for path, (sha, ref) in expect.items():
+        found = {(item[1], item[2]) for item in audit_mod.cited_commit_ref_pairs((ROOT / path).read_text())}
+        assert (sha, ref) in found, path
+
+
 def test_a_cited_commit_must_be_reachable_from_the_cited_ref(tmp_path, monkeypatch):
     head = git("rev-parse", "HEAD").stdout.strip()
     parent = git("rev-parse", "HEAD^").stdout.strip()

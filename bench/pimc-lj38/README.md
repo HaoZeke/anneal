@@ -11,7 +11,7 @@ The LJ38 length above is the published schedule. LJ55 and LJ75 are derived, not 
 | gmin | 7/12 | 389399 | 3.792015 | 7.1525 | 2.5612 | aac1548a |
 | rpqa_paper | 0/6 | 12925808 | 7751.411038 | 210.4986 | 389.3438 | https://github.com/afiorent/i-pi.git@4e86f5fdc1583ef21f105fc2bed96a279b2430c1 |
 
-The anneal row was removed because its revision is not reachable. It remains on `refs/audit/bench/gad-published`. The gmin row is the twelve-seed rerun.
+The anneal row was removed because its revision is not reachable. It remains on `refs/audit/bench/gad-published` at commit f0dfa206d6bc0dd0a198e8c2f2ecfca94ae55367. The gmin row is the twelve-seed rerun.
 
 | Seed | Hit | Best energy | Force calls | Wall (s) | Inside us | Outside us | Code revision |
 | --- | --- | --- | --- | --- | --- | --- | --- |

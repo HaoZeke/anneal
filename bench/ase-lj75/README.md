@@ -9,7 +9,7 @@ Anneal is Config::for_cluster. Its code_revision is
 ASE basin hopping and minima hopping use the ASE 3.29 constructor
 defaults. The harness revision for the new ASE rows is
 162d230740f078abbcb5caae9b0aba08477691bd.
-The earlier basin-hopping wall was removed because its revision is not reachable. The quoting record remains on `refs/audit/bench/ase-lj75`.
+The earlier basin-hopping wall was removed because its revision is not reachable. The quoting record remains on `refs/audit/bench/ase-lj75` at commit c2de652dca0bc75e2b0cb4afffac91fd656404e4.
 The ASE wall cap is 167.806728 s, three times the slowest anneal
 wall, seed 2000 at 55.935576 s. A seed that reaches the cap is a
 miss. The row keeps the calls, the wall, the best energy and the cap.
