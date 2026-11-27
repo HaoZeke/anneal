@@ -11,7 +11,7 @@ directory on A. It does not include arm B's commits and changes no
 library source.
 
 The harness is `bench/nm3-land9-full-gate/run_gate.py` from
-`record/nm3-land9-full-gate` (`1a94dc5e`), extended. The cells,
+`refs/audit/record/nm3-land9-full-gate` (`1a94dc5e`), extended. The cells,
 budgets, references, and seeds are that gate's.
 
 ## Builds
