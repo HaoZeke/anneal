@@ -9024,6 +9024,134 @@ def bench_citation_checks(audit: Audit) -> None:
                              citation, "present" if name in mirrors else "absent")
 
 
+_COMMIT_ID = revision_reach.commit_id_pattern(7)
+_CITED_AUDIT_REF = re.compile(r"refs/audit/(?:bench|record)/[A-Za-z0-9][A-Za-z0-9._-]*")
+_CITED_INTRO = re.compile(r"(?:on|of)\s+(?:\\[A-Za-z]+\{|`)*\s*$")
+_CITED_PAREN = re.compile("(" + _COMMIT_ID + r")[`'\"]?\s*\(\s*[`'\"]?\s*$")
+_CITED_AFTER = re.compile(
+    r"^[\s,}`'\"]*(?:at commit|is|\(commit)\s+(?:\\[A-Za-z]+\{|`)*(" + _COMMIT_ID + ")"
+)
+_PUSHED_AT = re.compile(r"that ref was pushed at\s+[`'\"]?(" + _COMMIT_ID + ")", re.IGNORECASE)
+_RECORDED_AT = re.compile(r"recorded at\s+[`'\"]?(" + _COMMIT_ID + ")")
+
+
+def _commit_id_with_a_letter(sha: str) -> str:
+    """A quoted commit id. A token of only digits is a date or a count."""
+    return sha if any(c.isalpha() for c in sha) else ""
+
+
+def _sentence_spans(text: str) -> list[tuple[int, int]]:
+    spans = []
+    start = 0
+    for match in re.finditer(r"\.(?=\s|$)", text):
+        spans.append((start, match.end()))
+        start = match.end()
+    if start < len(text):
+        spans.append((start, len(text)))
+    return spans
+
+
+def _gap_names_the_commit(gap: str) -> bool:
+    """True when gap is only punctuation, or the commit is the subject of 'is ... on'."""
+    bare = re.sub(r"\\[A-Za-z]+", "", gap)
+    if re.sub(r"[^A-Za-z]+", "", bare) == "":
+        return True
+    return re.fullmatch(r"[`'\")\s]*is\b[^.]{0,80}", gap) is not None
+
+
+def _sha_before_ref(before: str) -> str:
+    intro = _CITED_INTRO.search(before)
+    if intro:
+        window = before[:intro.start()]
+        found = [item for item in _SHA_TOKEN.finditer(window) if _commit_id_with_a_letter(item.group(1))]
+        if found:
+            gap = window[found[-1].end():]
+            if len(gap) <= 160 and _gap_names_the_commit(gap):
+                return found[-1].group(1)
+    paren = _CITED_PAREN.search(before)
+    return _commit_id_with_a_letter(paren.group(1)) if paren else ""
+
+
+def cited_commit_ref_pairs(text: str) -> list[tuple[int, str, str]]:
+    """Each (line, commit, ref) where the text says the commit is on the ref.
+
+    The commit is the one written next to ``on`` or ``of`` the ref, in
+    parentheses before it, or after ``at commit`` / ``is``. A following
+    sentence that says the ref was pushed at a commit is included, as is a
+    commit a previous sentence recorded when this one says the record is the ref.
+    """
+    pairs = []
+    spans = _sentence_spans(text)
+    seen = set()
+    for index, (start, end) in enumerate(spans):
+        sentence = text[start:end]
+        refs = list(_CITED_AUDIT_REF.finditer(sentence))
+        for match in refs:
+            ref = match.group(0)
+            before, after = sentence[:match.start()], sentence[match.end():]
+            after_sha = _CITED_AFTER.match(after)
+            sha = _sha_before_ref(before) or (_commit_id_with_a_letter(after_sha.group(1)) if after_sha else "")
+            if not sha and index and re.search(r"record is the ref\s*[`'\"]?\s*$", before):
+                recorded = _RECORDED_AT.search(text[spans[index - 1][0]:spans[index - 1][1]])
+                if recorded:
+                    sha = _commit_id_with_a_letter(recorded.group(1))
+            if sha:
+                line = text.count("\n", 0, start + match.start()) + 1
+                key = (line, sha, ref)
+                if key not in seen:
+                    seen.add(key)
+                    pairs.append(key)
+        if index and not refs:
+            pushed = _PUSHED_AT.search(sentence)
+            previous = text[spans[index - 1][0]:spans[index - 1][1]]
+            previous_refs = list(_CITED_AUDIT_REF.finditer(previous))
+            if pushed and _commit_id_with_a_letter(pushed.group(1)) and len(previous_refs) == 1:
+                line = text.count("\n", 0, start + pushed.start()) + 1
+                key = (line, pushed.group(1), previous_refs[0].group(0))
+                if key not in seen:
+                    seen.add(key)
+                    pairs.append(key)
+    return pairs
+
+
+def audit_ref_tip(ref: str) -> str:
+    """The commit the ref names on origin, or the local ref when not fetching."""
+    if _FETCH_RECORDS:
+        heads = origin_audit_bench_refs() if "/bench/" in ref else origin_audit_record_refs()
+        tip = heads.get(ref, "")
+        if tip and git("cat-file", "-e", f"{tip}^{{commit}}").returncode != 0:
+            git("fetch", "--quiet", "--no-tags", "origin", ref)
+        return tip
+    if git("show-ref", "--verify", "--quiet", ref).returncode != 0:
+        return ""
+    return git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").stdout.strip()
+
+
+def cited_commit_reachable(sha: str, ref: str) -> bool:
+    """True when sha is an ancestor of the cited ref, including the tip itself."""
+    tip = audit_ref_tip(ref)
+    if not tip:
+        return False
+    full = git("rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}").stdout.strip()
+    if not full:
+        return False
+    return git("merge-base", "--is-ancestor", full, tip).returncode == 0
+
+
+def cited_ref_ancestry_checks(audit: Audit) -> None:
+    """A commit cited with a refs/audit ref is reachable from that ref."""
+    for path in record_citation_sources():
+        try:
+            text = audit.text(path)
+        except (OSError, UnicodeDecodeError):
+            continue
+        if path.endswith((".tex", ".py")):
+            text = _drop_break_hints(text, path.endswith(".py"))
+        for line, sha, ref in cited_commit_ref_pairs(text):
+            ok = cited_commit_reachable(sha, ref)
+            audit.record(ok, f"{path}:{line}", "the cited commit is reachable from the cited ref", sha, ref)
+
+
 @functools.cache
 def _on_record_ref(commit: str, refs: tuple[str, ...]) -> bool:
     return any(git("merge-base", "--is-ancestor", commit, sha).returncode == 0 for sha in refs)
@@ -9823,7 +9951,7 @@ def run(report: bool = False, write_map: bool = False, pre_submission: bool = Fa
         supporting_information, release, paper_0120,
         gad_published, openconf, conf_miss4, head_to_head, sc96_78_howto, stale_claims,
         tip4p_panel, covalent_panels, covalent_gfn2, printed_harnesses, record_citation_checks,
-        bench_citation_checks, ase_gofee,
+        bench_citation_checks, cited_ref_ancestry_checks, ase_gofee,
         lj_large, bench_prose, manuscript_ase, manuscript_knockouts,
         manuscript_priors, panel_references, generated_tables,
         supporting_numbers, manuscript_new, manuscript_followups, cover_letter,

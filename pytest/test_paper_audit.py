@@ -4172,6 +4172,20 @@ def test_mirrored_bench_cites_use_audit_refs():
     assert audit.drifts() == []
 
 
+def test_a_cited_commit_must_be_reachable_from_the_cited_ref(tmp_path, monkeypatch):
+    head = git("rev-parse", "HEAD").stdout.strip()
+    parent = git("rev-parse", "HEAD^").stdout.strip()
+    ref = "refs/audit/bench/example"
+    monkeypatch.setattr(audit_mod, "audit_ref_tip", lambda name: parent if name == ref else "")
+    path = tmp_path / "README.md"
+    path.write_text(f"`{parent}` is on `{ref}`.\n`{head}` is on `{ref}`.\n")
+    monkeypatch.setattr(audit_mod, "record_citation_sources", lambda: [str(path)])
+    audit = audit_mod.Audit()
+    audit_mod.cited_ref_ancestry_checks(audit)
+    label = "the cited commit is reachable from the cited ref"
+    assert {(r[1], r[2], r[3]) for r in audit.drifts()} == {(f"{path}:2", label, head)}
+
+
 def test_record_citation_sources_cover_scripts_and_docs():
     sources = audit_mod.record_citation_sources()
     assert "scripts/paper_audit.py" in sources
