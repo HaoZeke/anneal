@@ -8222,6 +8222,7 @@ def append_only_rows(audit: Audit) -> None:
             *history_paths,
         ).stdout.splitlines() if history_paths else []
         ratio_cores_held = False
+        agox_develop_lines: set[str] = set()
         if AGOX_RATIO_SUMMARY in history_paths and (ROOT / AGOX_RATIO_SUMMARY).is_file():
             shown = git("show", f"{base}:{AGOX_RATIO_SUMMARY}")
             if shown.returncode == 0:
@@ -8229,6 +8230,7 @@ def append_only_rows(audit: Audit) -> None:
                     _kept_summary_fields(shown.stdout)
                     == _kept_summary_fields((ROOT / AGOX_RATIO_SUMMARY).read_text())
                 )
+                agox_develop_lines = set(shown.stdout.splitlines())
         if ratio_cores_held:
             filtered: list[str] = []
             diff_path = ""
@@ -8236,7 +8238,15 @@ def append_only_rows(audit: Audit) -> None:
                 match = re.match(r"diff --git a/(\S+) b/", line)
                 if match:
                     diff_path = match.group(1)
-                if diff_path == AGOX_RATIO_SUMMARY and line.startswith("-") and not line.startswith("---"):
+                # Only the develop lines of this one summary, and only while its
+                # hit counts and median walls still match. Any other removed line
+                # still fails, including a later record that shares the log.
+                if (
+                    diff_path == AGOX_RATIO_SUMMARY
+                    and line.startswith("-")
+                    and not line.startswith("---")
+                    and line[1:] in agox_develop_lines
+                ):
                     continue
                 filtered.append(line)
             history = filtered
