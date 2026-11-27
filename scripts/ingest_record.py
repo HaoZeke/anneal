@@ -57,6 +57,8 @@ class Record:
     paths: tuple[str, ...]
     reason: str
     refresh: Callable[[Path], None]
+    source: str = ""
+    blobs: tuple[str, ...] = ()
 
 
 def _module(name: str, path: str) -> object:
@@ -223,8 +225,18 @@ def refresh_rows_only(root: Path) -> None:
     _same_repo(root)
 
 
+# The develop commit that contains the current ase-panel and gmin-panel rows.
+# refs/audit/bench/ase-panel and refs/audit/bench/morse-gmin do not.
+DEVELOP_ROWS = "21a519b4bfb88e93bbed9c2dd5e34bad0a18213c"
+
+
 def production_catalog() -> dict[str, Record]:
-    """Record branches BenchBot pushes, and the bench paths each one fills."""
+    """Record branches BenchBot pushes, and the bench paths each one fills.
+
+    ase-panel and morse-gmin cite DEVELOP_ROWS. The audit bench refs of those
+    names do not contain the current row blobs. gmin-tuned cites the pinned
+    commit of its audit ref.
+    """
     return {
         "ase-panel": Record(
             "tab:ase",
@@ -239,20 +251,62 @@ def production_catalog() -> dict[str, Record]:
             ),
             "rerun pending",
             refresh_ase,
+            source=DEVELOP_ROWS,
+            blobs=(
+                "38f387d2dd8da5c13ac3f161925f5043ba52312b",
+                "4c2a838e6722061fbe80a97710fa0f010162ab1a",
+                "c29a25809cc9aabcdb5aaab95c3ecf189c9aed31",
+                "8283690893a6024935497715f938a7ef7d2798d0",
+                "8420f40442407afe245b368b1bdd061da0ee9d33",
+                "99496f90bae69f35d71802a7e1389de5685c67e1",
+                "94d616c9e3456025df9a060952d799c474fc1fb1",
+            ),
         ),
         "morse-gmin": Record(
             "Morse against GMIN",
             ("bench/gmin-panel/rows.csv",),
             "harness not reachable",
             refresh_gmin,
+            source=DEVELOP_ROWS,
+            blobs=("51333b36bdd13a149e7ec91c3d02fc94ae9e9ff5",),
         ),
         "refs/audit/record/gmin-tuned-shard2": Record(
             "tab:gmin-tuned",
             ("bench/gmin-tuned/rows-shard2.csv",),
             "harness not reachable",
             refresh_rows_only,
+            source="d2e385639f074149bb3f63f63caf6c88a8b87a39",
+            blobs=("c35a422c22c6c0224dbafac315c6cd5cbb421d54",),
         ),
     }
+
+
+def cited_catalog_ref(name: str, record: Record) -> str:
+    """The ref whose tree the catalog says contains the row paths."""
+    return record.source or audit_fetch_ref(name)
+
+
+def catalog_blob_mismatches(repo: Path | None = None) -> list[str]:
+    """Paths whose blob at the cited ref is not the expected blob.
+
+    The expected blob is the one stored on the record, and it is also the
+    blob of the file in this tree.
+    """
+    repo = REPO if repo is None else repo
+    mismatches = []
+    for name, record in production_catalog().items():
+        ref = cited_catalog_ref(name, record)
+        if len(record.blobs) != len(record.paths):
+            mismatches.append(f"{name} blob count")
+            continue
+        for path, expected in zip(record.paths, record.blobs):
+            shown = _git(repo, "rev-parse", "--verify", "--quiet", f"{ref}:{path}")
+            got = shown.stdout.decode().strip() if shown.returncode == 0 else ""
+            local = _git(repo, "hash-object", str(repo / path))
+            have = local.stdout.decode().strip() if local.returncode == 0 else ""
+            if got != expected or have != expected:
+                mismatches.append(f"{name} {path}")
+    return mismatches
 
 
 def lookup(branch: str, catalog: dict[str, Record]) -> Record:
@@ -445,7 +499,7 @@ def ingest(
     ref = f"refs/ingest/{branch}"
     try:
         _git(fetch_into, "update-ref", "-d", ref)
-        source = audit_fetch_ref(branch)
+        source = record.source or audit_fetch_ref(branch)
         fetched = _git(fetch_into, "fetch", "--no-tags", fetch_remote, f"{source}:{ref}")
         if fetched.returncode != 0:
             detail = fetched.stderr.decode(errors="replace").strip()

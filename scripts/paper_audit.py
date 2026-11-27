@@ -10080,6 +10080,20 @@ def _ratio_arms(label: str, labels: dict[str, str]) -> tuple[str | None, str | N
     return None, None
 
 
+def catalog_blob_checks(audit: Audit) -> None:
+    """Each catalog path is the expected blob at the ref the catalog cites."""
+    import ingest_record
+
+    mismatches = ingest_record.catalog_blob_mismatches()
+    if not mismatches:
+        audit.record(True, "scripts/ingest_record.py", "a catalog path is the blob at its cited ref",
+                     "match", "match")
+        return
+    for item in mismatches:
+        audit.record(False, "scripts/ingest_record.py", "a catalog path is the blob at its cited ref",
+                     item, "the blob")
+
+
 def run(report: bool = False, write_map: bool = False, pre_submission: bool = False) -> int:
     clear_audit_bench_list()
     fetch_audit_bench_refs()
@@ -10098,7 +10112,7 @@ def run(report: bool = False, write_map: bool = False, pre_submission: bool = Fa
         supporting_information, release, paper_0120,
         gad_published, openconf, conf_miss4, head_to_head, sc96_78_howto, stale_claims,
         tip4p_panel, covalent_panels, covalent_gfn2, printed_harnesses, record_citation_checks,
-        bench_citation_checks, cited_ref_ancestry_checks, ase_gofee,
+        bench_citation_checks, cited_ref_ancestry_checks, catalog_blob_checks, ase_gofee,
         lj_large, bench_prose, manuscript_ase, manuscript_knockouts,
         manuscript_priors, panel_references, generated_tables,
         supporting_numbers, manuscript_new, manuscript_followups, cover_letter,

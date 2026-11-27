@@ -206,6 +206,46 @@ def test_a_fetch_into_the_same_repo_does_not_hold_a_side_commit(tmp_path: Path):
     assert present.returncode != 0
 
 
+def test_catalog_paths_exist_at_the_cited_ref():
+    module = ingest()
+    assert module.catalog_blob_mismatches() == []
+    catalog = module.production_catalog()
+    develop = "21a519b4bfb88e93bbed9c2dd5e34bad0a18213c"
+    assert catalog["morse-gmin"].source == develop
+    assert catalog["ase-panel"].source == develop
+    assert catalog["refs/audit/record/gmin-tuned-shard2"].source == "d2e385639f074149bb3f63f63caf6c88a8b87a39"
+    stale = subprocess.run(
+        ["git", "cat-file", "-e", "6d9c8d59c4935bd4164a1497864d46d748c272f3:bench/gmin-panel/rows.csv"],
+        cwd=ROOT, capture_output=True,
+    )
+    assert stale.returncode != 0
+    missing = subprocess.run(
+        ["git", "cat-file", "-e", "edb2a088084bfdf1d4009142771bffee2f447279:bench/ase-au55/rows-for-cluster.csv"],
+        cwd=ROOT, capture_output=True,
+    )
+    assert missing.returncode != 0
+
+
+@pytest.mark.parametrize("name,source", [
+    ("morse-gmin", "6d9c8d59c4935bd4164a1497864d46d748c272f3"),
+    ("ase-panel", "edb2a088084bfdf1d4009142771bffee2f447279"),
+])
+def test_a_stale_catalog_ref_fails_the_blob_check(monkeypatch, name, source):
+    module = ingest()
+    real = module.production_catalog
+
+    def fake():
+        catalog = real()
+        record = catalog[name]
+        catalog[name] = module.Record(
+            record.key, record.paths, record.reason, record.refresh, source=source, blobs=record.blobs,
+        )
+        return catalog
+
+    monkeypatch.setattr(module, "production_catalog", fake)
+    assert any(item.startswith(f"{name} ") for item in module.catalog_blob_mismatches())
+
+
 def test_catalog_names_do_not_fetch_missing_bench_refs():
     module = ingest()
     catalog = module.production_catalog()

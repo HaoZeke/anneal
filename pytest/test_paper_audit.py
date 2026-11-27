@@ -94,6 +94,7 @@ CHECKS = (
     audit_mod.todo_check,
     audit_mod.revision_map,
     audit_mod.all_revision_provenance,
+    audit_mod.catalog_blob_checks,
 )
 PANEL_COMMIT = "9837358a"
 ASE_COMMIT = "61fa67cf"
