@@ -25,9 +25,12 @@ must still be where the list says. README rows on a commit nothing holds,
 whose numbers the paper does not print, are listed in ``UNVERIFIABLE`` with
 the revision and the reason; each must still be printed and flagged. The
 revision checks need the full history and the remote
-branches; a clone without them is refused, with exit status 2.
+branches. A heads-only fetch omits refs/audit/bench/* and
+refs/audit/record/*. The default run fetches those by name.
+A clone that is shallow, or that lacks a required branch, is
+refused with exit status 2.
 
-    python3 scripts/paper_audit.py            # exit 1 on any drift
+    python3 scripts/paper_audit.py            # fetches audit refs; exit 1 on drift
     python3 scripts/paper_audit.py --report   # also print every check
 """
 
@@ -9875,10 +9878,13 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--pre-submission", action="store_true",
                         help="fail while any [RERUN: item N] tag or [TODO: Gn] marker remains")
     parser.add_argument("--fetch-records", action="store_true",
-                        help="fetch refs/audit/record/* and refs/audit/bench/* from origin by name")
+                        help="fetch refs/audit/record/* and refs/audit/bench/* from origin by name "
+                             "(the default does this too)")
     args = parser.parse_args(argv)
     global _FETCH_RECORDS
-    _FETCH_RECORDS = args.fetch_records
+    # A heads-only fetch does not include refs/audit/*. Fetch them by name
+    # so the default audit can finish. The flag selects the same fetch.
+    _FETCH_RECORDS = True
     _record_ref_status.cache_clear()
     origin_audit_record_refs.cache_clear()
     origin_bench_record_heads.cache_clear()

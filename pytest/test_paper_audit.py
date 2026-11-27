@@ -385,6 +385,67 @@ def test_missing_release_tag_and_referenced_remote_stop_the_audit(monkeypatch):
     assert "the remote ref origin/develop is not present; fetch develop from origin" in problems
 
 
+def test_the_default_invocation_fetches_audit_refs(monkeypatch):
+    seen = {}
+
+    def stop(*_args, **_kwargs):
+        seen["fetch"] = audit_mod._FETCH_RECORDS
+        return 0
+
+    monkeypatch.setattr(audit_mod, "run", stop)
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", False)
+    assert audit_mod.main([]) == 0
+    assert seen["fetch"] is True
+
+
+def test_a_heads_only_clone_fetches_missing_bench_refs(tmp_path, monkeypatch):
+    """refs/audit/bench/* are absent after a heads fetch. The default fetch brings them."""
+    repo = tmp_path / "clone"
+    (repo / "bench").mkdir(parents=True)
+    (repo / "Cargo.toml").write_text('[package]\nversion = "0.0.1"\n')
+    (repo / "bench" / "revision-aliases.csv").write_text(
+        "local_revision,pushed_revision,branch_revision,branch,rows_commit,patch_id\n")
+
+    def run_git(*args):
+        done = subprocess.run(
+            ["git", "-c", "user.name=audit", "-c", "user.email=audit@example.invalid",
+             "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+            cwd=repo, capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    run_git("init", "--quiet")
+    run_git("commit", "--allow-empty", "-m", "root")
+    root = run_git("rev-parse", "HEAD")
+    run_git("tag", "v0.0.1")
+    for branch in audit_mod.AUDIT_REMOTE_BRANCHES:
+        if branch.startswith("refs/audit/bench/"):
+            continue
+        run_git("update-ref", audit_mod.remote_audit_ref(branch), root)
+    monkeypatch.setattr(audit_mod, "ROOT", repo)
+    missing = [p for p in audit_mod.unauditable() if "refs/audit/bench/" in p]
+    assert missing == [
+        "the remote ref refs/audit/bench/crest-gaps is not present; fetch refs/audit/bench/crest-gaps from origin",
+        "the remote ref refs/audit/bench/gmin-sc3 is not present; fetch refs/audit/bench/gmin-sc3 from origin",
+    ]
+    real = audit_mod.git
+    fetched = []
+
+    def fetching(*args, stdin=None):
+        if args[:4] == ("fetch", "--quiet", "--no-tags", "origin"):
+            fetched.append(args[4])
+            source = args[4].split(":", 1)[0]
+            run_git("update-ref", source, root)
+            return subprocess.CompletedProcess(["git", *args], 0, "", "")
+        return real(*args, stdin=stdin)
+
+    monkeypatch.setattr(audit_mod, "git", fetching)
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
+    audit_mod.fetch_audit_bench_refs()
+    assert "refs/audit/bench/crest-gaps:refs/audit/bench/crest-gaps" in fetched
+    assert "refs/audit/bench/gmin-sc3:refs/audit/bench/gmin-sc3" in fetched
+    assert audit_mod.unauditable() == []
+
+
 def test_an_advertised_release_tag_need_not_be_fetched(monkeypatch):
     real_git = audit_mod.git
     tag = f"refs/tags/v{workspace_version()}"
