@@ -4161,20 +4161,20 @@ def test_an_archive_record_citation_needs_its_listed_sha_on_origin(tmp_path, mon
 
 
 BRANCH_FORM_CITATIONS = (
-    ("paper/jctc/si.tex", 209, "record/knockout-pairscale"),
-    ("paper/jctc/si.tex", 218, "record/knockout-move-a"),
-    ("paper/jctc/si.tex", 379, "record/g3-funnel"),
-    ("paper/jctc/si.tex", 414, "record/outside-perf3-r2"),
+    ("paper/jctc/si.tex", 229, "record/knockout-pairscale"),
+    ("paper/jctc/si.tex", 238, "record/knockout-move-a"),
+    ("paper/jctc/si.tex", 413, "record/g3-funnel"),
+    ("paper/jctc/si.tex", 437, "record/outside-perf3-r2"),
     ("paper/jctc/data/g3_funnel/PROVENANCE", 1, "record/g3-funnel"),
     ("bench/template-free2-r7/README.md", 30, "record/template-free2-r4-escape"),
 )
 
 
 def test_the_branch_form_citations_of_the_old_text_fail(tmp_path, monkeypatch):
-    # a9147dd1 is the last commit before the citations moved to refs/audit/record.
+    # 41bd14a6 is in this series and still cites the branch form.
     sources = []
     for path in sorted({path for path, _, _ in BRANCH_FORM_CITATIONS}):
-        old = git("show", f"a9147dd1f56820e68b5b3dac83ad3cd39c6a9678:{path}")
+        old = git("show", f"41bd14a6d264c1b2a1d99194b60362f0106e9697:{path}")
         assert old.returncode == 0, old.stderr
         copy = tmp_path / path
         copy.parent.mkdir(parents=True, exist_ok=True)
