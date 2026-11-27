@@ -8925,15 +8925,58 @@ def _drop_break_hints(text: str, doubled: bool) -> str:
     return re.sub(r"\\+_", "_", text) if doubled else text.replace("\\_", "_")
 
 
+def _ref_hyphen_break(line: str) -> bool:
+    """True when line ends in a hyphen that continues a bench or record name."""
+    return re.search(r"(?:bench|record)/[A-Za-z0-9][A-Za-z0-9._-]*-$", line) is not None
+
+
+def _join_wrapped_refs(text: str, percent: bool) -> str:
+    """Join a TeX percent wrap, and a name split after a hyphen.
+
+    A percent at the end of a TeX line drops the line break. A name such as
+    bench/morse- followed by gmin on the next line is one name. Only the
+    break hint allowbreak is removed, by the caller, before this join.
+    """
+    lines = text.splitlines()
+    joined: list[str] = []
+    buf = ""
+    pending = False
+    for line in lines:
+        piece = line.lstrip() if pending else line
+        buf = f"{buf}{piece}" if pending else line
+        pending = False
+        stripped = buf.rstrip()
+        if percent and stripped.endswith("%") and not stripped.endswith("\\%"):
+            buf = stripped[:-1]
+            pending = True
+            continue
+        if _ref_hyphen_break(stripped):
+            buf = stripped
+            pending = True
+            continue
+        joined.append(buf)
+        buf = ""
+    if buf:
+        joined.append(buf)
+    return "\n".join(joined)
+
+
+def _prepare_citation_text(path: str, text: str) -> str:
+    """Drop break hints, then join a wrapped ref. Bench and record use one rule."""
+    if path.endswith((".tex", ".py")):
+        text = _drop_break_hints(text, path.endswith(".py"))
+    return _join_wrapped_refs(text, path.endswith(".tex"))
+
+
 def record_citations(path: str, text: str) -> list[tuple[int, str, bool]]:
     """Each record cited in text, as (line, citation, is the audit ref form).
 
     TeX break hints between the parts of a ref are dropped first, including
-    the doubled backslash of a Python string. A bare record/<name>/ that names
-    a tracked directory of this tree is a path and is skipped.
+    the doubled backslash of a Python string. A percent wrap and a hyphen
+    at the end of a line are joined. A bare record/<name>/ that names a
+    tracked directory of this tree is a path and is skipped.
     """
-    if path.endswith((".tex", ".py")):
-        text = _drop_break_hints(text, path.endswith(".py"))
+    text = _prepare_citation_text(path, text)
     out = []
     for number, line in enumerate(text.splitlines(), 1):
         for match in _RECORD_CITATION.finditer(line):
@@ -9081,10 +9124,10 @@ def bench_citations(path: str, text: str) -> list[tuple[int, str, bool, str]]:
 
     A bench/<name>/ path under a tracked bench directory is not a ref. A
     further slash keeps the next name segment, so a nested audit ref is
-    checked. TeX break hints are dropped first.
+    checked. Break hints, including a doubled backslash in Python, are
+    dropped, and a percent wrap or a hyphen at the end of a line is joined.
     """
-    if path.endswith(".tex"):
-        text = re.sub(r"\\allowbreak(\{\})?\s*", "", text).replace("\\_", "_")
+    text = _prepare_citation_text(path, text)
     out = []
     for number, line in enumerate(text.splitlines(), 1):
         for match in _BENCH_CITATION.finditer(line):
@@ -9241,8 +9284,7 @@ def cited_ref_ancestry_checks(audit: Audit) -> None:
             text = audit.text(path)
         except (OSError, UnicodeDecodeError):
             continue
-        if path.endswith((".tex", ".py")):
-            text = _drop_break_hints(text, path.endswith(".py"))
+        text = _prepare_citation_text(path, text)
         for line, sha, ref in cited_commit_ref_pairs(text):
             ok = cited_commit_reachable(sha, ref)
             audit.record(ok, f"{path}:{line}", "the cited commit is reachable from the cited ref", sha, ref)

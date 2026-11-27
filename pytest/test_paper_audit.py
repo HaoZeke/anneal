@@ -4123,8 +4123,8 @@ def test_an_archive_record_citation_needs_its_listed_sha_on_origin(tmp_path, mon
 BRANCH_FORM_CITATIONS = (
     ("paper/jctc/si.tex", 209, "record/knockout-pairscale"),
     ("paper/jctc/si.tex", 218, "record/knockout-move-a"),
-    ("paper/jctc/si.tex", 380, "record/g3-funnel"),
-    ("paper/jctc/si.tex", 415, "record/outside-perf3-r2"),
+    ("paper/jctc/si.tex", 379, "record/g3-funnel"),
+    ("paper/jctc/si.tex", 414, "record/outside-perf3-r2"),
     ("paper/jctc/data/g3_funnel/PROVENANCE", 1, "record/g3-funnel"),
     ("bench/template-free2-r7/README.md", 30, "record/template-free2-r4-escape"),
 )
@@ -4259,6 +4259,61 @@ def test_a_nested_audit_record_cite_is_checked(tmp_path, monkeypatch):
     assert {(r[1], r[2], r[3]) for r in audit.drifts()} == {
         (f"{path}:1", "the cited record ref has a bench/record-refs.csv row",
          "refs/audit/record/gmin-184/not-a-ref")}
+
+
+def _bench_drifts(monkeypatch, path: Path, text: str, mirrors: dict[str, str]):
+    path.write_text(text)
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
+    monkeypatch.setattr(audit_mod, "origin_audit_bench_refs", lambda: mirrors)
+    monkeypatch.setattr(audit_mod, "record_citation_sources", lambda: [str(path)])
+    audit = audit_mod.Audit()
+    audit_mod.bench_citation_checks(audit)
+    return {(r[1], r[2], r[3]) for r in audit.drifts()}
+
+
+def test_a_tex_percent_wrap_hides_a_bench_name(tmp_path, monkeypatch):
+    path = tmp_path / "note.tex"
+    mirrors = {}
+    got = _bench_drifts(
+        monkeypatch, path,
+        "see refs/audit/bench/morse-%\ngmin in the note\n",
+        mirrors,
+    )
+    assert got == {
+        (f"{path}:1", "the cited bench ref is an audit ref", "refs/audit/bench/morse-gmin")}
+
+
+def test_a_tex_percent_wrap_hides_a_record_name(tmp_path, monkeypatch):
+    path = tmp_path / "note.tex"
+    path.write_text("see refs/audit/record/gmin-%\n184 in the note\n")
+    monkeypatch.setattr(audit_mod, "record_citation_sources", lambda: [str(path)])
+    monkeypatch.setattr(audit_mod, "record_ref_status", lambda _path: ())
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", False)
+    audit = audit_mod.Audit()
+    audit_mod.record_citation_checks(audit)
+    assert {(r[1], r[2], r[3]) for r in audit.drifts()} == {
+        (f"{path}:1", "the cited record ref has a bench/record-refs.csv row",
+         "refs/audit/record/gmin-184")}
+
+
+def test_a_python_allowbreak_hides_a_bench_name(tmp_path, monkeypatch):
+    path = tmp_path / "note.py"
+    mirrors = {}
+    got = _bench_drifts(
+        monkeypatch, path,
+        'note = "refs/audit/bench/morse-\\\\allowbreak{}gmin"\n',
+        mirrors,
+    )
+    assert got == {
+        (f"{path}:1", "the cited bench ref is an audit ref", "refs/audit/bench/morse-gmin")}
+
+
+def test_a_hyphen_line_break_hides_a_bench_name(tmp_path, monkeypatch):
+    path = tmp_path / "README.md"
+    mirrors = {"refs/audit/bench/morse-gmin": "6d9c8d59c4935bd4164a1497864d46d748c272f3"}
+    got = _bench_drifts(monkeypatch, path, "see bench/morse-\ngmin in the note\n", mirrors)
+    assert got == {
+        (f"{path}:1", "a bench is cited by its refs/audit/bench ref", "bench/morse-gmin")}
 
 
 def test_a_remotes_origin_cite_is_bare(tmp_path, monkeypatch):
