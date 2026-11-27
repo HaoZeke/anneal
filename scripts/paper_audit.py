@@ -8670,9 +8670,10 @@ def _verified_aliases() -> tuple[tuple[str, str], ...]:
 
 
 # main() sets this true on every run, with or without --fetch-records,
-# and fetches each refs/audit/record/<name> and refs/audit/bench/<name>
-# ref by its full name. A direct call does not run main(), so the flag
-# stays at this value until the caller sets it.
+# fetches each refs/audit/record/<name> and refs/audit/bench/<name>
+# ref by its full name, and reads an archive commit from origin.
+# A direct call does not run main(), so the flag stays at this value
+# until the caller sets it.
 _FETCH_RECORDS = False
 _AUDIT_RECORD_REF_NAME = re.compile(r"refs/audit/record/[A-Za-z0-9][A-Za-z0-9._-]*")
 _BENCH_RECORD_REF = "bench/h2o8-matched"
@@ -8920,8 +8921,10 @@ def record_citations(path: str, text: str) -> list[tuple[int, str, bool]]:
 def record_citation_checks(audit: Audit) -> None:
     """Every record cited in the paper, a PROVENANCE file, a README or a doc is a registered audit ref.
 
-    A ref in ``ARCHIVE_RECORD_REFS`` passes instead when origin has it at its listed commit.
-    main() reads that from origin. A direct call reads it when ``_FETCH_RECORDS`` is set.
+    A ref in ``ARCHIVE_RECORD_REFS`` passes when origin has it at its listed commit.
+    main() sets the fetch flag on every run, with or without --fetch-records,
+    and reads that commit from origin. A direct call does not run main(), so
+    it reads origin only when the caller sets the flag.
     """
     registered = {ref for ref, _sha, _checks in record_ref_status(RECORD_REFS)}
     heads = origin_audit_record_refs() if _FETCH_RECORDS else {}
