@@ -8677,6 +8677,7 @@ def _verified_aliases() -> tuple[tuple[str, str], ...]:
 _FETCH_RECORDS = False
 _AUDIT_RECORD_REF_NAME = re.compile(r"refs/audit/record/[A-Za-z0-9][A-Za-z0-9._-]*")
 _BENCH_RECORD_REF = "bench/h2o8-matched"
+_AUDIT_FETCH_REF = "refs/audit/fetched"
 
 
 def audit_record_ref_name(ref: str) -> bool:
