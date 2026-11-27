@@ -8951,7 +8951,9 @@ def record_citation_checks(audit: Audit) -> None:
 
 
 _AUDIT_BENCH_REF_NAME = re.compile(r"refs/audit/bench/[A-Za-z0-9][A-Za-z0-9._-]*")
-_BENCH_CITATION = re.compile(r"(?<![A-Za-z0-9_.-])((?:[A-Za-z0-9_.-]+/)*)bench/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
+# The lookbehind is the record-cite rule: a URL, an absolute path and a
+# $VAR path are not cites.
+_BENCH_CITATION = re.compile(r"(?<![A-Za-z0-9_./$-])((?:[A-Za-z0-9_.-]+/)*)bench/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
 
 
 def audit_bench_ref_name(ref: str) -> bool:

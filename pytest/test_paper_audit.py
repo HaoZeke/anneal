@@ -4195,6 +4195,28 @@ def test_a_bare_bench_cite_with_an_audit_mirror_fails(tmp_path, monkeypatch, cit
         (f"{path}:1", "a bench is cited by its refs/audit/bench ref", citation)}
 
 
+@pytest.mark.parametrize("text", [
+    "see https://example.com/bench/crest-gaps in the note\n",
+    "see /tmp/bench/crest-gaps on disk\n",
+    "see $TMPDIR/bench/crest-gaps on disk\n",
+])
+def test_a_url_or_shell_bench_path_is_not_a_citation(tmp_path, monkeypatch, text):
+    mirrors = {"refs/audit/bench/crest-gaps": "1729bb1c37d9485f80500fbb617075765ff6db8e"}
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
+    monkeypatch.setattr(audit_mod, "origin_audit_bench_refs", lambda: mirrors)
+    path = tmp_path / "README.md"
+    path.write_text(text)
+    monkeypatch.setattr(audit_mod, "record_citation_sources", lambda: [str(path)])
+    audit = audit_mod.Audit()
+    audit_mod.bench_citation_checks(audit)
+    assert audit.drifts() == []
+    path.write_text(text + "see bench/crest-gaps\n")
+    audit = audit_mod.Audit()
+    audit_mod.bench_citation_checks(audit)
+    assert {(r[1], r[2], r[3]) for r in audit.drifts()} == {
+        (f"{path}:2", "a bench is cited by its refs/audit/bench ref", "bench/crest-gaps")}
+
+
 def test_an_audit_bench_ref_cite_passes_and_a_name_without_a_mirror_does_not_fail(tmp_path, monkeypatch):
     mirrors = {"refs/audit/bench/crest-gaps": "1729bb1c37d9485f80500fbb617075765ff6db8e"}
     monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
