@@ -95,6 +95,7 @@ CHECKS = (
     audit_mod.revision_map,
     audit_mod.all_revision_provenance,
     audit_mod.catalog_blob_checks,
+    audit_mod.head_only_record_checks,
 )
 PANEL_COMMIT = "9837358a"
 ASE_COMMIT = "61fa67cf"
@@ -4240,6 +4241,33 @@ def test_a_query_or_dot_record_path_is_not_a_citation(tmp_path, monkeypatch, tex
     path = tmp_path / "README.md"
     path.write_text(text)
     assert audit_mod.record_citations(str(path), text) == []
+
+
+def test_a_head_only_record_is_unused_until_a_cite_or_row_names_it(tmp_path, monkeypatch):
+    tip = "0123456789abcdef0123456789abcdef01234567"
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
+    monkeypatch.setattr(audit_mod, "origin_record_heads", lambda: ("", (("only-head", tip),)))
+    monkeypatch.setattr(audit_mod, "origin_audit_record_refs", lambda: {})
+    monkeypatch.setattr(audit_mod, "record_citation_sources", lambda: [])
+    monkeypatch.setattr(audit_mod, "_tracked_table_files", lambda: [])
+    audit = audit_mod.Audit()
+    audit_mod.head_only_record_checks(audit)
+    assert audit.drifts() == []
+    cited = tmp_path / "README.md"
+    cited.write_text("see record/only-head in the note\n")
+    monkeypatch.setattr(audit_mod, "record_citation_sources", lambda: [str(cited)])
+    audit = audit_mod.Audit()
+    audit_mod.head_only_record_checks(audit)
+    assert {(r[1], r[2], r[3]) for r in audit.drifts()} == {
+        (f"{cited}:1", "a head-only record is not an audit ref", "only-head")}
+    row = tmp_path / "rows.csv"
+    row.write_text(f"code_revision\n{tip}\n")
+    monkeypatch.setattr(audit_mod, "record_citation_sources", lambda: [])
+    monkeypatch.setattr(audit_mod, "_tracked_table_files", lambda: [str(row)])
+    audit = audit_mod.Audit()
+    audit_mod.head_only_record_checks(audit)
+    assert {(r[1], r[2], r[3]) for r in audit.drifts()} == {
+        (str(row), "a head-only record is not an audit ref", "only-head")}
 
 
 def test_an_origin_audit_record_prefix_is_a_citation(tmp_path, monkeypatch):

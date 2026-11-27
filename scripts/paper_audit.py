@@ -8705,6 +8705,84 @@ def bench_record_ref_name(ref: str) -> bool:
 
 
 @functools.cache
+def origin_record_heads() -> tuple[str, tuple[tuple[str, str], ...]]:
+    """Origin's refs/heads/record/* listing, as (message, (name, sha)...).
+
+    The message is empty when ls-remote answers. A failed ls-remote is the
+    message, not an empty list. This does not fetch or update those heads.
+    """
+    out = git("ls-remote", "origin", "refs/heads/record/*")
+    if out.returncode != 0:
+        return ("ls-remote origin refs/heads/record/* failed", ())
+    pairs = []
+    for line in out.stdout.splitlines():
+        sha, ref = line.split("\t", 1)
+        if ref.startswith("refs/heads/record/"):
+            pairs.append((ref.removeprefix("refs/heads/record/"), sha))
+    return ("", tuple(pairs))
+
+
+def clear_record_head_list() -> None:
+    """Drop the cached origin record-head listing."""
+    origin_record_heads.cache_clear()
+
+
+def _tracked_table_files() -> list[str]:
+    """Tracked csv and jsonl files. A head-only tip is sought in these and in cites."""
+    found = git("ls-files", "-z", "**/*.csv", "**/*.jsonl").stdout.split("\0")
+    return sorted({path for path in found if path})
+
+
+def _depends_on_head(citation: str, name: str) -> bool:
+    tail = f"record/{name}"
+    return citation == tail or citation.endswith(f"/{tail}")
+
+
+def head_only_record_checks(audit: Audit) -> None:
+    """A record head with no audit ref is drift when a cite or a row uses it.
+
+    The heads themselves are not updated. A head with no cite and no row
+    that names its tip is unused, and that is not drift.
+    """
+    if not _FETCH_RECORDS:
+        return
+    message, pairs = origin_record_heads()
+    if message:
+        audit.record(False, "record heads", "the record heads can be listed", message, "listed")
+        return
+    audit_refs = origin_audit_record_refs()
+    heads = {name: sha for name, sha in pairs if f"refs/audit/record/{name}" not in audit_refs}
+    deps: set[tuple[str, str]] = set()
+    by_sha = {sha: name for name, sha in heads.items()}
+    for path in record_citation_sources():
+        try:
+            text = audit.text(path)
+        except (OSError, UnicodeDecodeError):
+            continue
+        for number, citation, _audit_form in record_citations(path, text):
+            for name in heads:
+                if _depends_on_head(citation, name):
+                    deps.add((f"{path}:{number}", name))
+        for sha, name in by_sha.items():
+            if sha in text:
+                deps.add((path, name))
+    for path in _tracked_table_files():
+        try:
+            text = audit.text(path)
+        except (OSError, UnicodeDecodeError):
+            continue
+        for sha, name in by_sha.items():
+            if sha in text:
+                deps.add((path, name))
+    if not deps:
+        audit.record(True, "record heads", "a head-only record is unused", "none", "none")
+        return
+    for where, name in sorted(deps):
+        audit.record(False, where, "a head-only record is not an audit ref", name,
+                     f"refs/audit/record/{name}")
+
+
+@functools.cache
 def origin_audit_record_refs() -> dict[str, str]:
     """The refs/audit/record/* refs on origin, by full name. Empty when origin cannot be reached."""
     out = git("ls-remote", "origin", "refs/audit/record/*")
@@ -10112,7 +10190,8 @@ def run(report: bool = False, write_map: bool = False, pre_submission: bool = Fa
         supporting_information, release, paper_0120,
         gad_published, openconf, conf_miss4, head_to_head, sc96_78_howto, stale_claims,
         tip4p_panel, covalent_panels, covalent_gfn2, printed_harnesses, record_citation_checks,
-        bench_citation_checks, cited_ref_ancestry_checks, catalog_blob_checks, ase_gofee,
+        bench_citation_checks, cited_ref_ancestry_checks, catalog_blob_checks,
+        head_only_record_checks, ase_gofee,
         lj_large, bench_prose, manuscript_ase, manuscript_knockouts,
         manuscript_priors, panel_references, generated_tables,
         supporting_numbers, manuscript_new, manuscript_followups, cover_letter,
@@ -10177,6 +10256,7 @@ def main(argv: list[str]) -> int:
     _record_ref_status.cache_clear()
     origin_audit_record_refs.cache_clear()
     origin_bench_record_heads.cache_clear()
+    clear_record_head_list()
     _origin_audit_bench_query.cache_clear()
     return run(args.report, args.write_revision_map, args.pre_submission)
 
