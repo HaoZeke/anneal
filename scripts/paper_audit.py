@@ -8865,9 +8865,9 @@ def _record_branch_prefix(prefix: str) -> bool:
     """True when prefix names a branch, not a path in this tree.
 
     Branch forms are an empty prefix, one remote segment such as upstream/,
-    refs/heads/ and refs/remotes/<remote>/. A remote may contain a slash.
-    A remote segment is a branch prefix only when that name is not tracked
-    at the repo root, so paper/record/<name> stays a path.
+    refs/heads/, refs/remotes/<remote>/ and remotes/<remote>/. A remote may
+    contain a slash. A remote segment is a branch prefix only when that name
+    is not tracked at the repo root, so paper/record/<name> stays a path.
     """
     if prefix == "":
         return True
@@ -8875,6 +8875,9 @@ def _record_branch_prefix(prefix: str) -> bool:
         return True
     if prefix.startswith("refs/remotes/") and prefix.endswith("/"):
         remote = prefix[len("refs/remotes/"):-1]
+        return bool(remote) and ".." not in remote
+    if prefix.startswith("remotes/") and prefix.endswith("/"):
+        remote = prefix[len("remotes/"):-1]
         return bool(remote) and ".." not in remote
     if prefix.count("/") == 1 and not prefix.startswith("refs/"):
         return prefix[:-1] not in _tracked_root_entries()
