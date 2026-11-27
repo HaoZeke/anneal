@@ -5,9 +5,9 @@
     python3 scripts/ingest_record.py NAME SHA [--remote origin]
 
 A bare name is refs/audit/bench/<name>, and record/<name> is
-refs/audit/record/<name>. The ref is fetched into a temporary ref and
-that ref is deleted. The script does not merge, does not check out a
-branch, and does not push.
+refs/audit/record/<name>. A name that is a head is refused. The ref is
+fetched into a temporary ref and that ref is deleted. The script does
+not merge, does not check out a branch, and does not push.
 Rows are written only when every revision field of every row is a
 commit and every harness commit in them is an ancestor of HEAD, an
 external pin, or a repository URL at a full SHA. A blank, "unknown" or
@@ -373,18 +373,22 @@ def install_rows(root: Path, blobs: dict[str, bytes]) -> None:
 
 
 def audit_fetch_ref(branch: str) -> str:
-    """The remote ref a branch argument names.
+    """The audit ref a name fetches.
 
     A bare name is refs/audit/bench/<name>. record/<name> is
-    refs/audit/record/<name>. A full refs/ name is used as given.
+    refs/audit/record/<name>, and bench/<name> is refs/audit/bench/<name>.
+    A refs/audit/record or refs/audit/bench name is used as given. Any other
+    name is a head and is refused.
     """
-    if branch.startswith("refs/"):
+    if branch.startswith(("refs/audit/record/", "refs/audit/bench/")):
         return branch
+    if branch.startswith("refs/"):
+        raise SystemExit(f"refusing head {branch}")
     if branch.startswith(("record/", "bench/")):
         return f"refs/audit/{branch}"
     if "/" not in branch:
         return f"refs/audit/bench/{branch}"
-    return branch
+    raise SystemExit(f"refusing head {branch}")
 
 
 def _check_name(branch: str, sha: str) -> None:

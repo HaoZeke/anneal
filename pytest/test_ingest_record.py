@@ -259,6 +259,51 @@ def test_a_bare_name_and_a_record_name_fetch_audit_refs(tmp_path: Path):
     assert HELD in (root / ROW).read_text()
 
 
+def test_a_head_name_does_not_install_that_commit(tmp_path: Path):
+    module = ingest()
+    for name in ("ase/panel", "upstream/ase-panel", "refs/heads/ase-panel", "refs/remotes/origin/ase-panel"):
+        with pytest.raises(SystemExit, match="refusing head"):
+            module.audit_fetch_ref(name)
+    assert module.audit_fetch_ref("ase-panel") == "refs/audit/bench/ase-panel"
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=remote, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "fixture@example.com"], cwd=remote, check=True)
+    subprocess.run(["git", "config", "user.name", "Fixture"], cwd=remote, check=True)
+    row = remote / ROW
+    row.parent.mkdir(parents=True)
+    row.write_text(f"system,host,code_revision\nfixture,{TOKEN},{HELD}\n")
+    subprocess.run(["git", "add", ROW], cwd=remote, check=True)
+    subprocess.run(["git", "commit", "-m", "head rows"], cwd=remote, check=True, capture_output=True)
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=remote, check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    subprocess.run(["git", "update-ref", "refs/heads/ase/panel", head], cwd=remote, check=True)
+    subprocess.run(["git", "update-ref", "refs/heads/upstream/ase-panel", head], cwd=remote, check=True)
+    row.write_text("system,host,code_revision\nfixture,audit,audit\n")
+    subprocess.run(["git", "add", ROW], cwd=remote, check=True)
+    subprocess.run(["git", "commit", "-m", "audit rows"], cwd=remote, check=True, capture_output=True)
+    audit_tip = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=remote, check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    assert audit_tip != head
+    subprocess.run(["git", "update-ref", "refs/audit/bench/ase-panel", audit_tip], cwd=remote, check=True)
+    root = tmp_path / "tree"
+    root.mkdir()
+    git_repo(root)
+    rows = {
+        name: module.Record(key="fixture", paths=(ROW,), reason="rerun pending", refresh=lambda _root: None)
+        for name in ("ase/panel", "upstream/ase-panel")
+    }
+    for name in ("ase/panel", "upstream/ase-panel"):
+        with pytest.raises(SystemExit, match="refusing head"):
+            module.ingest(
+                name, head, remote=str(remote), root=root, git_dir=root,
+                catalog=rows, reachable_repo=ROOT,
+            )
+        assert not (root / ROW).exists()
+
+
 def test_named_remote_fetches_via_scratch_repo_with_default_reachable_repo(tmp_path: Path, monkeypatch):
     module = ingest()
     bare = tmp_path / "origin.git"
