@@ -4266,6 +4266,31 @@ def test_mirrored_bench_cites_use_audit_refs():
     assert audit.drifts() == []
 
 
+def test_a_failed_bench_ls_remote_stops_before_drift(monkeypatch, capsys):
+    real = audit_mod.git
+
+    def failing(*args, stdin=None):
+        if args[:3] == ("ls-remote", "origin", "refs/audit/bench/*"):
+            return subprocess.CompletedProcess(["git", *args], 128, "", "fatal: unable to access origin\n")
+        return real(*args, stdin=stdin)
+
+    monkeypatch.setattr(audit_mod, "git", failing)
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
+    audit_mod._origin_audit_bench_query.cache_clear()
+    try:
+        code = audit_mod.run()
+        listed = real("for-each-ref", "--format=%(refname)", "refs/audit/bench").stdout.split()
+        local = {ref.removeprefix("refs/audit/bench/") for ref in listed}
+        assert audit_mod.audit_bench_mirror_names() == local
+    finally:
+        audit_mod._origin_audit_bench_query.cache_clear()
+    captured = capsys.readouterr()
+    assert code == 2
+    assert "ls-remote origin refs/audit/bench/* failed; the bench refs cannot be listed" in captured.err
+    assert "drifted" not in captured.out
+    assert "drifted" not in captured.err
+
+
 def test_a_cited_commit_must_be_reachable_from_the_cited_ref(tmp_path, monkeypatch):
     head = git("rev-parse", "HEAD").stdout.strip()
     parent = git("rev-parse", "HEAD^").stdout.strip()

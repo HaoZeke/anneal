@@ -8986,20 +8986,51 @@ def audit_bench_ref_name(ref: str) -> bool:
 
 
 @functools.cache
-def origin_audit_bench_refs() -> dict[str, str]:
-    """The refs/audit/bench/* refs on origin, by full name. Empty when origin cannot be reached."""
+def _origin_audit_bench_query() -> tuple[str, tuple[tuple[str, str], ...]]:
+    """Origin's refs/audit/bench/* listing.
+
+    The message is empty when ls-remote answers, including when origin has
+    no such refs. A failed ls-remote is the message, not an empty list.
+    """
     out = git("ls-remote", "origin", "refs/audit/bench/*")
     if out.returncode != 0:
-        return {}
-    return {ref: sha for sha, ref in (line.split("\t") for line in out.stdout.splitlines())}
+        return ("ls-remote origin refs/audit/bench/* failed; the bench refs cannot be listed", ())
+    pairs = tuple((ref, sha) for sha, ref in (line.split("\t") for line in out.stdout.splitlines()))
+    return ("", pairs)
+
+
+def origin_audit_bench_refs() -> dict[str, str]:
+    """The refs/audit/bench/* refs on origin, by full name.
+
+    Empty when the listing failed. That failure is ``audit_bench_remote_error``,
+    and the audit stops rather than treating the failure as no mirrors.
+    """
+    _message, pairs = _origin_audit_bench_query()
+    return dict(pairs)
+
+
+def audit_bench_remote_error() -> str:
+    """Why origin's bench refs could not be listed. Empty when not fetching or the list arrived."""
+    if not _FETCH_RECORDS:
+        return ""
+    message, _pairs = _origin_audit_bench_query()
+    return message
+
+
+def _local_audit_bench_names() -> set[str]:
+    listed = git("for-each-ref", "--format=%(refname)", "refs/audit/bench").stdout.split()
+    return {ref.removeprefix("refs/audit/bench/") for ref in listed}
 
 
 def audit_bench_mirror_names() -> set[str]:
-    """Names with a refs/audit/bench/<name> ref on origin, or locally when not fetching."""
-    if _FETCH_RECORDS:
+    """Names with a refs/audit/bench/<name> ref on origin, or locally when not fetching.
+
+    A failed ls-remote uses the local refs. A bare cite and an audit cite
+    both read this set.
+    """
+    if _FETCH_RECORDS and not audit_bench_remote_error():
         return {ref.removeprefix("refs/audit/bench/") for ref in origin_audit_bench_refs()}
-    listed = git("for-each-ref", "--format=%(refname)", "refs/audit/bench").stdout.split()
-    return {ref.removeprefix("refs/audit/bench/") for ref in listed}
+    return _local_audit_bench_names()
 
 
 def _configured_audit_bench_tips() -> tuple[tuple[str, str], ...]:
@@ -9994,6 +10025,10 @@ def run(report: bool = False, write_map: bool = False, pre_submission: bool = Fa
         for problem in problems:
             print(f"paper_audit: cannot check revisions: {problem}", file=sys.stderr)
         return 2
+    remote_error = audit_bench_remote_error()
+    if remote_error:
+        print(f"paper_audit: cannot check revisions: {remote_error}", file=sys.stderr)
+        return 2
     audit = Audit()
     for check in (
         paired_statistics, manuscript_gmin, withdrawn_benchmarks,
@@ -10065,7 +10100,7 @@ def main(argv: list[str]) -> int:
     _record_ref_status.cache_clear()
     origin_audit_record_refs.cache_clear()
     origin_bench_record_heads.cache_clear()
-    origin_audit_bench_refs.cache_clear()
+    _origin_audit_bench_query.cache_clear()
     return run(args.report, args.write_revision_map, args.pre_submission)
 
 
