@@ -9190,15 +9190,65 @@ def fetch_audit_bench_refs() -> None:
 
     The revision index records whichever of these refs exist when it is
     built. A fetch that moves one drops that cache so the next index sees it.
+    A non-fast-forward fetch is remembered and checked against the pin.
+    The refspec has no leading +, so a force-move is not applied.
     """
+    global _BENCH_FETCH_FAILURES
     if not _FETCH_RECORDS:
+        _BENCH_FETCH_FAILURES = ()
         return
     before = _configured_audit_bench_tips()
+    failures = []
     for branch in (*AUDIT_REMOTE_BRANCHES, *AUDIT_OPTIONAL_REMOTES):
-        if audit_bench_ref_name(branch):
-            git("fetch", "--quiet", "--no-tags", "origin", f"{branch}:{branch}")
+        if not audit_bench_ref_name(branch):
+            continue
+        fetched = git("fetch", "--quiet", "--no-tags", "origin", f"{branch}:{branch}")
+        if fetched.returncode != 0:
+            failures.append(branch)
+    _BENCH_FETCH_FAILURES = tuple(failures)
     if _configured_audit_bench_tips() != before:
         revision_index.cache_clear()
+
+
+_BENCH_FETCH_FAILURES: tuple[str, ...] = ()
+BENCH_REF_PINS = "bench/audit-bench-refs.csv"
+
+
+def bench_ref_pins() -> dict[str, str]:
+    """The pinned commit of each refs/audit/bench ref the audit names."""
+    path = ROOT / BENCH_REF_PINS
+    if not path.is_file():
+        return {}
+    with path.open(newline="") as handle:
+        rows = csv.DictReader(line for line in handle if line.strip() and not line.startswith("#"))
+        return {row["ref"].strip(): row["sha"].strip() for row in rows}
+
+
+def bench_fetch_failures() -> tuple[str, ...]:
+    """Configured bench refs whose last fetch was not a fast-forward."""
+    return _BENCH_FETCH_FAILURES
+
+
+def _fetched_bench_refs() -> tuple[str, ...]:
+    return tuple(branch for branch in (*AUDIT_REMOTE_BRANCHES, *AUDIT_OPTIONAL_REMOTES) if audit_bench_ref_name(branch))
+
+
+def bench_pin_checks(audit: Audit) -> None:
+    """Each pinned bench ref is advertised at that commit, and a fetched one fast-forwards."""
+    pins = bench_ref_pins()
+    if not pins:
+        audit.record(False, BENCH_REF_PINS, "bench ref pins are listed", "absent", "listed")
+        return
+    advertised = origin_audit_bench_refs() if _FETCH_RECORDS else {}
+    failed = set(bench_fetch_failures())
+    for ref in sorted(pins):
+        sha = pins[ref]
+        if _FETCH_RECORDS:
+            got = advertised.get(ref, "")
+            audit.record(got == sha, ref, "the bench ref is at its pinned commit", got or "absent", sha)
+        if ref in _fetched_bench_refs():
+            audit.record(ref not in failed, ref, "the bench ref fetches onto its pin",
+                         "fetch failed" if ref in failed else "fetched", "fetched")
 
 
 def bench_citations(path: str, text: str) -> list[tuple[int, str, bool, str]]:
@@ -10191,7 +10241,7 @@ def run(report: bool = False, write_map: bool = False, pre_submission: bool = Fa
         gad_published, openconf, conf_miss4, head_to_head, sc96_78_howto, stale_claims,
         tip4p_panel, covalent_panels, covalent_gfn2, printed_harnesses, record_citation_checks,
         bench_citation_checks, cited_ref_ancestry_checks, catalog_blob_checks,
-        head_only_record_checks, ase_gofee,
+        head_only_record_checks, bench_pin_checks, ase_gofee,
         lj_large, bench_prose, manuscript_ase, manuscript_knockouts,
         manuscript_priors, panel_references, generated_tables,
         supporting_numbers, manuscript_new, manuscript_followups, cover_letter,

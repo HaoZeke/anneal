@@ -96,6 +96,7 @@ CHECKS = (
     audit_mod.all_revision_provenance,
     audit_mod.catalog_blob_checks,
     audit_mod.head_only_record_checks,
+    audit_mod.bench_pin_checks,
 )
 PANEL_COMMIT = "9837358a"
 ASE_COMMIT = "61fa67cf"
@@ -466,6 +467,43 @@ def _bench_fetch_git(tips, on_fetch):
         return subprocess.CompletedProcess(args, 0, "", "")
 
     return git
+
+
+def test_a_moved_bench_ref_fails_its_pin(monkeypatch):
+    pins = dict(audit_mod.bench_ref_pins())
+    ref = "refs/audit/bench/crest-gaps"
+    pins[ref] = "b" * 40
+    advertised = dict(audit_mod.origin_audit_bench_refs())
+    advertised[ref] = "c" * 40
+    monkeypatch.setattr(audit_mod, "bench_ref_pins", lambda: pins)
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
+    monkeypatch.setattr(audit_mod, "origin_audit_bench_refs", lambda: advertised)
+    monkeypatch.setattr(audit_mod, "bench_fetch_failures", lambda: ())
+    audit = audit_mod.Audit()
+    audit_mod.bench_pin_checks(audit)
+    assert {(r[1], r[2]) for r in audit.drifts()} == {
+        (ref, "the bench ref is at its pinned commit")}
+
+
+def test_a_non_fast_forward_bench_fetch_is_reported(monkeypatch):
+    real = audit_mod.git
+
+    def fetching(*args, stdin=None):
+        if args[:4] == ("fetch", "--quiet", "--no-tags", "origin") and args[4].startswith("refs/audit/bench/"):
+            return subprocess.CompletedProcess(["git", *args], 1, "", "non-fast-forward\n")
+        return real(*args, stdin=stdin)
+
+    monkeypatch.setattr(audit_mod, "git", fetching)
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
+    try:
+        audit_mod.fetch_audit_bench_refs()
+        audit = audit_mod.Audit()
+        audit_mod.bench_pin_checks(audit)
+        failed = {r[1] for r in audit.drifts() if r[2] == "the bench ref fetches onto its pin"}
+        assert failed == set(audit_mod._fetched_bench_refs())
+    finally:
+        monkeypatch.setattr(audit_mod, "git", real)
+        audit_mod.fetch_audit_bench_refs()
 
 
 def test_a_changed_bench_tip_drops_the_revision_index(monkeypatch):
