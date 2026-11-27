@@ -8669,8 +8669,8 @@ def _verified_aliases() -> tuple[tuple[str, str], ...]:
     return tuple(verified_aliases(Audit(), table, index).items())
 
 
-# Network reads of record refs are off unless main() is passed --fetch-records.
-# Each refs/audit/record/<name> ref is fetched by its full name.
+# Direct calls leave network reads off. main() fetches each
+# refs/audit/record/<name> and refs/audit/bench/<name> ref by its full name.
 _FETCH_RECORDS = False
 _AUDIT_RECORD_REF_NAME = re.compile(r"refs/audit/record/[A-Za-z0-9][A-Za-z0-9._-]*")
 _BENCH_RECORD_REF = "bench/h2o8-matched"
@@ -8918,8 +8918,8 @@ def record_citations(path: str, text: str) -> list[tuple[int, str, bool]]:
 def record_citation_checks(audit: Audit) -> None:
     """Every record cited in the paper, a PROVENANCE file, a README or a doc is a registered audit ref.
 
-    A ref in ``ARCHIVE_RECORD_REFS`` passes instead when origin holds it at its listed SHA, which is only
-    read under --fetch-records.
+    A ref in ``ARCHIVE_RECORD_REFS`` passes instead when origin has it at its listed commit.
+    main() reads that from origin. A direct call reads it when ``_FETCH_RECORDS`` is set.
     """
     registered = {ref for ref, _sha, _checks in record_ref_status(RECORD_REFS)}
     heads = origin_audit_record_refs() if _FETCH_RECORDS else {}
