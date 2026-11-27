@@ -8854,6 +8854,13 @@ def _tracked_record_dirs() -> frozenset[str]:
     return frozenset(line for line in out.stdout.splitlines() if line.startswith("record/"))
 
 
+@functools.cache
+def _tracked_bench_dirs() -> frozenset[str]:
+    """Tracked directories under bench/, as bench/<name> paths."""
+    out = git("ls-tree", "-d", "-r", "--name-only", "HEAD", "bench")
+    return frozenset(line for line in out.stdout.splitlines() if line.startswith("bench/"))
+
+
 def _record_branch_prefix(prefix: str) -> bool:
     """True when prefix names a branch, not a path in this tree.
 
@@ -8876,8 +8883,18 @@ def _record_branch_prefix(prefix: str) -> bool:
 
 def _full_record_name(line: str, end: int, name: str) -> tuple[str, int]:
     """Keep later name segments when they are not a path under a tracked record directory."""
+    return _full_slashed_name(line, end, name, "record", _tracked_record_dirs())
+
+
+def _full_bench_name(line: str, end: int, name: str) -> tuple[str, int]:
+    """Keep later name segments when they are not a path under a tracked bench directory."""
+    return _full_slashed_name(line, end, name, "bench", _tracked_bench_dirs())
+
+
+def _full_slashed_name(line: str, end: int, name: str, kind: str, tracked: frozenset[str]) -> tuple[str, int]:
+    """Keep later name segments when they are not a path under a tracked directory."""
     while end < len(line) and line[end] == "/":
-        if f"record/{name}" in _tracked_record_dirs():
+        if f"{kind}/{name}" in tracked:
             break
         part = _RECORD_NAME_PART.match(line, end + 1)
         if part is None:
@@ -9012,7 +9029,9 @@ def fetch_audit_bench_refs() -> None:
 def bench_citations(path: str, text: str) -> list[tuple[int, str, bool, str]]:
     """Each bench ref cited in text, as (line, citation, is the audit ref form, name).
 
-    A bench/<name>/ path is not a ref. TeX break hints are dropped first.
+    A bench/<name>/ path under a tracked bench directory is not a ref. A
+    further slash keeps the next name segment, so a nested audit ref is
+    checked. TeX break hints are dropped first.
     """
     if path.endswith(".tex"):
         text = re.sub(r"\\allowbreak(\{\})?\s*", "", text).replace("\\_", "_")
@@ -9020,12 +9039,14 @@ def bench_citations(path: str, text: str) -> list[tuple[int, str, bool, str]]:
     for number, line in enumerate(text.splitlines(), 1):
         for match in _BENCH_CITATION.finditer(line):
             prefix, name = match.groups()
-            if line[match.end():].startswith("/"):
-                continue
+            name, end = _full_bench_name(line, match.end(), name)
             if prefix == "refs/audit/" or prefix.endswith("/refs/audit/"):
                 out.append((number, f"refs/audit/bench/{name}", True, name))
             elif _record_branch_prefix(prefix):
-                out.append((number, match.group(0), False, name))
+                if (not prefix and end < len(line) and line[end] == "/"
+                        and f"bench/{name}" in _tracked_bench_dirs()):
+                    continue
+                out.append((number, line[match.start():end], False, name))
     return out
 
 

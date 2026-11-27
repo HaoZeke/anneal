@@ -4217,6 +4217,19 @@ def test_a_url_or_shell_bench_path_is_not_a_citation(tmp_path, monkeypatch, text
         (f"{path}:2", "a bench is cited by its refs/audit/bench ref", "bench/crest-gaps")}
 
 
+def test_a_nested_audit_bench_cite_is_checked(tmp_path, monkeypatch):
+    mirrors = {"refs/audit/bench/crest-gaps": "1729bb1c37d9485f80500fbb617075765ff6db8e"}
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
+    monkeypatch.setattr(audit_mod, "origin_audit_bench_refs", lambda: mirrors)
+    path = tmp_path / "README.md"
+    path.write_text("see refs/audit/bench/no/such and bench/crest-gaps/rows.csv\n")
+    monkeypatch.setattr(audit_mod, "record_citation_sources", lambda: [str(path)])
+    audit = audit_mod.Audit()
+    audit_mod.bench_citation_checks(audit)
+    assert {(r[1], r[2], r[3], r[4]) for r in audit.drifts()} == {
+        (f"{path}:1", "the cited bench ref is an audit ref", "refs/audit/bench/no/such", "absent")}
+
+
 def test_an_audit_bench_ref_cite_passes_and_a_name_without_a_mirror_does_not_fail(tmp_path, monkeypatch):
     mirrors = {"refs/audit/bench/crest-gaps": "1729bb1c37d9485f80500fbb617075765ff6db8e"}
     monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
