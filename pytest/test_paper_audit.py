@@ -119,6 +119,9 @@ def panel_tokens(system):
 
 @pytest.fixture(scope="module")
 def audited():
+    # run() fetches these before it builds the revision index. The checks
+    # below build that index too, so they take the same fetch first.
+    audit_mod.fetch_audit_bench_refs()
     audit = audit_mod.Audit()
     for check in CHECKS:
         check(audit)
@@ -444,6 +447,44 @@ def test_a_heads_only_clone_fetches_missing_bench_refs(tmp_path, monkeypatch):
     assert "refs/audit/bench/crest-gaps:refs/audit/bench/crest-gaps" in fetched
     assert "refs/audit/bench/gmin-sc3:refs/audit/bench/gmin-sc3" in fetched
     assert audit_mod.unauditable() == []
+
+
+def _bench_fetch_git(tips, on_fetch):
+    def git(*args, stdin=None):
+        if args[:1] == ("check-ref-format",):
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if args[:3] == ("rev-parse", "--verify", "--quiet"):
+            ref = args[3][:-len("^{commit}")]
+            sha = tips.get(ref, "")
+            return subprocess.CompletedProcess(args, 0 if sha else 1, f"{sha}\n" if sha else "", "")
+        if args[:4] == ("fetch", "--quiet", "--no-tags", "origin"):
+            on_fetch(args[4].split(":", 1)[0])
+            return subprocess.CompletedProcess(args, 0, "", "")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    return git
+
+
+def test_a_changed_bench_tip_drops_the_revision_index(monkeypatch):
+    tips = {}
+    monkeypatch.setattr(audit_mod, "git", _bench_fetch_git(tips, lambda ref: tips.__setitem__(ref, "b" * 40)))
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
+    cleared = []
+    monkeypatch.setattr(audit_mod.revision_index, "cache_clear", lambda: cleared.append(1))
+    audit_mod.fetch_audit_bench_refs()
+    assert cleared == [1]
+
+
+def test_an_unchanged_bench_fetch_keeps_the_revision_index(monkeypatch):
+    present = "a" * 40
+    tips = {branch: present for branch in (*audit_mod.AUDIT_REMOTE_BRANCHES, *audit_mod.AUDIT_OPTIONAL_REMOTES)
+            if branch.startswith("refs/audit/bench/")}
+    monkeypatch.setattr(audit_mod, "git", _bench_fetch_git(tips, lambda ref: tips.__setitem__(ref, present)))
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
+    cleared = []
+    monkeypatch.setattr(audit_mod.revision_index, "cache_clear", lambda: cleared.append(1))
+    audit_mod.fetch_audit_bench_refs()
+    assert cleared == []
 
 
 def test_an_advertised_release_tag_need_not_be_fetched(monkeypatch):

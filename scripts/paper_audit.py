@@ -8975,13 +8975,31 @@ def audit_bench_mirror_names() -> set[str]:
     return {ref.removeprefix("refs/audit/bench/") for ref in listed}
 
 
+def _configured_audit_bench_tips() -> tuple[tuple[str, str], ...]:
+    """The local tip of each configured refs/audit/bench ref, or '' when absent."""
+    tips = []
+    for branch in (*AUDIT_REMOTE_BRANCHES, *AUDIT_OPTIONAL_REMOTES):
+        if not audit_bench_ref_name(branch):
+            continue
+        found = git("rev-parse", "--verify", "--quiet", f"{branch}^{{commit}}")
+        tips.append((branch, found.stdout.strip() if found.returncode == 0 else ""))
+    return tuple(tips)
+
+
 def fetch_audit_bench_refs() -> None:
-    """Fetch each configured refs/audit/bench/<name> ref by its full name."""
+    """Fetch each configured refs/audit/bench/<name> ref by its full name.
+
+    The revision index records whichever of these refs exist when it is
+    built. A fetch that moves one drops that cache so the next index sees it.
+    """
     if not _FETCH_RECORDS:
         return
+    before = _configured_audit_bench_tips()
     for branch in (*AUDIT_REMOTE_BRANCHES, *AUDIT_OPTIONAL_REMOTES):
         if audit_bench_ref_name(branch):
             git("fetch", "--quiet", "--no-tags", "origin", f"{branch}:{branch}")
+    if _configured_audit_bench_tips() != before:
+        revision_index.cache_clear()
 
 
 def bench_citations(path: str, text: str) -> list[tuple[int, str, bool, str]]:
