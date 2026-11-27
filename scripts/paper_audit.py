@@ -8884,20 +8884,31 @@ def _record_branch_prefix(prefix: str) -> bool:
     return False
 
 
-def _full_record_name(line: str, end: int, name: str) -> tuple[str, int]:
+def _audit_ref_prefix(prefix: str) -> bool:
+    """True when prefix is refs/audit/ or a remote path that ends in that."""
+    return prefix == "refs/audit/" or prefix.endswith("/refs/audit/")
+
+
+def _full_record_name(line: str, end: int, name: str, stop_at_tracked: bool = True) -> tuple[str, int]:
     """Keep later name segments when they are not a path under a tracked record directory."""
-    return _full_slashed_name(line, end, name, "record", _tracked_record_dirs())
+    return _full_slashed_name(line, end, name, "record", _tracked_record_dirs(), stop_at_tracked)
 
 
-def _full_bench_name(line: str, end: int, name: str) -> tuple[str, int]:
+def _full_bench_name(line: str, end: int, name: str, stop_at_tracked: bool = True) -> tuple[str, int]:
     """Keep later name segments when they are not a path under a tracked bench directory."""
-    return _full_slashed_name(line, end, name, "bench", _tracked_bench_dirs())
+    return _full_slashed_name(line, end, name, "bench", _tracked_bench_dirs(), stop_at_tracked)
 
 
-def _full_slashed_name(line: str, end: int, name: str, kind: str, tracked: frozenset[str]) -> tuple[str, int]:
-    """Keep later name segments when they are not a path under a tracked directory."""
+def _full_slashed_name(
+    line: str, end: int, name: str, kind: str, tracked: frozenset[str], stop_at_tracked: bool = True,
+) -> tuple[str, int]:
+    """Keep later name segments when they are not a path under a tracked directory.
+
+    An audit ref keeps every later segment. Stopping at a tracked directory
+    would record the parent, and the nested name would pass.
+    """
     while end < len(line) and line[end] == "/":
-        if f"{kind}/{name}" in tracked:
+        if stop_at_tracked and f"{kind}/{name}" in tracked:
             break
         part = _RECORD_NAME_PART.match(line, end + 1)
         if part is None:
@@ -8927,7 +8938,7 @@ def record_citations(path: str, text: str) -> list[tuple[int, str, bool]]:
     for number, line in enumerate(text.splitlines(), 1):
         for match in _RECORD_CITATION.finditer(line):
             prefix, name = match.groups()
-            name, end = _full_record_name(line, match.end(), name)
+            name, end = _full_record_name(line, match.end(), name, stop_at_tracked=not _audit_ref_prefix(prefix))
             if prefix == "refs/audit/":
                 out.append((number, f"refs/audit/record/{name}", True))
             elif _record_branch_prefix(prefix):
@@ -8997,6 +9008,11 @@ def _origin_audit_bench_query() -> tuple[str, tuple[tuple[str, str], ...]]:
         return ("ls-remote origin refs/audit/bench/* failed; the bench refs cannot be listed", ())
     pairs = tuple((ref, sha) for sha, ref in (line.split("\t") for line in out.stdout.splitlines()))
     return ("", pairs)
+
+
+def clear_audit_bench_list() -> None:
+    """Drop the cached origin bench listing so the next read asks origin again."""
+    _origin_audit_bench_query.cache_clear()
 
 
 def origin_audit_bench_refs() -> dict[str, str]:
@@ -9073,8 +9089,8 @@ def bench_citations(path: str, text: str) -> list[tuple[int, str, bool, str]]:
     for number, line in enumerate(text.splitlines(), 1):
         for match in _BENCH_CITATION.finditer(line):
             prefix, name = match.groups()
-            name, end = _full_bench_name(line, match.end(), name)
-            if prefix == "refs/audit/" or prefix.endswith("/refs/audit/"):
+            name, end = _full_bench_name(line, match.end(), name, stop_at_tracked=not _audit_ref_prefix(prefix))
+            if _audit_ref_prefix(prefix):
                 out.append((number, f"refs/audit/bench/{name}", True, name))
             elif _record_branch_prefix(prefix):
                 if (not prefix and end < len(line) and line[end] == "/"
@@ -10019,6 +10035,7 @@ def _ratio_arms(label: str, labels: dict[str, str]) -> tuple[str | None, str | N
 
 
 def run(report: bool = False, write_map: bool = False, pre_submission: bool = False) -> int:
+    clear_audit_bench_list()
     fetch_audit_bench_refs()
     problems = unauditable()
     if problems:

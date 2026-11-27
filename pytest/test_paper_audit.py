@@ -4218,16 +4218,47 @@ def test_a_url_or_shell_bench_path_is_not_a_citation(tmp_path, monkeypatch, text
 
 
 def test_a_nested_audit_bench_cite_is_checked(tmp_path, monkeypatch):
-    mirrors = {"refs/audit/bench/crest-gaps": "1729bb1c37d9485f80500fbb617075765ff6db8e"}
+    mirrors = {
+        "refs/audit/bench/crest-gaps": "1729bb1c37d9485f80500fbb617075765ff6db8e",
+        "refs/audit/bench/morse-gmin": "6d9c8d59c4935bd4164a1497864d46d748c272f3",
+        "refs/audit/bench/gad-published": "f0dfa206d6bc0dd0a198e8c2f2ecfca94ae55367",
+        "refs/audit/bench/ase-lj75": "c2de652dca0bc75e2b0cb4afffac91fd656404e4",
+    }
     monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
     monkeypatch.setattr(audit_mod, "origin_audit_bench_refs", lambda: mirrors)
     path = tmp_path / "README.md"
-    path.write_text("see refs/audit/bench/no/such and bench/crest-gaps/rows.csv\n")
+    path.write_text(
+        "see refs/audit/bench/no/such "
+        "refs/audit/bench/morse-gmin/not-a-ref "
+        "refs/audit/bench/gad-published/not-a-ref "
+        "refs/audit/bench/ase-lj75/not-a-ref "
+        "and bench/morse-gmin/rows.csv\n"
+    )
     monkeypatch.setattr(audit_mod, "record_citation_sources", lambda: [str(path)])
     audit = audit_mod.Audit()
     audit_mod.bench_citation_checks(audit)
     assert {(r[1], r[2], r[3], r[4]) for r in audit.drifts()} == {
-        (f"{path}:1", "the cited bench ref is an audit ref", "refs/audit/bench/no/such", "absent")}
+        (f"{path}:1", "the cited bench ref is an audit ref", "refs/audit/bench/no/such", "absent"),
+        (f"{path}:1", "the cited bench ref is an audit ref", "refs/audit/bench/morse-gmin/not-a-ref", "absent"),
+        (f"{path}:1", "the cited bench ref is an audit ref", "refs/audit/bench/gad-published/not-a-ref", "absent"),
+        (f"{path}:1", "the cited bench ref is an audit ref", "refs/audit/bench/ase-lj75/not-a-ref", "absent"),
+    }
+
+
+def test_a_nested_audit_record_cite_is_checked(tmp_path, monkeypatch):
+    path = tmp_path / "README.md"
+    path.write_text("see refs/audit/record/gmin-184/not-a-ref\n")
+    monkeypatch.setattr(audit_mod, "record_citation_sources", lambda: [str(path)])
+    monkeypatch.setattr(
+        audit_mod, "record_ref_status",
+        lambda _path: (("refs/audit/record/gmin-184", "e4341de058b73366f2d7b5f17995da283d57bad6", ()),),
+    )
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", False)
+    audit = audit_mod.Audit()
+    audit_mod.record_citation_checks(audit)
+    assert {(r[1], r[2], r[3]) for r in audit.drifts()} == {
+        (f"{path}:1", "the cited record ref has a bench/record-refs.csv row",
+         "refs/audit/record/gmin-184/not-a-ref")}
 
 
 def test_a_remotes_origin_cite_is_bare(tmp_path, monkeypatch):
@@ -4276,14 +4307,14 @@ def test_a_failed_bench_ls_remote_stops_before_drift(monkeypatch, capsys):
 
     monkeypatch.setattr(audit_mod, "git", failing)
     monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", True)
-    audit_mod._origin_audit_bench_query.cache_clear()
+    audit_mod.clear_audit_bench_list()
     try:
         code = audit_mod.run()
         listed = real("for-each-ref", "--format=%(refname)", "refs/audit/bench").stdout.split()
         local = {ref.removeprefix("refs/audit/bench/") for ref in listed}
         assert audit_mod.audit_bench_mirror_names() == local
     finally:
-        audit_mod._origin_audit_bench_query.cache_clear()
+        audit_mod.clear_audit_bench_list()
     captured = capsys.readouterr()
     assert code == 2
     assert "ls-remote origin refs/audit/bench/* failed; the bench refs cannot be listed" in captured.err
