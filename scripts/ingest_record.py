@@ -246,17 +246,7 @@ def production_catalog() -> dict[str, Record]:
             "harness not reachable",
             refresh_gmin,
         ),
-        "sc-n12": Record(
-            "tab:sc",
-            (
-                "bench/metal-cluster-h2h/sc-n12/seeds.csv",
-                "bench/metal-cluster-h2h/sc-n12/results.csv",
-                "bench/metal-cluster-h2h/sc-n12/pvalues.csv",
-            ),
-            "harness not reachable",
-            refresh_rows_only,
-        ),
-        "gmin-tuned": Record(
+        "refs/audit/record/gmin-tuned-shard2": Record(
             "tab:gmin-tuned",
             ("bench/gmin-tuned/rows-shard2.csv",),
             "harness not reachable",

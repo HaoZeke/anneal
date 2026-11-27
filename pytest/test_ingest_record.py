@@ -206,6 +206,17 @@ def test_a_fetch_into_the_same_repo_does_not_hold_a_side_commit(tmp_path: Path):
     assert present.returncode != 0
 
 
+def test_catalog_names_do_not_fetch_missing_bench_refs():
+    module = ingest()
+    catalog = module.production_catalog()
+    assert "sc-n12" not in catalog
+    assert "gmin-tuned" not in catalog
+    tuned = "refs/audit/record/gmin-tuned-shard2"
+    assert tuned in catalog
+    assert module.audit_fetch_ref(tuned) == tuned
+    assert catalog[tuned].paths == ("bench/gmin-tuned/rows-shard2.csv",)
+
+
 def test_a_bare_name_and_a_record_name_fetch_audit_refs(tmp_path: Path):
     module = ingest()
     assert module.audit_fetch_ref("ase-panel") == "refs/audit/bench/ase-panel"
