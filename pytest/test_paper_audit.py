@@ -4217,6 +4217,43 @@ def test_a_url_or_shell_bench_path_is_not_a_citation(tmp_path, monkeypatch, text
         (f"{path}:2", "a bench is cited by its refs/audit/bench ref", "bench/crest-gaps")}
 
 
+@pytest.mark.parametrize("text", [
+    "see https://example.com/search?q=bench/crest-gaps in the note\n",
+    "see the page#bench/crest-gaps in the note\n",
+    "see name=bench/crest-gaps in the note\n",
+    "see ./bench/crest-gaps in the note\n",
+])
+def test_a_query_or_dot_bench_path_is_not_a_citation(tmp_path, monkeypatch, text):
+    path = tmp_path / "README.md"
+    mirrors = {"refs/audit/bench/crest-gaps": "1729bb1c37d9485f80500fbb617075765ff6db8e"}
+    assert _bench_drifts(monkeypatch, path, text, mirrors) == set()
+
+
+@pytest.mark.parametrize("text", [
+    "see https://example.com/search?next=record/g3-funnel in the note\n",
+    "see the page#record/g3-funnel in the note\n",
+    "see name=record/g3-funnel in the note\n",
+    "see ./record/g3-funnel in the note\n",
+])
+def test_a_query_or_dot_record_path_is_not_a_citation(tmp_path, monkeypatch, text):
+    path = tmp_path / "README.md"
+    path.write_text(text)
+    assert audit_mod.record_citations(str(path), text) == []
+
+
+def test_an_origin_audit_record_prefix_is_a_citation(tmp_path, monkeypatch):
+    path = tmp_path / "README.md"
+    path.write_text("see origin/refs/audit/record/no-such-record\n")
+    monkeypatch.setattr(audit_mod, "record_citation_sources", lambda: [str(path)])
+    monkeypatch.setattr(audit_mod, "record_ref_status", lambda _path: ())
+    monkeypatch.setattr(audit_mod, "_FETCH_RECORDS", False)
+    audit = audit_mod.Audit()
+    audit_mod.record_citation_checks(audit)
+    assert {(r[1], r[2], r[3]) for r in audit.drifts()} == {
+        (f"{path}:1", "the cited record ref has a bench/record-refs.csv row",
+         "refs/audit/record/no-such-record")}
+
+
 def test_a_nested_audit_bench_cite_is_checked(tmp_path, monkeypatch):
     mirrors = {
         "refs/audit/bench/crest-gaps": "1729bb1c37d9485f80500fbb617075765ff6db8e",

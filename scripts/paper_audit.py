@@ -8810,8 +8810,10 @@ def record_ref_checks(audit: Audit) -> None:
 # form: record/<name>, <remote>/record/<name>, refs/heads/record/<name> or
 # refs/remotes/<remote>/record/<name>. A remote may contain a slash, and a
 # record name may too. A path such as paper/data/record/<name> is not a ref.
-# The lookbehind keeps a URL, an absolute path and a $VAR path out.
-_RECORD_CITATION = re.compile(r"(?<![A-Za-z0-9_./$-])((?:[A-Za-z0-9_.-]+/)*)record/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
+# The lookbehind keeps a URL, a query, a fragment, an equals sign, an
+# absolute path, a leading ./ and a $VAR path out.
+_CITE_BEFORE = r"(?<![A-Za-z0-9_./$?#=-])"
+_RECORD_CITATION = re.compile(_CITE_BEFORE + r"((?:[A-Za-z0-9_.-]+/)*)record/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
 _RECORD_NAME_PART = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?")
 # Test inputs and vendored trees may hold the branch form on purpose.
 _RECORD_CITATION_EXEMPT = ("pytest/", "tests/", "vendor/")
@@ -8866,11 +8868,14 @@ def _record_branch_prefix(prefix: str) -> bool:
 
     Branch forms are an empty prefix, one remote segment such as upstream/,
     refs/heads/, refs/remotes/<remote>/ and remotes/<remote>/. A remote may
-    contain a slash. A remote segment is a branch prefix only when that name
-    is not tracked at the repo root, so paper/record/<name> stays a path.
+    contain a slash. A leading ./ is a relative path. A remote segment is a
+    branch prefix only when that name is not tracked at the repo root, so
+    paper/record/<name> stays a path.
     """
     if prefix == "":
         return True
+    if prefix.startswith("./"):
+        return False
     if prefix == "refs/heads/":
         return True
     if prefix.startswith("refs/remotes/") and prefix.endswith("/"):
@@ -8982,7 +8987,7 @@ def record_citations(path: str, text: str) -> list[tuple[int, str, bool]]:
         for match in _RECORD_CITATION.finditer(line):
             prefix, name = match.groups()
             name, end = _full_record_name(line, match.end(), name, stop_at_tracked=not _audit_ref_prefix(prefix))
-            if prefix == "refs/audit/":
+            if _audit_ref_prefix(prefix):
                 out.append((number, f"refs/audit/record/{name}", True))
             elif _record_branch_prefix(prefix):
                 if (not prefix and end < len(line) and line[end] == "/"
@@ -9025,9 +9030,8 @@ def record_citation_checks(audit: Audit) -> None:
 
 
 _AUDIT_BENCH_REF_NAME = re.compile(r"refs/audit/bench/[A-Za-z0-9][A-Za-z0-9._-]*")
-# The lookbehind is the record-cite rule: a URL, an absolute path and a
-# $VAR path are not cites.
-_BENCH_CITATION = re.compile(r"(?<![A-Za-z0-9_./$-])((?:[A-Za-z0-9_.-]+/)*)bench/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
+# The lookbehind is the record-cite rule.
+_BENCH_CITATION = re.compile(_CITE_BEFORE + r"((?:[A-Za-z0-9_.-]+/)*)bench/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
 
 
 def audit_bench_ref_name(ref: str) -> bool:
