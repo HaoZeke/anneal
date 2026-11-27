@@ -32,6 +32,15 @@ def ingest():
     return load("ingest_record_test", "scripts/ingest_record.py")
 
 
+def publish_record(repo: Path, branch: str = BRANCH) -> None:
+    """Point the audit ref at HEAD. The fetch reads that ref, not the head."""
+    name = branch.removeprefix("record/")
+    subprocess.run(
+        ["git", "update-ref", f"refs/audit/record/{name}", "HEAD"],
+        cwd=repo, check=True, capture_output=True,
+    )
+
+
 def commit_record(remote: Path, revision: str) -> str:
     subprocess.run(["git", "init", "-b", BRANCH], cwd=remote, check=True, capture_output=True)
     subprocess.run(["git", "config", "user.email", "fixture@example.com"], cwd=remote, check=True)
@@ -44,9 +53,11 @@ def commit_record(remote: Path, revision: str) -> str:
     )
     subprocess.run(["git", "add", ROW], cwd=remote, check=True)
     subprocess.run(["git", "commit", "-m", "fixture record"], cwd=remote, check=True, capture_output=True)
-    return subprocess.run(
+    sha = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=remote, check=True, capture_output=True, text=True,
     ).stdout.strip()
+    publish_record(remote)
+    return sha
 
 
 def catalog(module):
@@ -179,6 +190,7 @@ def test_a_fetch_into_the_same_repo_does_not_hold_a_side_commit(tmp_path: Path):
     row.write_text(f"system,host,code_revision\nfixture,{TOKEN},{side}\n")
     subprocess.run(["git", "add", ROW], cwd=remote, check=True)
     subprocess.run(["git", "commit", "-m", "rows"], cwd=remote, check=True, capture_output=True)
+    publish_record(remote)
     tip = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=remote, check=True, capture_output=True, text=True,
     ).stdout.strip()
@@ -192,6 +204,48 @@ def test_a_fetch_into_the_same_repo_does_not_hold_a_side_commit(tmp_path: Path):
         ["git", "cat-file", "-e", f"{side}^{{commit}}"], cwd=repo, capture_output=True,
     )
     assert present.returncode != 0
+
+
+def test_a_bare_name_and_a_record_name_fetch_audit_refs(tmp_path: Path):
+    module = ingest()
+    assert module.audit_fetch_ref("ase-panel") == "refs/audit/bench/ase-panel"
+    assert module.audit_fetch_ref("record/ase-panel") == "refs/audit/record/ase-panel"
+    assert module.audit_fetch_ref("refs/audit/bench/ase-panel") == "refs/audit/bench/ase-panel"
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    subprocess.run(["git", "init", "-b", "main"], cwd=remote, check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.email", "fixture@example.com"], cwd=remote, check=True)
+    subprocess.run(["git", "config", "user.name", "Fixture"], cwd=remote, check=True)
+    row = remote / ROW
+    row.parent.mkdir(parents=True)
+    row.write_text(f"system,host,code_revision\nfixture,{TOKEN},{HELD}\n")
+    subprocess.run(["git", "add", ROW], cwd=remote, check=True)
+    subprocess.run(["git", "commit", "-m", "rows"], cwd=remote, check=True, capture_output=True)
+    tip = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=remote, check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    subprocess.run(["git", "update-ref", "refs/audit/bench/ase-panel", tip], cwd=remote, check=True)
+    subprocess.run(["git", "update-ref", "refs/audit/record/fixture-record", tip], cwd=remote, check=True)
+    root = tmp_path / "tree"
+    root.mkdir()
+    git_repo(root)
+    catalog_rows = {
+        "ase-panel": module.Record(key="fixture", paths=(ROW,), reason="rerun pending", refresh=lambda _root: None),
+        "record/fixture-record": module.Record(
+            key="fixture", paths=(ROW,), reason="rerun pending", refresh=lambda _root: None,
+        ),
+    }
+    module.ingest(
+        "ase-panel", tip, remote=str(remote), root=root, git_dir=root,
+        catalog=catalog_rows, reachable_repo=ROOT,
+    )
+    assert HELD in (root / ROW).read_text()
+    (root / ROW).unlink()
+    module.ingest(
+        "record/fixture-record", tip, remote=str(remote), root=root, git_dir=root,
+        catalog=catalog_rows, reachable_repo=ROOT,
+    )
+    assert HELD in (root / ROW).read_text()
 
 
 def test_named_remote_fetches_via_scratch_repo_with_default_reachable_repo(tmp_path: Path, monkeypatch):
@@ -226,6 +280,10 @@ def test_named_remote_fetches_via_scratch_repo_with_default_reachable_repo(tmp_p
         ["git", "rev-parse", "HEAD"], cwd=producer, check=True, capture_output=True, text=True,
     ).stdout.strip()
     subprocess.run(["git", "push", str(bare), f"HEAD:refs/heads/{BRANCH}"], cwd=producer, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "push", str(bare), f"HEAD:refs/audit/record/{BRANCH.removeprefix('record/')}"],
+        cwd=producer, check=True, capture_output=True,
+    )
 
     refreshed: list[Path] = []
     custom_catalog = {
@@ -467,6 +525,7 @@ def two_file_record(remote: Path, first: str, second: str) -> str:
         path.write_text(body)
         subprocess.run(["git", "add", name], cwd=remote, check=True)
     subprocess.run(["git", "commit", "-m", "two rows"], cwd=remote, check=True, capture_output=True)
+    publish_record(remote)
     return subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=remote, check=True, capture_output=True, text=True,
     ).stdout.strip()

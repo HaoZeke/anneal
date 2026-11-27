@@ -380,6 +380,21 @@ def install_rows(root: Path, blobs: dict[str, bytes]) -> None:
             temporary.unlink(missing_ok=True)
 
 
+def audit_fetch_ref(branch: str) -> str:
+    """The remote ref a branch argument names.
+
+    A bare name is refs/audit/bench/<name>. record/<name> is
+    refs/audit/record/<name>. A full refs/ name is used as given.
+    """
+    if branch.startswith("refs/"):
+        return branch
+    if branch.startswith(("record/", "bench/")):
+        return f"refs/audit/{branch}"
+    if "/" not in branch:
+        return f"refs/audit/bench/{branch}"
+    return branch
+
+
 def _check_name(branch: str, sha: str) -> None:
     if not re.fullmatch(r"[A-Za-z0-9._/-]+", branch) or branch.startswith(("/", ".")) or ".." in branch:
         raise SystemExit(f"refusing branch name {branch}")
@@ -434,7 +449,8 @@ def ingest(
     ref = f"refs/ingest/{branch}"
     try:
         _git(fetch_into, "update-ref", "-d", ref)
-        fetched = _git(fetch_into, "fetch", "--no-tags", fetch_remote, f"{branch}:{ref}")
+        source = audit_fetch_ref(branch)
+        fetched = _git(fetch_into, "fetch", "--no-tags", fetch_remote, f"{source}:{ref}")
         if fetched.returncode != 0:
             detail = fetched.stderr.decode(errors="replace").strip()
             raise SystemExit(f"fetch of {branch} failed: {detail}")
@@ -466,7 +482,7 @@ def ingest(
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("branch", help="record branch, for example ase-panel")
+    parser.add_argument("branch", help="bare bench name or record/<name>, for example ase-panel")
     parser.add_argument("sha", help="40-character commit the branch must name")
     parser.add_argument("--remote", default="origin")
     args = parser.parse_args(argv)
