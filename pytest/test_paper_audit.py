@@ -4105,7 +4105,7 @@ def test_committed_record_refs_use_only_audit_refs():
     refs = [row["ref"].strip() for row in rows]
     for ref in refs:
         assert (audit_mod.audit_record_ref_name(ref) or audit_mod.bench_record_ref_name(ref)), (
-            f"record-refs row must use refs/audit/record/<name> or bench/h2o8-matched: {ref}")
+            f"record-refs row must use refs/audit/record/<name>, bench/h2o8-matched, or bench/g2-amend-a1: {ref}")
         assert not ref.startswith(("record/", "refs/heads/"))
     assert {
         "refs/audit/record/repro-pin",

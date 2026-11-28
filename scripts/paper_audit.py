@@ -8693,7 +8693,8 @@ def _verified_aliases() -> tuple[tuple[str, str], ...]:
 # until the caller sets it.
 _FETCH_RECORDS = False
 _AUDIT_RECORD_REF_NAME = re.compile(r"refs/audit/record/[A-Za-z0-9][A-Za-z0-9._-]*")
-_BENCH_RECORD_REF = "bench/h2o8-matched"
+# Branch rows stay an allowlist. A general bench/ name is not accepted.
+_BENCH_RECORD_REFS = ("bench/h2o8-matched", "bench/g2-amend-a1")
 _AUDIT_FETCH_REF = "refs/audit/fetched"
 
 
@@ -8711,11 +8712,12 @@ def audit_record_ref_name(ref: str) -> bool:
 
 
 def bench_record_ref_name(ref: str) -> bool:
-    """True for the bench branch origin holds when it has no refs/audit name.
+    """True for an allowlisted bench branch with no refs/audit name.
 
-    Only bench/h2o8-matched. A bare branch name such as develop stays rejected.
+    Only bench/h2o8-matched and bench/g2-amend-a1. A bare branch name
+    such as develop stays rejected.
     """
-    if ref != _BENCH_RECORD_REF:
+    if ref not in _BENCH_RECORD_REFS:
         return False
     if ".." in ref or ref.endswith(".") or ref.endswith(".lock"):
         return False
@@ -8811,15 +8813,17 @@ def origin_audit_record_refs() -> dict[str, str]:
 
 @functools.cache
 def origin_bench_record_heads() -> dict[str, str]:
-    """bench/h2o8-matched on origin. Empty when origin cannot be reached."""
-    out = git("ls-remote", "origin", f"refs/heads/{_BENCH_RECORD_REF}")
+    """Allowlisted bench branches on origin. Empty when origin cannot be reached."""
+    specs = tuple(f"refs/heads/{ref}" for ref in _BENCH_RECORD_REFS)
+    out = git("ls-remote", "origin", *specs)
     if out.returncode != 0:
         return {}
+    allowed = {spec: ref for spec, ref in zip(specs, _BENCH_RECORD_REFS)}
     found = {}
     for line in out.stdout.splitlines():
-        sha, name = line.split("\t")
-        if name == f"refs/heads/{_BENCH_RECORD_REF}":
-            found[_BENCH_RECORD_REF] = sha
+        sha, name = line.split("\t", 1)
+        if name in allowed:
+            found[allowed[name]] = sha
     return found
 
 
@@ -8861,7 +8865,7 @@ def _record_ref_status(root: Path, path: str, fetch_records: bool) -> tuple[tupl
         actual = git("rev-parse", "--verify", "--quiet", f"{sha}^{{tree}}").stdout.strip() if present else ""
         out.append((ref, sha, (
             (f"{ref} is a record ref with a full SHA", named, f"{ref} {sha}",
-             "refs/audit/record/<name> or bench/h2o8-matched, and 40 hex digits"),
+             "refs/audit/record/<name>, bench/h2o8-matched, or bench/g2-amend-a1, and 40 hex digits"),
             (f"{ref} is on origin at {sha[:8]}", heads.get(ref) == sha, heads.get(ref, "absent"), sha),
             (f"{ref} fetches", fetched, "fetched" if fetched else "fails", "fetched"),
             (f"{ref} has tree {tree[:8] or 'unrecorded'}", bool(tree) and actual == tree, actual or "absent",
@@ -10314,7 +10318,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--pre-submission", action="store_true",
                         help="fail while any [RERUN: item N] tag or [TODO: Gn] marker remains")
     parser.add_argument("--fetch-records", action="store_true",
-                        help="fetch refs/audit/record/* and refs/audit/bench/* from origin by name "
+                        help="fetch refs/audit/record/* and refs/audit/bench/* by name, "
+                             "and bench/h2o8-matched and bench/g2-amend-a1 "
                              "(the default does this too)")
     args = parser.parse_args(argv)
     global _FETCH_RECORDS
