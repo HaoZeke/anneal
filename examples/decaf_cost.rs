@@ -31,6 +31,7 @@ fn z_of(symbol: &str) -> u32 {
 }
 
 fn main() {
+    anneal_core::install_rgpot_kernels!();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut repeat = 20usize;
     if let Some(i) = args.iter().position(|a| a == "--repeat") {
