@@ -4172,10 +4172,10 @@ BRANCH_FORM_CITATIONS = (
 
 
 def test_the_branch_form_citations_of_the_old_text_fail(tmp_path, monkeypatch):
-    # 41bd14a6 is in this series and still cites the branch form.
+    # af18d1829 is in this series and still cites the branch form.
     sources = []
     for path in sorted({path for path, _, _ in BRANCH_FORM_CITATIONS}):
-        old = git("show", f"41bd14a6d264c1b2a1d99194b60362f0106e9697:{path}")
+        old = git("show", f"af18d18293ef14f0cafbd8f131e562c5296c631c:{path}")
         assert old.returncode == 0, old.stderr
         copy = tmp_path / path
         copy.parent.mkdir(parents=True, exist_ok=True)
