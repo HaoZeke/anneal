@@ -247,7 +247,7 @@ def main(argv: list[str]) -> int:
         return 0
     # eindir-core, rgmin and rgsaddle also export C symbols, and a consumer
     # that links this archive beside one of those would see each symbol
-    # twice. The copy here is made local. A static archive is several
+    # twice. Every symbol but anneal's own C ABI is made local. A static archive is several
     # objects: one member defines eindir_core_abi_stamp and another still
     # has an undefined reference to it. Localizing the definition inside
     # the archive leaves that reference unresolved, so the consumer fails
@@ -271,14 +271,18 @@ def main(argv: list[str]) -> int:
         capture_output=True,
         text=True,
     ).stdout
-    foreign = sorted({
+    # Only anneal's C ABI stays global. The combined object also defines
+    # the Rust standard library, and so does any other Rust static archive
+    # the consumer links (rgmin's, for one): left global, every one of those
+    # definitions would be defined twice in the consumer's link, which
+    # separate archive members avoided by being pulled one at a time.
+    exported = sorted({
         line.split()[-1] for line in listing.splitlines()
-        if line.strip() and not line.split()[-1].startswith("anneal_")
-        and line.split()[-1].startswith(("eindir_", "rgmin_", "rgsaddle_"))
+        if line.strip() and line.split()[-1].startswith("anneal_")
     })
-    if foreign:
+    if exported:
         subprocess.check_call(
-            [objcopy] + [f"--localize-symbol={s}" for s in foreign] + [combined]
+            [objcopy] + [f"--keep-global-symbol={s}" for s in exported] + [combined]
         )
     Path(out).unlink()
     if deterministic:

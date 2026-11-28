@@ -821,3 +821,41 @@ def test_same_path_is_already_identical_and_opt_in_strips_paths(
     assert b"/source" in remap_a
     assert b"/cargo/marker_dep" in remap_a
     _assert_zero_owners(out_c)
+
+
+def test_only_the_anneal_c_abi_stays_global(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A consumer links this archive beside other Rust archives.
+
+    Every Rust static archive carries its own copy of the standard library.
+    The packed object holds all of it in one member, so any global left in
+    it is a second definition in a link that also takes rgmin's archive.
+    """
+    cargo = _require_linux_toolchain()
+    cargo_home = tmp_path / "cargo-home"
+    _write_marker(cargo_home)
+    root = tmp_path / "src"
+    _write_crate(root, cargo_home)
+    with (root / "src" / "lib.rs").open("a", encoding="utf-8") as stream:
+        stream.write(
+            "\n#[no_mangle]\npub extern \"C\" fn anneal_fixture_probe() -> i32 {\n"
+            "    std::format!(\"{}\", 7).len() as i32\n}\n"
+        )
+    _prepare_env(monkeypatch, CARGO_HOME=str(cargo_home))
+    _lock(root, cargo)
+    out = tmp_path / "out" / LIB_NAME
+    out.parent.mkdir()
+    _build(monkeypatch, cargo, root, tmp_path / "target", out, opt_in=False)
+    listing = subprocess.run(
+        ["/usr/bin/nm", "-g", "--defined-only", str(out)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+    exported = {
+        line.split()[-1]
+        for line in listing.splitlines()
+        if len(line.split()) == 3
+    }
+    assert exported == {"anneal_fixture_probe"}

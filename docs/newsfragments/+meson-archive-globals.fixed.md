@@ -1,0 +1,1 @@
+The Meson build's sealed `libanneal_core.a` keeps only anneal's C ABI global. Since the archive was packed into one object, it also exported the Rust standard library, so a consumer that links it beside another Rust static archive (gpridge with rgmin's) failed with multiple definitions.
