@@ -305,11 +305,13 @@ fn gather_neigh_from_table(
     neigh
 }
 
-fn weight_n(n: usize, r: f64, rcut: f64) -> f64 {
+/// Radial function `n` times the cosine cutoff, as the expansion weights it.
+pub(crate) fn weight_n(n: usize, r: f64, rcut: f64) -> f64 {
     radial(n, r, rcut) * fcut(r, rcut)
 }
 
-fn dweight_n(n: usize, r: f64, rcut: f64) -> f64 {
+/// Radial derivative of [`weight_n`].
+pub(crate) fn dweight_n(n: usize, r: f64, rcut: f64) -> f64 {
     dradial(n, r, rcut) * fcut(r, rcut) + radial(n, r, rcut) * dfcut(r, rcut)
 }
 

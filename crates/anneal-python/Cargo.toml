@@ -18,6 +18,9 @@ python = []
 # Residual archive search (`ras=True`). Release wheels enable it.
 # A build that does not pass `graphkey` leaves it off.
 graphkey = ["anneal-core/graphkey"]
+# DECAF rows from the featomic spherical expansion. It builds the
+# metatensor C core with cmake, so a wheel opts in.
+featomic = ["anneal-core/featomic"]
 
 [dependencies]
 # [[[cog
