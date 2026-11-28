@@ -478,7 +478,7 @@ mod tests {
             Err(AtomClassesError::Ragged(0, 4))
         );
         assert_eq!(
-            atom_classes(&[x.clone()], Some(&z[..3]), spec, None),
+            atom_classes(std::slice::from_ref(&x), Some(&z[..3]), spec, None),
             Err(AtomClassesError::SpeciesLength(0, 8, 3))
         );
         assert_eq!(
