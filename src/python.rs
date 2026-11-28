@@ -3235,6 +3235,48 @@ fn run(
     Ok(PyHistory::from(history))
 }
 
+/// DECAF classes of the atoms of several frames.
+///
+/// `frames` is a sequence of flat ``x y z`` coordinate vectors (one per
+/// frame, the same atoms in the same order, no cell). `species` gives one
+/// atomic number per atom and splits the neighbour density by element;
+/// ``None`` treats all atoms alike. `rcut` is the neighbour cutoff in the
+/// units of the coordinates; `n_max` and `l_max` default to the DECAF spec.
+/// `radius` is the leader radius; ``None`` takes half the median distance
+/// between a subsample of the pooled rows.
+///
+/// Returns a dict with `classes` (one list of class indices per frame,
+/// comparable across frames), `radius` and `leaders`.
+#[pyfunction]
+#[pyo3(signature = (frames, species = None, *, rcut = 3.5, radius = None, n_max = None, l_max = None))]
+fn decaf_atom_classes<'py>(
+    py: Python<'py>,
+    frames: Vec<Vec<f64>>,
+    species: Option<Vec<u32>>,
+    rcut: f64,
+    radius: Option<f64>,
+    n_max: Option<usize>,
+    l_max: Option<usize>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let base = crate::soap::SoapSpec::default();
+    let spec = crate::soap::SoapSpec {
+        n_max: n_max.unwrap_or(base.n_max),
+        l_max: l_max.unwrap_or(base.l_max),
+        rcut_nn: rcut,
+    };
+    if spec.n_max == 0 {
+        return Err(PyValueError::new_err("n_max must be positive"));
+    }
+    let result = py
+        .detach(|| crate::decaf::atom_classes(&frames, species.as_deref(), spec, radius))
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    let out = PyDict::new(py);
+    out.set_item("classes", result.classes)?;
+    out.set_item("radius", result.radius)?;
+    out.set_item("leaders", result.leaders)?;
+    Ok(out)
+}
+
 /// Low-discrepancy points scaled to the supplied box bounds.
 #[pyfunction]
 #[pyo3(signature = (low, high, n, skip = 1))]
@@ -5192,6 +5234,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyObjective>()?;
     m.add_function(wrap_pyfunction!(cluster_search, m)?)?;
     m.add_function(wrap_pyfunction!(quench, m)?)?;
+    m.add_function(wrap_pyfunction!(decaf_atom_classes, m)?)?;
     m.add_function(wrap_pyfunction!(low_discrepancy_points, m)?)?;
     m.add_function(wrap_pyfunction!(osa_acceptance_rate, m)?)?;
     m.add_function(wrap_pyfunction!(pilot_draws_qmc, m)?)?;

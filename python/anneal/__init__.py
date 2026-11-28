@@ -71,6 +71,7 @@ from anneal._core import (
     energy_ohh as _core_energy_ohh,
     gmin_tip4p_sites,
     interleaved_gmin_from_block as _core_interleaved_gmin_from_block,
+    decaf_atom_classes as _core_decaf_atom_classes,
     low_discrepancy_points as _core_low_discrepancy_points,
     osa_acceptance_rate,
     pilot_draws_qmc as _core_pilot_draws_qmc,
@@ -600,6 +601,34 @@ def low_discrepancy_points(low, high, n: int, skip: int = 1):
         _core_low_discrepancy_points(low_arr, high_arr, int(n), int(skip)),
         dtype=np.float64,
     )
+
+
+def decaf_atom_classes(
+    frames, species=None, *, rcut=3.5, radius=None, n_max=None, l_max=None
+):
+    """DECAF classes of the atoms of several frames, comparable across frames.
+
+    ``frames`` is a sequence of ``(n_atoms, 3)`` Cartesian coordinates (no
+    cell), the same atoms in the same order. ``species`` is one atomic number
+    per atom. ``rcut`` is the neighbour cutoff in the coordinates' units.
+    ``radius`` is the leader radius; ``None`` takes half the median distance
+    between a subsample of the pooled descriptor rows.
+
+    Returns a dict: ``classes`` (an ``(n_frames, n_atoms)`` integer array),
+    ``radius`` and ``leaders``.
+    """
+    flat = [_flat(frame).tolist() for frame in frames]
+    zs = None if species is None else [int(z) for z in np.asarray(species).reshape(-1)]
+    out = _core_decaf_atom_classes(
+        flat,
+        zs,
+        rcut=float(rcut),
+        radius=None if radius is None else float(radius),
+        n_max=n_max,
+        l_max=l_max,
+    )
+    out["classes"] = np.asarray(out["classes"], dtype=np.int64)
+    return out
 
 
 def pilot_draws_qmc(n: int, seed: int = 42):
@@ -1939,6 +1968,7 @@ def global_optimize_objective(
 
 
 __all__ = [
+    "decaf_atom_classes",
     "BasinBias",
     "BinaryLennardJones",
     "Boltzmann",
