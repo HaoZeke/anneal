@@ -66,3 +66,13 @@ not recorded for NH3. This record does not compute that comparison.
 `summarize.py` writes `REPORT.md` and `summary.json`. Hits use a Wilson 95%
 interval. The calls_to_hit median uses a miss stored as 332676, then 10000
 bootstrap resamples with seed 20261123 and linear quantiles.
+
+## CORRECTED 2026-11-29
+
+The `revision` cells in `results.csv` and the `source_commit` lines in
+`runs/2002-2011/run.txt` name seven commits that are not objects in this
+repository or on origin. The hit cells are unchanged. Each commit is
+registered in `bench/unreachable-revisions.csv`. `runs/2002-2011/run.txt`
+records source_tree ebf950655aa92c42bf6a14c9b6754f13614f7154, the tree of
+78cb93d307309a599b44fd3b20970d4213d54e01. Seeds 2000 and 2001 cite
+e609b08299ab9e1fe24440e4e1ddcbacfa9a1ada and have no run.txt.
