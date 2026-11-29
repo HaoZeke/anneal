@@ -457,28 +457,33 @@ def run_seed(
     return row_from_run(meta, seed, cpu_s, harness, "1" if poi_on else "0")
 
 
+def required_path(value: Path | None, env_name: str) -> Path:
+    if value is not None:
+        return value
+    raw = os.environ.get(env_name, "").strip()
+    if not raw:
+        raise SystemExit(f"set {env_name} or pass the matching argument")
+    return Path(raw)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--engine-src", type=Path, default=Path("/tmp/engine-b"))
-    parser.add_argument("--target-dir", type=Path, default=Path("/tmp/anneal-target-poi"))
-    parser.add_argument(
-        "--engine-so",
-        type=Path,
-        default=Path("/tmp/rgpot-b/CppCore/rgpot/XTBPot/libxtb_engine.so"),
-    )
-    parser.add_argument(
-        "--lib-dir",
-        type=Path,
-        default=Path("/tmp/rgpot/.pixi/envs/xtbbld/lib"),
-    )
+    parser.add_argument("--engine-src", type=Path, default=None)
+    parser.add_argument("--target-dir", type=Path, default=None)
+    parser.add_argument("--engine-so", type=Path, default=None)
+    parser.add_argument("--lib-dir", type=Path, default=None)
     parser.add_argument("--jobs", default=os.environ.get("CARGO_BUILD_JOBS", "4"))
     parser.add_argument("--seeds", type=int, nargs="+", default=list(range(2000, 2012)))
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--prepare-only", action="store_true")
     parser.add_argument("--flag-off", action="store_true")
     args = parser.parse_args()
+    args.engine_src = required_path(args.engine_src, "NH3_ENGINE_SRC")
+    args.target_dir = required_path(args.target_dir, "NH3_TARGET_DIR")
+    args.engine_so = required_path(args.engine_so, "NH3_ENGINE_SO")
+    args.lib_dir = required_path(args.lib_dir, "NH3_LIB_DIR")
     if not args.engine_so.is_file():
-        raise SystemExit(f"missing xtb engine {args.engine_so}")
+        raise SystemExit("missing xtb engine library")
     ensure_worktree(args.engine_src)
     head = git(args.engine_src, "rev-parse", "HEAD")
     if head != ENGINE:

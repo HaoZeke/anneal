@@ -424,26 +424,45 @@ def identical(rows: list[dict[str, str]]) -> None:
         )
 
 
+def required_path(value: Path | None, env_name: str) -> Path:
+    if value is not None:
+        return value
+    raw = os.environ.get(env_name, "").strip()
+    if not raw:
+        raise SystemExit(f"set {env_name} or pass the matching argument")
+    return Path(raw)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--jobs", default=os.environ.get("CARGO_BUILD_JOBS", "4"))
     parser.add_argument("--prepare-only", action="store_true")
-    parser.add_argument(
-        "--engine-so",
-        type=Path,
-        default=Path("/tmp/rgpot-b/CppCore/rgpot/XTBPot/libxtb_engine.so"),
-    )
-    parser.add_argument("--lib-dir", type=Path, default=Path("/tmp/rgpot/.pixi/envs/xtbbld/lib"))
+    parser.add_argument("--engine-so", type=Path, default=None)
+    parser.add_argument("--lib-dir", type=Path, default=None)
+    parser.add_argument("--engine-a", type=Path, default=None)
+    parser.add_argument("--engine-b", type=Path, default=None)
+    parser.add_argument("--target-a", type=Path, default=None)
+    parser.add_argument("--target-b", type=Path, default=None)
     args = parser.parse_args()
     if TARGET_LITERAL != "-965.208734903136":
         raise SystemExit(f"target literal {TARGET_LITERAL}")
-    if not args.engine_so.is_file():
-        raise SystemExit(f"missing xtb engine {args.engine_so}")
+    engine_so = required_path(args.engine_so, "NH3_ENGINE_SO")
+    lib_dir = required_path(args.lib_dir, "NH3_LIB_DIR")
+    roots = {
+        "A": required_path(args.engine_a, "NH3_ENGINE_A"),
+        "B": required_path(args.engine_b, "NH3_ENGINE_B"),
+    }
+    targets = {
+        "A": required_path(args.target_a, "NH3_TARGET_A"),
+        "B": required_path(args.target_b, "NH3_TARGET_B"),
+    }
+    if not engine_so.is_file():
+        raise SystemExit("missing xtb engine library")
     trees = {}
     binaries = {}
     for name, sha in ENGINES.items():
-        root = Path(f"/tmp/engine-aa-{name.lower()}")
-        target = Path(f"/tmp/anneal-target-aa-{name.lower()}")
+        root = roots[name]
+        target = targets[name]
         ensure_worktree(root, sha)
         trees[name] = git(REPO, "rev-parse", f"{sha}^{{tree}}")
         binary = build(root, target, args.jobs)
@@ -465,8 +484,8 @@ def main() -> None:
                 seed,
                 slot,
                 rundir,
-                args.engine_so,
-                args.lib_dir,
+                engine_so,
+                lib_dir,
                 trees[name],
             )
             rows.append(row)
