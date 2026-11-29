@@ -21,4 +21,6 @@ seed 2011 hit 0 calls_to_hit 332676 charged 332656
 
 `calls_to_hit` is the ledger count at the first objective evaluation at or below that target. Polish-on-improve evaluations go through the same counter: `polish_answer_at` calls `ledger.charge` at `src/methods/cluster_search.rs:1977` of b35601b7, and `Ledger::charge` increments `spent` at `src/methods/cluster_hopping.rs:884`. The run stores that `spent` on the next line of `charge`. `polish_calls` in the table is the polish-on-improve charge count. `charged` is the ledger total at stop.
 
-These figures are the values printed by `analyze.py`.
+Flag off, A ade36267 against B b35601b7 with the flag off, ABBA, seeds 2000-2001. The rows are in `aa-flag-off.csv`. Bit-identical on hit, calls_to_hit, total and polish calls, and best energy for both seeds. Resolved config sha256 identical for A and B: 6a61b1a66debbed4e27444724056bfb9159d11fd183b16029d69f74613322cab.
+
+These figures are the values printed by `analyze.py`. The flag-off lines are the values printed by `run_aa.py`.
