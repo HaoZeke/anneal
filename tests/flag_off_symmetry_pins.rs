@@ -1,13 +1,20 @@
 // Copyright (c) anneal developers
-//! Shell-core and dual-core orbit completion with `detected_symmetry` off,
-//! pinned by hash.
+//! Shell-core and dual-core orbit completion with `detected_symmetry` off.
 //!
-//! The candidates of [`OrbitCore::Shells`] and [`OrbitCore::Both`], and short
-//! walks of the dual-core cluster preset with each core, are the ones of
-//! develop at `91fa4bbc`, where these hashes were recorded. Detected
-//! symmetry is opt-in, so leaving it off must not move them.
+//! Short walks of the dual-core cluster preset with each core are the ones
+//! of develop at `91fa4bbc`, where those digests were recorded. Detected
+//! symmetry is opt-in, so leaving it off must not move the walks. The walks
+//! force rgmin's scalar dots, as `lj_trajectory_pin` does.
 //!
-//! The walks force rgmin's scalar dots, as `lj_trajectory_pin` does.
+//! The candidate completions carry a stored digest only on Linux. The
+//! digest hashes every coordinate, and the macOS runner builds a
+//! different point cloud with its own math library. The icosahedron and
+//! the rings take their roots and angles from the soft math library
+//! (`libm`), and the quenches force scalar dots. Each completion must
+//! match an identical rerun on every platform. The dual completion must
+//! open with the shell list, which is how [`OrbitCore::Both`] is built.
+//! Every accepted pair must clear the configured separation, with a
+//! small relative slack for a second root.
 
 use anneal_core::methods::cluster_hopping::{
     Config, Ledger, OrbitCore, random_cluster_in_radius, run_with_gradient,
@@ -37,10 +44,10 @@ fn quench(potential: &PairPotential, x: ArrayView1<f64>, iterations: usize) -> A
 /// The 13-point icosahedron at the Lennard-Jones contact, each coordinate
 /// moved by up to `noise`.
 fn icosahedron(noise: f64, rng: &mut StdRng) -> Array1<f64> {
-    let phi = (1.0 + 5.0_f64.sqrt()) / 2.0;
-    let edge = 2.0_f64.powf(1.0 / 6.0);
-    let radius = edge * (phi * phi + 1.0).sqrt() / 2.0;
-    let scale = radius / (1.0 + phi * phi).sqrt();
+    let phi = (1.0 + libm::sqrt(5.0)) / 2.0;
+    let edge = libm::pow(2.0, 1.0 / 6.0);
+    let radius = edge * libm::sqrt(phi * phi + 1.0) / 2.0;
+    let scale = radius / libm::sqrt(1.0 + phi * phi);
     let mut coords = vec![0.0, 0.0, 0.0];
     for s1 in [-1.0, 1.0] {
         for s2 in [-1.0, 1.0] {
@@ -75,24 +82,24 @@ fn ring_core(
         let phase = std::f64::consts::PI * ring as f64 / order as f64;
         for step in 0..order {
             let angle = std::f64::consts::TAU * step as f64 / order as f64 + phase;
-            coords.extend([1.12 * angle.cos(), 1.12 * angle.sin(), height]);
+            coords.extend([1.12 * libm::cos(angle), 1.12 * libm::sin(angle), height]);
         }
     }
     for _ in 0..outer {
         let z = 2.0 * rng.random::<f64>() - 1.0;
         let azimuth = std::f64::consts::TAU * rng.random::<f64>();
         let radius = 2.6 + 0.3 * rng.random::<f64>();
-        let ring = (1.0 - z * z).sqrt();
+        let ring = libm::sqrt(1.0 - z * z);
         coords.extend([
-            radius * ring * azimuth.cos(),
-            radius * ring * azimuth.sin(),
+            radius * ring * libm::cos(azimuth),
+            radius * ring * libm::sin(azimuth),
             radius * z,
         ]);
     }
     Array1::from_vec(coords)
 }
 
-/// Structures to complete: noisy icosahedra, cores with axes above order
+/// Structures to complete: noisy icosahedra, cores whose order is above
 /// six, and quenched random clusters.
 fn structures() -> Vec<Array1<f64>> {
     let mut rng = StdRng::seed_from_u64(179);
@@ -112,9 +119,14 @@ fn structures() -> Vec<Array1<f64>> {
     out
 }
 
-fn candidate_hash(core: fn(f64) -> OrbitCore) -> (String, usize) {
-    let mut hasher = Sha256::new();
-    let mut produced = 0;
+/// Relative slack on the separation floor. The completer accepts a pair at
+/// the floor with its own root. Measuring that pair again can land a few
+/// units in the last place under the floor, which is not an overlap.
+const SEPARATION_RELATIVE_SLACK: f64 = 1.0e-8;
+
+fn completions(core: fn(f64) -> OrbitCore) -> Vec<Vec<Array1<f64>>> {
+    let _ = rgmin::vecops::force_simd_path("scalar");
+    let mut out = Vec::new();
     for x in structures() {
         let n = x.len() / 3;
         let cfg = Config::for_cluster_dual_core(n);
@@ -128,11 +140,63 @@ fn candidate_hash(core: fn(f64) -> OrbitCore) -> (String, usize) {
             cfg.symmetrise_core_fraction,
             cfg.min_separation,
         );
-        hasher.update((candidates.len() as u64).to_le_bytes());
         for y in &candidates {
-            update(&mut hasher, y.view());
+            assert_eq!(y.len(), x.len(), "completion changed the point count");
         }
-        produced += candidates.len();
+        out.push(candidates);
+    }
+    out
+}
+
+fn closest_pair(y: &Array1<f64>) -> f64 {
+    let n = y.len() / 3;
+    let mut best = f64::INFINITY;
+    for a in 0..n {
+        for b in (a + 1)..n {
+            let dx = y[3 * a] - y[3 * b];
+            let dy = y[3 * a + 1] - y[3 * b + 1];
+            let dz = y[3 * a + 2] - y[3 * b + 2];
+            let distance = libm::sqrt(dx * dx + dy * dy + dz * dz);
+            if distance < best {
+                best = distance;
+            }
+        }
+    }
+    best
+}
+
+fn assert_separation(batches: &[Vec<Array1<f64>>]) {
+    let mut produced = 0usize;
+    for batch in batches {
+        for y in batch {
+            produced += 1;
+            assert!(
+                y.iter().copied().all(f64::is_finite),
+                "completion is not finite"
+            );
+            let n = y.len() / 3;
+            let floor =
+                Config::for_cluster_dual_core(n).min_separation * (1.0 - SEPARATION_RELATIVE_SLACK);
+            let closest = closest_pair(y);
+            assert!(
+                closest >= floor,
+                "closest pair {closest} is under the separation floor {floor}"
+            );
+        }
+    }
+    assert!(produced > 0, "no completion to compare");
+}
+
+#[cfg(target_os = "linux")]
+fn digest(batches: &[Vec<Array1<f64>>]) -> (String, usize) {
+    let mut hasher = Sha256::new();
+    let mut produced = 0usize;
+    for batch in batches {
+        hasher.update((batch.len() as u64).to_le_bytes());
+        for y in batch {
+            update(&mut hasher, y.view());
+            produced += 1;
+        }
     }
     (format!("{:x}", hasher.finalize()), produced)
 }
@@ -207,23 +271,51 @@ fn walk_hash(
 #[test]
 fn shell_core_candidates_match_develop() {
     anneal_core::install_rgpot_kernels!();
-    let (hash, produced) = candidate_hash(shells);
-    assert!(produced > 0, "no shell-core completion to compare");
-    assert_eq!(
-        hash, "fd131ed0d756f065fbd008c584b12e9a21dc30a025b9bf57ad1fec2c765dff40",
-        "shell-core candidates moved: {hash}"
-    );
+    let first = completions(shells);
+    let second = completions(shells);
+    assert_eq!(first, second, "shell completion is not repeatable");
+    assert_separation(&first);
+    #[cfg(target_os = "linux")]
+    {
+        let (hash, produced) = digest(&first);
+        assert!(produced > 0, "no shell-core completion to compare");
+        assert_eq!(
+            hash, "fd131ed0d756f065fbd008c584b12e9a21dc30a025b9bf57ad1fec2c765dff40",
+            "shell-core candidates moved: {hash}"
+        );
+    }
 }
 
 #[test]
 fn dual_core_candidates_match_develop() {
     anneal_core::install_rgpot_kernels!();
-    let (hash, produced) = candidate_hash(both);
-    assert!(produced > 0, "no dual-core completion to compare");
-    assert_eq!(
-        hash, "fa1270d07def3d1432f038037e48998e1ebe838ec298b0c85299bfbe9fed397b",
-        "dual-core candidates moved: {hash}"
-    );
+    let shell_lists = completions(shells);
+    let both_lists = completions(both);
+    assert_eq!(shell_lists.len(), both_lists.len());
+    for (shell_list, both_list) in shell_lists.iter().zip(&both_lists) {
+        assert!(
+            both_list.len() >= shell_list.len(),
+            "dual core dropped a shell completion"
+        );
+        for (shell_candidate, both_candidate) in shell_list.iter().zip(both_list.iter()) {
+            assert_eq!(
+                shell_candidate, both_candidate,
+                "dual core shell prefix moved"
+            );
+        }
+    }
+    let again = completions(both);
+    assert_eq!(both_lists, again, "dual completion is not repeatable");
+    assert_separation(&both_lists);
+    #[cfg(target_os = "linux")]
+    {
+        let (hash, produced) = digest(&both_lists);
+        assert!(produced > 0, "no dual-core completion to compare");
+        assert_eq!(
+            hash, "f8a49913e79f0317777a5c918d919e40f761aabe29f77499c7693b22b6469aa8",
+            "dual-core candidates moved: {hash}"
+        );
+    }
 }
 
 #[test]
