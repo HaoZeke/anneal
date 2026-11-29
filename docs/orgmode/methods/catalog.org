@@ -673,8 +673,8 @@ and catalog identity on.
 ** SOAP / ACE power spectra and analytic pullback
 
 What it is: the crate's own SOAP (smooth overlap of atomic positions)
-power-spectrum implementation. It is the one every path uses, DECAF
-included (=decaf::atom_classes=); featomic only verifies it, under the
+power-spectrum implementation. It is the one every path uses, the leader classes
+included (=leader_classes::atom_classes=); featomic only verifies it, under the
 =featomic= feature, by rebuilding the same rows on its spherical
 expansion. With analytic Jacobians and a Cartesian
 pullback (=J^+= via least squares) that turns a desired descriptor-space
@@ -1406,7 +1406,7 @@ visit stream is the referee's evidence"). Consumed by
 open for a submission on the population plan's currently abandoned
 community when conductance stays under 0.1, so resampling cannot
 strand a weakly-coupled community once discovered), by
-=occupancy_floor= (server.rs, Fiedler split after DECAF labels the
+=occupancy_floor= (server.rs, Fiedler split after the leader classes label the
 sides, or the landfold community count when the book already holds
 a second packing extras have Left: leftover wells of one packing
 are one family, a packing seam is two), and by the =observerStatus= reply (server.rs:1964-1997),

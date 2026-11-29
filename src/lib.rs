@@ -106,8 +106,6 @@ pub mod corekey;
 /// Continuous symmetry measure averages for a free point set.
 pub mod csm;
 pub mod curvature;
-/// DECAF classes of the atoms of a set of frames, by pooled leader clustering.
-pub mod decaf;
 /// Transport for consensus traffic between server brains.
 #[cfg(feature = "bank-rpc")]
 pub mod decree_bus;
@@ -170,6 +168,8 @@ pub mod landfold;
 pub mod lattice;
 /// Law-witness helpers and the `LawViolation` diagnostic type.
 pub mod laws;
+/// Classes of the atoms of a set of frames, by pooled leader clustering.
+pub mod leader_classes;
 /// Local two-shell topology keys (k-ART).
 #[cfg(feature = "graphkey")]
 pub mod localkey;

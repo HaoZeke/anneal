@@ -4,7 +4,7 @@
 //! <https://doi.org/10.1063/1.480097>: the dimer replaces \(F\) by
 //! \(F-2(F\cdot P)P\) so a first-order stepper walks *up* the lowest
 //! mode to a saddle. Occupancy Leave applies the same Householder in
-//! the DECAF packing map, not in Cartesian radius. \(\mu\) is the
+//! the leader-class packing map, not in Cartesian radius. \(\mu\) is the
 //! mean of per-center [`crate::soap::local_nu3_z`] (SOAP plus ACE
 //! \(\nu=3\)) at [`crate::catalog::packing::PACKING_SPEC`]. For the
 //! nearest archived packing \(\mu_k\),
@@ -23,7 +23,7 @@
 //! The Householder on \(g\) is not conservative. The line search is
 //! run on the matching PES \(E+V\), a Gaussian hill on each known
 //! well in the same map. After a transformed quench that changes
-//! DECAF family, a raw-\(E\) polish sits on a true minimum of that
+//! Leader-class family, a raw-\(E\) polish sits on a true minimum of that
 //! well.
 
 use std::cell::{Cell, RefCell};
@@ -334,7 +334,7 @@ pub const LEAVE_WALK_CLIMB: f64 = 4.0;
 /// packing the walk landed in.
 ///
 /// Two stopping rules that do not work, both measured from the LJ75
-/// icosahedral minimum. Crossing the DECAF grain stops the walk on a
+/// icosahedral minimum. Crossing the leader-class grain stops the walk on a
 /// distorted geometry that has not crossed anything: the quench that follows
 /// returns to \(-396.282249\), the floor it started on, every time. Having
 /// no rule at all lets the walk climb for the whole iteration budget and

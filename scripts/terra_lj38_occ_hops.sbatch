@@ -32,8 +32,8 @@ cd "$LJ_ROOT"
 test -s "$JCC_SOURCE_COMMIT_FILE"
 test -x "$LJ_BIN"
 test -x "$CATALOG_SERVER_BIN"
-if ! grep -a -F -q different_decaf_family "$LJ_BIN"; then
-  echo "refusing: $LJ_BIN missing different_decaf_family" >&2
+if ! grep -a -F -q different_packing_cell "$LJ_BIN"; then
+  echo "refusing: $LJ_BIN missing different_packing_cell" >&2
   exit 2
 fi
 if ! grep -a -F -q "occupancy leave archive hole" "$LJ_BIN"; then

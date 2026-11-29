@@ -64,7 +64,7 @@ fn quench(potential: &PairPotential, x: ArrayView1<f64>, steps: usize) -> Array1
     }
 }
 
-/// DECAF distance between two structures, in the same L1 the packing
+/// Leader-class distance between two structures, in the same L1 the packing
 /// grain is quoted in. `PACKING_LINK` is 0.35. On the sealed LJ75 pair
 /// this distance is 0.4267. The class-histogram L1 of that pair is
 /// 0.6933 and is not what this function returns.
@@ -157,7 +157,7 @@ fn main() {
     // the two packings into one community and a genuine Marks arrival
     // would not read as leaving.
     let marks_gap = packing_gap(&ico_slice, &marks_slice);
-    // The DECAF gap cannot tell the two funnels apart: icosahedral
+    // The leader-class gap cannot tell the two funnels apart: icosahedral
     // isomers reach 0.56 from the floor while Marks sits at 0.4267, and
     // measured across sixteen traced seeds nothing in (gap, energy)
     // separates the staging structures that convert from the hundreds
@@ -775,7 +775,7 @@ fn main() {
             //
             // Run to convergence the transformed quench minimises E+V,
             // which under a hill this tall is a distorted structure far
-            // from any minimum of E: measured, it reaches 1.12 in DECAF
+            // from any minimum of E: measured, it reaches 1.12 in leader-class
             // distance, past the 0.69 that separates the two packings,
             // and the raw quench below it returns to the icosahedral
             // floor exactly. Distance in the map is not a crossing of the
@@ -823,7 +823,7 @@ fn main() {
             //
             // Every one of the twenty-four samples above quenches back to
             // the icosahedral floor exactly, over a trajectory reaching
-            // 1.87 in DECAF distance against a Marks separation of
+            // 1.87 in leader-class distance against a Marks separation of
             // 0.4267. Four times the road, and never once outside the
             // catchment: the packing cover direction does not point at an
             // adjacent basin, so no deposit along it can work at any

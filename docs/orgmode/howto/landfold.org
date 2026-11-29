@@ -10,7 +10,7 @@ The @@rst::doc:`landfold survey </explanation/landfold-survey>`@@ explains the c
 
 A book is a =.min= dump, one minimum per line with the energy and then 3N coordinates, or a multi-frame =.xyz= file.
 Each minimum becomes one row of a packing-identity descriptor.
-The descriptor comes from the Descriptor Embedding and Clustering for Atomistic-environment Framework (DECAF).
+The descriptor takes the idea of classifying atomic environments from the Descriptor Embedding and Clustering for Atomistic-environment Framework (DECAF), and not its algorithm: DECAF embeds the environments by classical MDS and clusters them by mean shift, and anneal clusters them by a leader rule at a fixed radius.
 A row is the class histogram of the atoms of a minimum on one codebook shared by the book.
 Rows are compared by L1 distance.
 Any other descriptor matrix can be folded directly.
@@ -40,7 +40,7 @@ If you pass more than one book, landfold reads them in order and folds them as o
 The comma-separated values (CSV) output has one row per minimum, in book order.
 Its columns are =index,energy,x,y,landmark,family,community=.
 =landmark= is 1 for a landmark.
-=family= and =community= are the DECAF family and occupied-class community.
+=family= and =community= are the leader-class family and occupied-class community.
 =community= is empty when a minimum has none.
 
 The JavaScript Object Notation (JSON) output is a single object.

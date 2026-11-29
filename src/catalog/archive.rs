@@ -18,7 +18,7 @@
 //! parameter and the cells equal by construction, which is what
 //! centroidal Voronoi tessellations are for in this setting.
 //!
-//! The tessellation needs a descriptor of fixed width. A DECAF class
+//! The tessellation needs a descriptor of fixed width. A leader-class
 //! histogram grows a column whenever the codebook grows one, so it is
 //! the wrong input; the fixed-width cloud mean is the right one. That
 //! constraint is real and is the reason this is a separate space from

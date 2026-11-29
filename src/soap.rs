@@ -961,7 +961,7 @@ pub fn pullback_nu3(
     dr
 }
 
-/// Extra ArchiveHole in the DECAF packing feature, not SOAP leftover.
+/// Extra ArchiveHole in the leader-class packing feature, not SOAP leftover.
 ///
 /// Packing identity is per-center [`local_nu3_z`] (SOAP plus ACE
 /// \(\nu=3\)). Leftover SOAP \(p_i-\mu\) collapses across the paper
@@ -1043,7 +1043,7 @@ pub fn kick_packing_nu3<R: Rng + ?Sized>(
 /// \(\mu\). A Leave has a direction already: the covering point it was
 /// handed, flipped to point away from the packings on file. The cap here is
 /// the size of one rung of a ladder, not a grain: what ends the ladder is the
-/// DECAF L1 the step reaches.
+/// Leader-class L1 the step reaches.
 pub fn packing_step_nu3(
     x: ArrayView1<f64>,
     spec: SoapSpec,
@@ -1168,7 +1168,7 @@ pub fn push_away_means(
     None
 }
 
-/// Mean per-centre \(\nu=3\) row: the DECAF packing mean \(\mu\).
+/// Mean per-centre \(\nu=3\) row: the leader-class packing mean \(\mu\).
 pub fn packing_mean_nu3(
     x: ArrayView1<f64>,
     spec: SoapSpec,

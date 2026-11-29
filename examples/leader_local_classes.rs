@@ -1,4 +1,4 @@
-//! Per-center environment classes across structures, DECAF style.
+//! Per-center environment classes across structures, by leader clustering.
 //!
 //! The global descriptor of a 75-atom cluster barely moves between an
 //! icosahedral minimum at -392.7 and one at -396.0, which is exactly
@@ -12,7 +12,7 @@
 //! journals (`catalog-requests-v5.bin`), from which the deepest
 //! validated candidate per replica is taken.
 //!
-//!     decaf_local_classes [--radius R] INPUT [INPUT ...]
+//!     leader_local_classes [--radius R] INPUT [INPUT ...]
 
 use anneal_core::catalog_rpc::{CatalogOperation, decode_request};
 use anneal_core::soap::{SoapSpec, local_nu3_z};
@@ -96,7 +96,7 @@ fn main() {
         arguments.drain(index..index + 2);
     }
     if arguments.is_empty() {
-        eprintln!("usage: decaf_local_classes [--radius R] INPUT [INPUT ...]");
+        eprintln!("usage: leader_local_classes [--radius R] INPUT [INPUT ...]");
         std::process::exit(2);
     }
     let structures: Vec<Structure> = arguments

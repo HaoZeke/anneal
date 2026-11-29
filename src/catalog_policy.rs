@@ -181,15 +181,15 @@ pub struct CatalogPolicyInput {
     /// Threshold \(\lambda_i\) this extra must reach on Leave.
     pub interface_threshold: f64,
     /// Landfold communities on the sparsified book. OtherFamily
-    /// requires two; DECAF isomer bins of one packing are ArchiveHole.
+    /// requires two; leader-class isomer bins of one packing are ArchiveHole.
     pub occupied_family_count: usize,
-    /// DECAF-family Good--Turing: unseen packing mass is small.
+    /// Leader-class-family Good--Turing: unseen packing mass is small.
     pub packing_saturated: bool,
     /// Consecutive leftover-SOAP occupancy_gt records under the ceiling.
     pub leftover_dwell: bool,
     /// FunnelModel Jones EI on seen packings is at most the model noise.
     pub ei_exhausted: bool,
-    /// Measured Fiedler-and-DECAF family floor for this hop graph.
+    /// Measured Fiedler-and-leader-class family floor for this hop graph.
     pub min_families: usize,
     /// Published-energy score. Work selection does not read it.
     pub on_published_prize: bool,

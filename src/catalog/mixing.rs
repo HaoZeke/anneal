@@ -194,7 +194,7 @@ pub fn explore_collapsed(explore_series: &[Vec<f64>]) -> bool {
 ///
 /// One occupied packing with several occupants is a collapse. Waiting
 /// for a second family never opens that family. Live family-label
-/// \(\hat R\) is not this test: a growing DECAF codebook moves the
+/// \(\hat R\) is not this test: a growing leader-class codebook moves the
 /// label under the walks. Distinct packings rematched against the
 /// incumbent histogram do not force Leave.
 pub fn explore_must_leave(

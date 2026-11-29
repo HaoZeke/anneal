@@ -3074,7 +3074,7 @@ fn remember_packing_well(
 ///
 /// A Cartesian covering point at a fixed size is a rattle of the occupied
 /// packing, and the quench that follows is a projector back onto it. The
-/// step is taken in the DECAF mean instead, and its size is the one that
+/// step is taken in the leader-class mean instead, and its size is the one that
 /// reaches the first rung's barrier at the measured curvature of this
 /// structure, not a length. When the quench still lands in the same packing
 /// the hop loop walks the rest of the ladder rather than drawing another
@@ -5061,7 +5061,7 @@ fn run_capnp_catalog(
                     .record_work_batch(replica, descriptor_work)
                     .expect("quench descriptor batch must enter the cooperative ledger");
                 // One offer per checkpoint. A slice can hold hundreds of validated
-                // quenches; each offer runs coordinator DECAF and parks the ensemble.
+                // quenches; each offer runs the coordinator leader-class histogram and parks the ensemble.
                 let freshest_boundary = boundary_candidates.into_iter().min_by(|left, right| {
                     left.energy
                         .total_cmp(&right.energy)

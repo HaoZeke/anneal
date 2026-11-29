@@ -1,18 +1,18 @@
 //! Which observable separates the LJ75 Marks packing from the ico shelf.
 //!
-//!     decaf_packing_separator [ISOMERS] [N]
+//!     leader_packing_separator [ISOMERS] [N]
 //!
-//! `DECAF_LMAX` overrides [`PACKING_SPEC`]'s angular band. Unset, the
+//! `LEADER_LMAX` overrides [`PACKING_SPEC`]'s angular band. Unset, the
 //! book is the live spec.
 //!
 //! `N` picks the sealed pair: 75 is ico versus Marks, 38 is ico versus Oh.
 //!
-//! A scalar L1 radius on DECAF histograms does not: quenched icosahedral
+//! A scalar L1 radius on leader-class histograms does not: quenched icosahedral
 //! isomers reach further from the ico reference than Marks does. This tool
 //! measures the three candidate separators on one sample of shelf isomers
 //! plus both sealed fixtures:
 //!
-//! * nearest-reference assignment in DECAF L1 on a shared codebook,
+//! * nearest-reference assignment in leader-class L1 on a shared codebook,
 //! * single-linkage components of the shared book at a radius ladder,
 //! * the Franzblau ring profile, raw counts and normalized shares.
 
@@ -135,7 +135,7 @@ fn main() {
         energies.push(energy);
     }
     let points = states.len();
-    let l_max = std::env::var("DECAF_LMAX")
+    let l_max = std::env::var("LEADER_LMAX")
         .ok()
         .and_then(|value| value.parse().ok())
         .filter(|value| *value > 0)

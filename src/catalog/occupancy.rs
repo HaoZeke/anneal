@@ -1,6 +1,6 @@
 //! Occupancy leave. Not Hyperband successive-halving.
 //!
-//! ## Packing identity (DECAF)
+//! ## Packing identity (leader classes)
 //!
 //! Per-center SOAP class histograms. Two structures share a book *cell* iff
 //! \(\|h-h'\|_1 \le\) [`crate::catalog::PACKING_MERGE`] \(= 0.20\). A
@@ -10,7 +10,7 @@
 //! [`crate::catalog::PACKING_LINK`] \(= 0.35\), and a structure belongs to
 //! the community it chains to. No radius around one reference can do this
 //! job. Measured on 69 quenched LJ75 icosahedral isomers within
-//! \(8\varepsilon\) of the ico floor (`examples/decaf_packing_separator`):
+//! \(8\varepsilon\) of the ico floor (`examples/leader_packing_separator`):
 //! the shelf reaches L1 \(0.56\) from its own reference while ico-Marks is
 //! \(0.4267\), so the shelf spread straddles the gap. Under single linkage
 //! the shelf chains into one community and Marks stands alone, and the same
@@ -29,7 +29,7 @@
 //! Champion of a family: lowest energy. Keep
 //! \(\lfloor n_{\mathrm{extra}} / \eta \rfloor\) extras,
 //! \(\eta =\) [`crate::catalog::REDUCTION_FACTOR`] \(= 3\). Surplus
-//! Leave. Rank as soon as DECAF assigns a family. This is a keep
+//! Leave. Rank as soon as the leader-class histogram assigns a family. This is a keep
 //! fraction, not a Li--Jamieson resource schedule.
 //!
 //! ## Superbasin
@@ -41,7 +41,7 @@
 //!
 //! ## Leave start
 //!
-//! Occupancy searches a descriptor (DECAF histograms, the landfold
+//! Occupancy searches a descriptor (leader-class histograms, the landfold
 //! plane). A raw quench is the identity projector onto the occupied
 //! funnel, so a step in that descriptor plus a raw quench is random: it
 //! returns home. The compacted first phase (Locatelli--Schoen diameter
@@ -62,7 +62,7 @@
 //!
 //! Serial recommended: independent seeds, each tries to find the
 //! published GM. Hit rate (58/72 Oh) is that mode.
-//! Occupancy: the ensemble divides the PES. Each DECAF family has one
+//! Occupancy: the ensemble divides the PES. Each leader-class family has one
 //! champion (lowest energy) that walks isomers. Extras of that family
 //! Leave. Success is find-and-certify the putative GM, not every
 //! replica landing on it.
@@ -93,7 +93,7 @@
 //! answered by the cells it folds, since Good--Turing on a single type has
 //! \(n_1=0\) whatever the sample is and certifies nothing. Leftover FES
 //! modes of one packing are not a packing hole. The floor is the Fiedler
-//! split of the hop graph after DECAF labels the sides, the packing
+//! split of the hop graph after the leader classes label the sides, the packing
 //! community count of the book, or the book-map FES basin count. A Franzblau primitive-ring floor is
 //! reported beside it and does not retire.
 //! `CATALOG_MIN_FAMILIES` is an override.
@@ -333,13 +333,13 @@ pub fn occupancy_ring_class_changed(origin: &[f64], trial: &[f64]) -> bool {
     }
 }
 
-/// Leave has found a new class: a different DECAF family, or a
+/// Leave has found a new class: a different leader-class family, or a
 /// different Franzblau ring histogram on the same SOAP merge radius.
 ///
 /// The cell grain. Isomers of one packing clear it, so it names a book cell
 /// and is not the Leave accept. [`occupancy_leave_new_packing`] is.
 pub fn occupancy_leave_new_class(origin: &[f64], trial: &[f64]) -> bool {
-    crate::catalog::different_decaf_family(origin, trial)
+    crate::catalog::different_packing_cell(origin, trial)
         || occupancy_ring_class_changed(origin, trial)
 }
 
@@ -360,7 +360,7 @@ pub fn occupancy_leave_new_packing(origin: &[f64], trial: &[f64]) -> bool {
 
 /// Occupancy Leave that walked away from the known packing mean
 /// \(\mu_k\) is taken. A catalog_leave that sits at \(\mu_k\) is
-/// refused. DECAF isomer grain is not this bit: ico isomers already
+/// refused. Leader-class isomer grain is not this bit: ico isomers already
 /// split at [`super::packing::PACKING_MERGE`] and a raw polish of
 /// those walks back onto the occupied packing. Reseeds take the new
 /// start even when the invert span did not rise.
@@ -382,7 +382,7 @@ pub enum OccupancyCertificate {
     /// A competitor, when one exists, must be mixed and less occupied.
     MixingCertified,
     /// Packing Good--Turing unseen mass is small, and the rematched
-    /// family count meets the measured Fiedler-and-DECAF floor.
+    /// family count meets the measured Fiedler-and-leader-class floor.
     CatalogSaturated,
 }
 
@@ -411,7 +411,7 @@ pub fn published_energy_score(best: f64, published: Option<f64>) -> bool {
 /// community for the whole run, so extras keep drawing holes, and no walk
 /// out of the sealed icosahedral minimum leaves it at all -- twenty-four
 /// raw quenches dropped along a transformed trajectory reaching four
-/// times the DECAF distance to Marks every one returned to the floor.
+/// times the leader-class distance to Marks every one returned to the floor.
 ///
 /// Three rather than one, because a Leave may legitimately need a second
 /// arm at a wider rung, and because the packing test is a threshold on a
@@ -427,11 +427,11 @@ pub const DEFAULT_MIN_OCCUPIED_FAMILIES: usize = 1;
 /// conductance is one community (`Hop.no_spectrum_is_one_community`).
 pub const OCCUPANCY_SEAM_CONDUCTANCE: f64 = 0.1;
 
-/// Family floor from the landscape Fiedler split after DECAF labels
+/// Family floor from the landscape Fiedler split after the leader classes label
 /// the sides.
 ///
 /// The hop-graph Fiedler vector names two leftover-SOAP communities.
-/// Two when both live sides are nonempty, DECAF labels them as
+/// Two when both live sides are nonempty, the leader classes label them as
 /// distinct packings, and the cut is a bottleneck: conductance is
 /// zero (disconnected) or strictly below algebraic connectivity.
 /// On the normalised Laplacian \(\lambda_2\in\[0,2\]\), \(c<\lambda_2\)
@@ -458,7 +458,7 @@ pub fn occupancy_family_floor(
 
 /// Secondary family floor from a 2-D folding of packing histograms.
 ///
-/// Torgerson MDS of DECAF L1, then a 2-means split. Two when the sides
+/// Torgerson MDS of leader-class L1, then a 2-means split. Two when the sides
 /// rematch to distinct packings and the centroids do not overlap.
 /// Live rematch is the wrong input: fold the packing book so a family
 /// extras have Left still sits on the map. A 2-means split is a
@@ -500,13 +500,13 @@ pub fn occupancy_map_split(xy: &[[f64; 2]], family: &[usize]) -> (usize, usize, 
     (floor, left.len(), right.len())
 }
 
-/// Torgerson 2-D map of DECAF histograms under L1, then
+/// Torgerson 2-D map of leader-class histograms under L1, then
 /// [`occupancy_map_floor`].
 pub fn occupancy_landfold_floor(histograms: &[Vec<f64>], family: &[usize]) -> usize {
     occupancy_landfold_split(histograms, family).0
 }
 
-/// Landfold floor and 2-means side counts of DECAF histograms.
+/// Landfold floor and 2-means side counts of leader-class histograms.
 pub fn occupancy_landfold_split(
     histograms: &[Vec<f64>],
     family: &[usize],
@@ -557,7 +557,7 @@ pub struct OccupancyLandfoldPoint {
 
 /// Landfold-sparsified occupancy book.
 ///
-/// Leftover DECAF wells that land on the same side of a floor-1 split
+/// Leftover leader-class wells that land on the same side of a floor-1 split
 /// are one packing. Floor-2 keeps two communities. [`Self::holes`] is
 /// whether Leave should continue: a second community on the map with
 /// no well arrivals, more FES basins than occupied well-sides, or
@@ -585,7 +585,7 @@ pub struct OccupancyBookMap {
     /// what `Hop.component_avoids` says. A packing an extra can be sent to
     /// is one a walk has actually arrived in.
     pub occupied_communities: usize,
-    /// Good--Turing sample of the raw DECAF cells the communities fold.
+    /// Good--Turing sample of the raw leader-class cells the communities fold.
     /// A one-community book is certified against this, not against its own
     /// single merged bin.
     pub cells: super::packing::GoodTuringSample,
@@ -700,7 +700,7 @@ impl OccupancyBookMap {
 ///
 /// One community is the case that lied. A single merged bin has
 /// \(n_1=0\) by construction, so Chao1 called it complete while the raw
-/// DECAF cells underneath still carried half their mass in singletons.
+/// Leader-class cells underneath still carried half their mass in singletons.
 /// Good--Turing on one type carries no information about unseen types, so a
 /// one-community book falls back to the completeness of the finer codebook
 /// it was folded from: while new cells keep arriving, packings may still be
@@ -726,7 +726,7 @@ pub fn occupancy_book_holes(
 
 /// Compact the book into packing communities.
 ///
-/// Single linkage at [`super::packing::PACKING_LINK`] over the DECAF cells,
+/// Single linkage at [`super::packing::PACKING_LINK`] over the leader-class cells,
 /// so isomers of one packing chain together and a packing that chains to
 /// nothing on file stands alone. The landfold Torgerson plane stays the
 /// figure and the reported floor; it does not count packings, since
@@ -864,9 +864,9 @@ pub fn occupancy_sparsify_packing(book: &super::packing::PackingBook) -> Occupan
 
 /// Occupancy free energy. \(F/kT = -\ln(\rho/\rho_{\max})\).
 ///
-/// Discrete packing FES uses leftover-well counts per DECAF family.
+/// Discrete packing FES uses leftover-well counts per leader-class family.
 /// The landfold-map FES uses a Gaussian KDE on the Torgerson plane.
-/// Equal occupancy is \(\Delta F = 0\), not a DECAF L1 split. This
+/// Equal occupancy is \(\Delta F = 0\), not a leader-class L1 split. This
 /// does not retire.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OccupancyFes {
@@ -1065,7 +1065,7 @@ pub fn occupancy_fes(
     Ok(OccupancyFes { minima, delta })
 }
 
-/// Landfold map of DECAF histograms, then [`occupancy_fes`].
+/// Landfold map of leader-class histograms, then [`occupancy_fes`].
 pub fn occupancy_fes_from_histograms(
     histograms: &[Vec<f64>],
 ) -> Result<OccupancyFes, OccupancyFesError> {
@@ -1090,7 +1090,7 @@ fn map_dist(a: [f64; 2], b: [f64; 2]) -> f64 {
 
 /// Secondary family floor from Franzblau primitive-ring profiles.
 ///
-/// One (triangles, squares, pentagons) per occupied DECAF family.
+/// One (triangles, squares, pentagons) per occupied leader-class family.
 /// Two when two occupied families differ in those counts; one when
 /// every occupied family shares a profile, so leftover ico wells of
 /// one packing stay one community. This is not the hop-graph Fiedler
@@ -1324,7 +1324,7 @@ fn side_spread(histograms: &[Vec<f64>], members: &[usize]) -> f64 {
     widest
 }
 
-/// How DECAF L1 becomes the Torgerson metric.
+/// How leader-class L1 becomes the Torgerson metric.
 ///
 /// [`OccupancyFold::Switch`] is the production floor. Far L1 pairs
 /// share one value (Lean `sat_far_cannot_tell`), so a packing fork
@@ -1339,7 +1339,7 @@ pub enum OccupancyFold {
     Identity,
 }
 
-/// Torgerson (1952) classical MDS of DECAF L1 after a Ceriotti switch.
+/// Torgerson (1952) classical MDS of leader-class L1 after a Ceriotti switch.
 ///
 /// Raw L1 stretches a leftover-family chain so 2-means splits the
 /// ends. The switch \(F(d)=1-1/(1+(d/\sigma)^2)\) with \(\sigma\) the
@@ -1611,7 +1611,7 @@ pub fn occupancy_min_families() -> usize {
         .unwrap_or(DEFAULT_MIN_OCCUPIED_FAMILIES)
 }
 
-/// Generic occupancy completeness. `n_occupied_families` is the DECAF
+/// Generic occupancy completeness. `n_occupied_families` is the leader-class
 /// packing count, not leftover-SOAP basin count. Leftover dwell is
 /// unknown here, so two-family MixingCertified is not emitted.
 pub fn occupancy_complete(
@@ -1671,7 +1671,7 @@ pub fn hops_per_core_hour(hops: u64, wall_secs: f64, cores: u32) -> Option<f64> 
     Some((hops as f64) / (wall_secs / 3600.0) / f64::from(cores))
 }
 
-/// Role of one walk against DECAF packing families.
+/// Role of one walk against leader-class packing families.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackingRole {
     /// Lowest energy occupant of this family. Isomer walk.
@@ -1776,7 +1776,7 @@ pub fn retis_should_swap(lambda_a: f64, thresh_a: f64, lambda_b: f64, thresh_b: 
         && in_interface_ensemble(lambda_b, thresh_a)
 }
 
-/// Leave accepts a DECAF family change or an interface crossing.
+/// Leave accepts a leader-class family change or an interface crossing.
 pub fn leave_shot_accepted(family_changed: bool, trial_lambda: f64, threshold: f64) -> bool {
     family_changed || in_interface_ensemble(trial_lambda, threshold)
 }
@@ -1994,7 +1994,7 @@ pub fn promote_one_sided(seats: &mut [InterfaceSeat]) -> bool {
 /// is Boender--Rinnooy Kan on one cell (`Hop.one_book_family_waives_leftover`):
 /// leftover-SOAP hatches are intra-well and do not block. Live rematch of
 /// last candidates after extras Leave is not that count. A one-community
-/// Fiedler floor with many DECAF packings is not that case.
+/// Fiedler floor with many leader-class packings is not that case.
 /// Leftover-SOAP hatches are the champion isomer walk of a seen
 /// packing. They block retire while leftover has not dwelt and the
 /// book holds more than one family.
@@ -3058,7 +3058,7 @@ mod tests {
     }
 
     #[test]
-    fn fes_map_is_free_energy_not_a_decaf_split() {
+    fn fes_map_is_free_energy_not_a_leader_class_split() {
         let chain: Vec<[f64; 2]> = (0..8).map(|i| [i as f64, 0.0]).collect();
         let chain_fes = occupancy_fes(&chain, None).unwrap();
         assert_eq!(chain_fes.minima, 1);

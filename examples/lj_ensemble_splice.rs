@@ -668,7 +668,7 @@ impl Population {
         distance < self.bank.dcut
             && state
                 .as_slice()
-                .is_some_and(|child| anneal_core::catalog::different_decaf_family(child, coords))
+                .is_some_and(|child| anneal_core::catalog::different_packing_cell(child, coords))
     }
 
     /// A stalled chain takes the member that improved most recently.

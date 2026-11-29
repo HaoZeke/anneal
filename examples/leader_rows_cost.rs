@@ -1,13 +1,13 @@
-//! Cost per frame of the DECAF rows: anneal's own expansion against featomic's.
+//! Cost per frame of the leader-class rows: anneal's own expansion against featomic's.
 //!
-//!     decaf_cost [--repeat K] INPUT.xyz [INPUT.xyz ...]
+//!     leader_rows_cost [--repeat K] INPUT.xyz [INPUT.xyz ...]
 //!
 //! Prints, per file, the atoms, the mean seconds per frame of
 //! `local_nu3_z` and of the featomic-backed rows (after one warm call that
 //! builds the calculator), the first-call time, and the largest row
 //! difference relative to the largest row entry.
 
-use anneal_core::decaf::featomic_rows;
+use anneal_core::leader_classes::featomic_rows;
 use anneal_core::soap::{SoapSpec, local_nu3_z};
 use ndarray::ArrayView1;
 use std::time::Instant;

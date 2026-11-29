@@ -11,7 +11,7 @@ Source of the constants and the predicates:
   occupant certificate. A lone mixed floor is the sampled-mode
   certificate; unseen modes are leftover-dwell.
 - ``src/catalog/occupancy.rs``: packing Good--Turing stop plus
-  ``occupancy_family_floor`` (Fiedler split after DECAF labels the
+  ``occupancy_family_floor`` (Fiedler split after the leader classes label the
   sides; default 1 is Good--Turing alone; 2 only on a packing seam).
   Leftover-SOAP saturation is the hole generator,
   not the stop. Mixing names a putative; retirement still needs
@@ -261,7 +261,7 @@ def identity_one_family_saturation_is_not_stop():
 
 
 def identity_gt_stop_needs_two_families():
-    """Fiedler-and-DECAF ``F = 2``: ``stop_GT`` needs saturation and
+    """Fiedler-and-leader-class ``F = 2``: ``stop_GT`` needs saturation and
     two rematched families. Mixing is a separate certificate, not a
     retire.
     """
@@ -745,7 +745,7 @@ def derive() -> bool:
         ("nonsingleton revisit does not raise P0", identity_revisit_nonsingleton_drops_mass()[0]),
         ("fixed K => P0 -> 0", identity_fixed_family_mass_vanishes()[0]),
         ("paper F=2: one-family saturation is not a stop", identity_one_family_saturation_is_not_stop()[0]),
-        ("Fiedler-DECAF F=2: GT stop needs two rematched families", identity_gt_stop_needs_two_families()[0]),
+        ("Fiedler-leader-class F=2: GT stop needs two rematched families", identity_gt_stop_needs_two_families()[0]),
         ("default F=1 is packing GT alone", identity_default_floor_is_packing_gt_alone()[0]),
         ("new leftover type raises P0; packing n1=0 does not", identity_new_type_raises_p0()[0]),
         ("hatch-stable iff next p0 is under the ceiling", identity_hatch_stable_is_next_below_ceiling()[0]),

@@ -3235,13 +3235,13 @@ fn run(
     Ok(PyHistory::from(history))
 }
 
-/// DECAF classes of the atoms of several frames.
+/// Leader classes of the atoms of several frames.
 ///
 /// `frames` is a sequence of flat ``x y z`` coordinate vectors (one per
 /// frame, the same atoms in the same order, no cell). `species` gives one
 /// atomic number per atom and splits the neighbour density by element;
 /// ``None`` treats all atoms alike. `rcut` is the neighbour cutoff in the
-/// units of the coordinates; `n_max` and `l_max` default to the DECAF spec.
+/// units of the coordinates; `n_max` and `l_max` default to the leader-class spec.
 /// `radius` is the leader radius; ``None`` takes half the median distance
 /// between a subsample of the pooled rows.
 ///
@@ -3250,7 +3250,7 @@ fn run(
 /// (always ``"anneal"``: the rows are anneal's own expansion).
 #[pyfunction]
 #[pyo3(signature = (frames, species = None, *, rcut = 3.5, radius = None, n_max = None, l_max = None))]
-fn decaf_atom_classes<'py>(
+fn leader_atom_classes<'py>(
     py: Python<'py>,
     frames: Vec<Vec<f64>>,
     species: Option<Vec<u32>>,
@@ -3269,7 +3269,7 @@ fn decaf_atom_classes<'py>(
         return Err(PyValueError::new_err("n_max must be positive"));
     }
     let result = py
-        .detach(|| crate::decaf::atom_classes(&frames, species.as_deref(), spec, radius))
+        .detach(|| crate::leader_classes::atom_classes(&frames, species.as_deref(), spec, radius))
         .map_err(|e| PyValueError::new_err(e.to_string()))?;
     let out = PyDict::new(py);
     out.set_item("classes", result.classes)?;
@@ -5236,7 +5236,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyObjective>()?;
     m.add_function(wrap_pyfunction!(cluster_search, m)?)?;
     m.add_function(wrap_pyfunction!(quench, m)?)?;
-    m.add_function(wrap_pyfunction!(decaf_atom_classes, m)?)?;
+    m.add_function(wrap_pyfunction!(leader_atom_classes, m)?)?;
     m.add_function(wrap_pyfunction!(low_discrepancy_points, m)?)?;
     m.add_function(wrap_pyfunction!(osa_acceptance_rate, m)?)?;
     m.add_function(wrap_pyfunction!(pilot_draws_qmc, m)?)?;

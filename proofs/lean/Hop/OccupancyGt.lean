@@ -243,7 +243,7 @@ theorem chao1_formula (n1 n2 : Rat) (_h : n2 ≠ 0) :
   grind
 
 /-- Family floor: two communities iff both Fiedler sides are live,
-DECAF labels them as distinct packings, and the cut is a bottleneck
+the leader classes label them as distinct packings, and the cut is a bottleneck
 (`c = 0` or `c < λ₂`). No spectrum and `c > 0` is one community. -/
 def familyFloor (bothSides distinct cZero cLtLam : Bool) : Nat :=
   if bothSides && distinct && (cZero || cLtLam) then 2 else 1
@@ -287,7 +287,7 @@ theorem mixing_alone_does_not_retire (leftoverDwellMet eiMet floorMet oneCell : 
     retire true false leftoverDwellMet eiMet floorMet oneCell = false := by
   cases leftoverDwellMet <;> cases eiMet <;> cases floorMet <;> cases oneCell <;> rfl
 
-/-- Fiedler-and-DECAF floor: packing saturation with one rematched
+/-- Fiedler-and-leader-class floor: packing saturation with one rematched
 family does not retire when the hop-graph seam names two packing
 families. -/
 theorem paper_floor_blocks_one_family :

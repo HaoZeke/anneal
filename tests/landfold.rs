@@ -285,7 +285,7 @@ fn lj38_book() -> String {
 }
 
 #[test]
-fn a_decaf_book_folds_with_the_two_lj38_funnels_apart() {
+fn a_leader_class_book_folds_with_the_two_lj38_funnels_apart() {
     let book = parse_book(&lj38_book(), false).unwrap();
     let coordinates: Vec<Vec<f64>> = book.iter().map(|m| m.coordinates.clone()).collect();
     let descriptors = book_descriptors(&coordinates).unwrap();

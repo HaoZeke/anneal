@@ -184,7 +184,7 @@ fn fold_rows<'py>(
     fold_dict(py, fold)
 }
 
-/// Read minima books, describe each minimum by its DECAF class histogram,
+/// Read minima books, describe each minimum by its leader-class histogram,
 /// and fold the rows with the L1 distance.
 ///
 /// `paths` are `.min` dumps or multi-frame `.xyz` files, concatenated in

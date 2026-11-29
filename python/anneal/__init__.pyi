@@ -193,7 +193,7 @@ def quench(
     method: str = "lbfgs",
     species: Sequence[int] | None = None,
 ) -> dict[str, Any]: ...
-def decaf_atom_classes(
+def leader_atom_classes(
     frames: Sequence[npt.ArrayLike],
     species: npt.ArrayLike | None = None,
     *,
@@ -574,7 +574,7 @@ __all__ = [
     "rigid_from_ohh",
     "TvmFfiTensorMetadata",
     "__version__",
-    "decaf_atom_classes",
+    "leader_atom_classes",
     "low_discrepancy_points",
     "pilot_draws_qmc",
     "polish",

@@ -1,6 +1,6 @@
 use anneal_core::catalog::{
     OccupancyCertificate, PACKING_LINK, PACKING_MERGE, PACKING_MOVE_EPS, PackingBook,
-    ape_highlight_queue, ape_local_seed, different_decaf_family, include_packing_reference,
+    ape_highlight_queue, ape_local_seed, different_packing_cell, include_packing_reference,
     leaves_packing, lens_ring_displacement, nearby_packing, occupancy_fes_delta,
     occupancy_fes_from_histograms, occupancy_landfold_floor, occupancy_leave_new_class,
     occupancy_leave_new_packing, occupancy_retire_at, occupancy_ring_census, occupancy_ring_floor,
@@ -30,7 +30,7 @@ fn load_xyz(text: &str) -> Array1<f64> {
 }
 
 #[test]
-fn decaf_histogram_separates_lj38_oh_from_the_icosahedral_competitor() {
+fn leader_class_histogram_separates_lj38_oh_from_the_icosahedral_competitor() {
     anneal_core::install_rgpot_kernels!();
     let ico = load_xyz(include_str!("fixtures/lj38_ico.xyz"));
     let oh = load_xyz(include_str!("fixtures/lj38_fcc.xyz"));
@@ -41,10 +41,10 @@ fn decaf_histogram_separates_lj38_oh_from_the_icosahedral_competitor() {
     let ico_hist = book.histogram(ico.as_slice().unwrap()).unwrap();
     let oh_hist = book.histogram(oh.as_slice().unwrap()).unwrap();
     let gap = packing_distance(&ico_hist, &oh_hist);
-    eprintln!("LJ38 ico–Oh DECAF L1 {gap}");
+    eprintln!("LJ38 ico–Oh leader-class L1 {gap}");
     assert!(
         gap > PACKING_MERGE,
-        "LJ38 ico–Oh DECAF L1 {gap} must sit outside the packing well {PACKING_MERGE}"
+        "LJ38 ico–Oh leader-class L1 {gap} must sit outside the packing well {PACKING_MERGE}"
     );
     let oh_family = book
         .observe(oh.as_slice().unwrap())
@@ -87,18 +87,18 @@ fn dimer_coordinates_have_no_packing_fingerprint() {
 }
 
 #[test]
-fn different_decaf_family_is_ico_versus_marks_not_an_ico_isomer() {
+fn different_packing_cell_is_ico_versus_marks_not_an_ico_isomer() {
     anneal_core::install_rgpot_kernels!();
     let ico = load_xyz(include_str!("fixtures/lj75_ico.xyz"));
     let marks = load_xyz(include_str!("fixtures/lj75_marks.xyz"));
     let ico = ico.as_slice().unwrap();
     let marks = marks.as_slice().unwrap();
-    assert!(different_decaf_family(ico, marks));
-    assert!(!different_decaf_family(ico, ico));
+    assert!(different_packing_cell(ico, marks));
+    assert!(!different_packing_cell(ico, ico));
 }
 
 #[test]
-fn ape_queue_highlights_ico_atoms_by_decaf_class() {
+fn ape_queue_highlights_ico_atoms_by_leader_class() {
     anneal_core::install_rgpot_kernels!();
     let ico = load_xyz(include_str!("fixtures/lj75_ico.xyz"));
     let ico = ico.as_slice().unwrap();
@@ -164,7 +164,7 @@ fn catalog_reference_refresh_does_not_count_a_well_arrival() {
 }
 
 #[test]
-fn decaf_histogram_separates_lj75_marks_from_the_icosahedral_floor() {
+fn leader_class_histogram_separates_lj75_marks_from_the_icosahedral_floor() {
     anneal_core::install_rgpot_kernels!();
     let ico = load_xyz(include_str!("fixtures/lj75_ico.xyz"));
     let marks = load_xyz(include_str!("fixtures/lj75_marks.xyz"));
@@ -183,7 +183,7 @@ fn decaf_histogram_separates_lj75_marks_from_the_icosahedral_floor() {
     let unseen_gap = packing_distance(&ico_hist, &marks_hist);
     assert!(
         unseen_gap > PACKING_MERGE,
-        "ico–Marks DECAF L1 {unseen_gap} must sit outside the packing well {PACKING_MERGE}"
+        "ico–Marks leader-class L1 {unseen_gap} must sit outside the packing well {PACKING_MERGE}"
     );
     let marks_family = book
         .observe(marks.as_slice().unwrap())
@@ -347,7 +347,7 @@ fn landfold_floor_on_the_book_sees_oh_after_live_ico_only() {
 }
 
 #[test]
-fn landfold_two_means_bipartitions_a_leftover_decaf_chain() {
+fn landfold_two_means_bipartitions_a_leftover_leader_class_chain() {
     anneal_core::install_rgpot_kernels!();
     let mut hists = Vec::new();
     let mut fams = Vec::new();
@@ -359,7 +359,7 @@ fn landfold_two_means_bipartitions_a_leftover_decaf_chain() {
     assert_eq!(
         occupancy_landfold_floor(&hists, &fams),
         2,
-        "2-means splits a leftover DECAF chain; FES maxima are the landfold figure, not this floor"
+        "2-means splits a leftover leader-class chain; FES maxima are the landfold figure, not this floor"
     );
     let fes = occupancy_fes_from_histograms(&hists).unwrap();
     assert_eq!(
@@ -389,7 +389,7 @@ fn landfold_floor_separates_lj38_oh_from_ico() {
     assert_eq!(
         occupancy_landfold_floor(&[ico_h.clone(), ico_h, oh_h], &[ico_f, ico_f, oh_f]),
         2,
-        "Torgerson of DECAF L1 must split Oh from leftover ico"
+        "Torgerson of leader-class L1 must split Oh from leftover ico"
     );
 }
 
@@ -634,7 +634,7 @@ fn a_second_look_at_the_same_ico_does_not_open_a_family() {
 }
 
 #[test]
-fn a_sub_threshold_displacement_reuses_the_decaf_histogram() {
+fn a_sub_threshold_displacement_reuses_the_leader_class_histogram() {
     anneal_core::install_rgpot_kernels!();
     let ico = load_xyz(include_str!("fixtures/lj75_ico.xyz"));
     let mut book = PackingBook::default();

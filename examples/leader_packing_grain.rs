@@ -1,13 +1,13 @@
-//! Measure the DECAF packing grain: within-funnel spread versus ico-Marks.
+//! Measure the leader-class packing grain: within-funnel spread versus ico-Marks.
 //!
-//!     decaf_packing_grain [ISOMERS]
+//!     leader_packing_grain [ISOMERS]
 //!
 //! [`anneal_core::catalog::PACKING_MERGE`] is the cell grain, and the live
 //! LJ75 book puts tens of icosahedral cells above it. A packing grain has to
 //! sit above the largest within-funnel L1 of quenched isomers and below the
 //! ico-Marks L1. Two metrics are reported per pair:
 //!
-//! * `throwaway`, what [`anneal_core::catalog::different_decaf_family`] and
+//! * `throwaway`, what [`anneal_core::catalog::different_packing_cell`] and
 //!   the Leave accept path use: grow the codebook on the origin alone, then
 //!   histogram the trial against it. Environments the origin never saw fold
 //!   into one shared bin, so the distance is asymmetric and counts novelty of
@@ -88,7 +88,7 @@ struct Sample {
 
 fn report(label: &str, rows: &[Sample]) {
     if rows.is_empty() {
-        println!("{{\"kind\":\"decaf_grain_bucket\",\"bucket\":\"{label}\",\"n\":0}}");
+        println!("{{\"kind\":\"leader_grain_bucket\",\"bucket\":\"{label}\",\"n\":0}}");
         return;
     }
     let stat = |mut values: Vec<f64>| {
@@ -107,7 +107,7 @@ fn report(label: &str, rows: &[Sample]) {
         .filter(|r| r.marks_shared < r.ico_shared)
         .count();
     println!(
-        "{{\"kind\":\"decaf_grain_bucket\",\"bucket\":\"{label}\",\"n\":{},\"ico_throwaway_median\":{ico_t_med:.4},\"ico_throwaway_max\":{ico_t_max:.4},\"ico_shared_median\":{ico_s_med:.4},\"ico_shared_max\":{ico_s_max:.4},\"marks_shared_min\":{marks_s_min:.4},\"marks_shared_median\":{marks_s_med:.4},\"nearer_marks\":{nearer_marks}}}",
+        "{{\"kind\":\"leader_grain_bucket\",\"bucket\":\"{label}\",\"n\":{},\"ico_throwaway_median\":{ico_t_med:.4},\"ico_throwaway_max\":{ico_t_max:.4},\"ico_shared_median\":{ico_s_med:.4},\"ico_shared_max\":{ico_s_max:.4},\"marks_shared_min\":{marks_s_min:.4},\"marks_shared_median\":{marks_s_med:.4},\"nearer_marks\":{nearer_marks}}}",
         rows.len()
     );
 }
@@ -128,7 +128,7 @@ fn main() {
     let lj38_a = lj38_ico.as_slice().expect("fixture is contiguous");
     let lj38_b = lj38_fcc.as_slice().expect("fixture is contiguous");
     println!(
-        "{{\"kind\":\"decaf_grain_reference\",\"merge\":{PACKING_MERGE},\"lj75_ico_marks_throwaway\":{:.4},\"lj75_marks_ico_throwaway\":{:.4},\"lj75_ico_marks_shared\":{:.4},\"lj38_ico_fcc_throwaway\":{:.4},\"lj38_ico_fcc_shared\":{:.4}}}",
+        "{{\"kind\":\"leader_grain_reference\",\"merge\":{PACKING_MERGE},\"lj75_ico_marks_throwaway\":{:.4},\"lj75_marks_ico_throwaway\":{:.4},\"lj75_ico_marks_shared\":{:.4},\"lj38_ico_fcc_throwaway\":{:.4},\"lj38_ico_fcc_shared\":{:.4}}}",
         throwaway_l1(ico, marks).expect("LJ75 histograms exist"),
         throwaway_l1(marks, ico).expect("LJ75 histograms exist"),
         shared_l1(ico, marks).expect("LJ75 histograms exist"),
@@ -140,7 +140,7 @@ fn main() {
     let (ico_energy, _) = quench(&potential, lj75_ico.view(), 400);
     let (marks_energy, _) = quench(&potential, lj75_marks.view(), 400);
     println!(
-        "{{\"kind\":\"decaf_grain_floors\",\"ico\":{ico_energy:.6},\"marks\":{marks_energy:.6}}}"
+        "{{\"kind\":\"leader_grain_floors\",\"ico\":{ico_energy:.6},\"marks\":{marks_energy:.6}}}"
     );
     let mut rng = StdRng::seed_from_u64(20260821);
     let mut rows: Vec<Sample> = Vec::new();
@@ -163,7 +163,7 @@ fn main() {
         if energy < ico_energy - 1e-6 {
             below_ico += 1;
             println!(
-                "{{\"kind\":\"decaf_grain_below_ico\",\"sigma\":{sigma:.2},\"energy\":{energy:.6},\"ico_shared\":{ico_shared:.4},\"marks_shared\":{marks_shared:.4}}}"
+                "{{\"kind\":\"leader_grain_below_ico\",\"sigma\":{sigma:.2},\"energy\":{energy:.6},\"ico_shared\":{ico_shared:.4},\"marks_shared\":{marks_shared:.4}}}"
             );
         }
         rows.push(Sample {
@@ -174,7 +174,7 @@ fn main() {
         });
     }
     println!(
-        "{{\"kind\":\"decaf_grain_sample\",\"n\":{},\"below_ico\":{below_ico}}}",
+        "{{\"kind\":\"leader_grain_sample\",\"n\":{},\"below_ico\":{below_ico}}}",
         rows.len()
     );
     for (label, hi) in [("0-1", 1.0), ("1-2", 2.0), ("2-4", 4.0), ("4-8", 8.0)] {

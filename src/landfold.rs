@@ -3,7 +3,7 @@
 //! Landfold: a sketch-map embedding of a minima book.
 //!
 //! A minima book is a set of quenched structures. [`crate::landfold::book_descriptors`]
-//! reads each one as a DECAF class histogram on a shared codebook, and two
+//! reads each one as a leader-class histogram on a shared codebook, and two
 //! minima are compared by the L1 distance of their histograms. [`crate::landfold::landfold`]
 //! maps any set of descriptor rows to the plane in four steps, the hybrid
 //! `docs/orgmode/explanation/landfold-survey.org` argues for:
@@ -77,8 +77,10 @@ pub enum LandfoldError {
         /// Zero-based row index.
         index: usize,
     },
-    /// A structure has no DECAF class histogram.
-    #[error("structure {index} has no DECAF histogram (fewer than 13 atoms or not 3N values)")]
+    /// A structure has no leader-class histogram.
+    #[error(
+        "structure {index} has no leader-class histogram (fewer than 13 atoms or not 3N values)"
+    )]
     NoDescriptor {
         /// Zero-based structure index.
         index: usize,
@@ -94,7 +96,7 @@ pub enum LandfoldError {
 /// Distance between descriptor rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LandfoldMetric {
-    /// Sum of absolute differences: the DECAF packing distance.
+    /// Sum of absolute differences: the leader-class packing distance.
     #[default]
     L1,
     /// Euclidean distance.
@@ -1066,7 +1068,7 @@ pub fn read_book(path: &Path) -> Result<Vec<Minimum>, LandfoldError> {
     parse_book(&text, xyz)
 }
 
-/// DECAF rows of a book on one shared codebook.
+/// Leader-class rows of a book on one shared codebook.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BookDescriptors {
     /// One normalised class histogram per minimum, all of one length.
@@ -1078,7 +1080,7 @@ pub struct BookDescriptors {
     pub community: Vec<usize>,
 }
 
-/// DECAF class histograms of every minimum against the final codebook.
+/// Leader-class histograms of every minimum against the final codebook.
 ///
 /// Every structure is observed into one [`crate::catalog::PackingBook`]
 /// first, so the codebook contains every environment the book has, and each

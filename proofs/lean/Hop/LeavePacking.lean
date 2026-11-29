@@ -7,7 +7,7 @@ Lean 4 core `grind`.
 
 Three things are derived here rather than chosen.
 
-*The grain.* A packing is a single-linkage component of DECAF cells. The
+*The grain.* A packing is a single-linkage component of leader-class cells. The
 guarantee that two packings stay apart is not a property of the radius on
 its own: it is the cross distance from *every cell the component reaches*
 to the other packing (`component_avoids`). A radius below that cross gap

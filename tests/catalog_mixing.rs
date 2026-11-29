@@ -225,8 +225,8 @@ fn a_lone_ico_collapse_is_explore_failure_not_a_certificate() {
 }
 
 #[test]
-fn mixed_decaf_labels_on_one_occupied_packing_force_leave() {
-    // SOAP/DECAF already say these four walks sit on one packing.
+fn mixed_leader_class_labels_on_one_occupied_packing_force_leave() {
+    // SOAP and the leader classes already say these four walks sit on one packing.
     // Unmixed ico isomer energies are not a new family. Inverted GR
     // must leave that well; waiting for a second packing never opens it.
     let energies = [

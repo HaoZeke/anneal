@@ -1,11 +1,11 @@
-//! Occupancy ranking for extras of a DECAF packing family.
+//! Occupancy ranking for extras of a leader-class packing family.
 //!
 //! Not Li--Jamieson Hyperband. There is no resource schedule
 //! \(r, \eta r, \ldots\). Champion of a family (lowest energy) stays.
 //! Keep \(\lfloor n_{\mathrm{extra}} / \eta \rfloor\) extras,
 //! \(\eta = 3\). Surplus Leave into a leftover-SOAP hole
 //! ([`crate::catalog::is_occupancy_leave_action`]). Rank as soon as
-//! DECAF assigns a family. Feynman--Kac epochs call the same
+//! the leader-class histogram assigns a family. Feynman--Kac epochs call the same
 //! [`verdict`]. A sole occupant and an unassigned packing stay.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Reduction factor \(\eta\). Same default as Optuna `HyperbandPruner`.
 pub const REDUCTION_FACTOR: u32 = 3;
 /// First recorded hop rung, kept for the resource helper. Ranking of
-/// an assigned DECAF family does not wait for this value.
+/// an assigned leader-class family does not wait for this value.
 pub const MIN_RESOURCE: u64 = 64;
 /// Hop cap used when the coordinator has no explicit rung ceiling.
 ///
@@ -31,7 +31,7 @@ pub struct WalkRecord {
     pub resource: u64,
     /// Best energy on this start.
     pub energy: f64,
-    /// Packing-family index, or none before DECAF assigns one.
+    /// Packing-family index, or none before the leader-class histogram assigns one.
     pub family: Option<usize>,
 }
 
@@ -82,7 +82,7 @@ pub fn verdict(walks: &[WalkRecord], id: u32, max_resource: u64) -> EnsembleVerd
     if self_walk.family.is_none() {
         return EnsembleVerdict::Keep;
     }
-    // DECAF already named the packing. Rank extras of that well
+    // The leader-class histogram already named the packing. Rank extras of that well
     // immediately so they leave toward an unexplored SOAP hole.
     let rung = current_rung(self_walk.resource, max_resource).unwrap_or(0);
     occupancy_of_family(walks, id, rung)
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn extras_of_an_identified_packing_leave_before_the_hop_rung() {
-        // DECAF assigned the family. Extras leave that well immediately;
+        // The leader-class histogram assigned the family. Extras leave that well immediately;
         // they do not wait for hop 64 or a serial first-hit hop.
         let walks = [
             walk(0, 10, -396.282249, Some(0)),

@@ -18,8 +18,8 @@ if [[ $SRC != "$WANT" ]]; then
 fi
 test -x "$BIN"
 test -x "$SERVER"
-if ! grep -a -F -q different_decaf_family "$BIN"; then
-  echo "refusing submit: $BIN missing different_decaf_family" >&2
+if ! grep -a -F -q different_packing_cell "$BIN"; then
+  echo "refusing submit: $BIN missing different_packing_cell" >&2
   exit 2
 fi
 

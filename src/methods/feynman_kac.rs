@@ -1155,7 +1155,7 @@ fn genealogy_diagnostics(weights: &[f64], parents: &[usize]) -> GenealogyDiagnos
 pub struct PackingOccupant {
     /// Replica identity.
     pub replica: u32,
-    /// Packing-family index, or none before DECAF assigns one.
+    /// Packing-family index, or none before the leader-class histogram assigns one.
     pub family: Option<usize>,
     /// Occupant energy; lower is deeper.
     pub energy: f64,

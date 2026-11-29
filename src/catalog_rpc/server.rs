@@ -4620,7 +4620,7 @@ fn sparsified_book(scientific: &mut ScientificState) -> &crate::catalog::Occupan
 
 fn packing_census_saturated(scientific: &mut ScientificState) -> bool {
     // Packing completeness is Chao1 on the landfold-sparsified book.
-    // Leftover DECAF wells of one packing collapse to one community,
+    // Leftover leader-class wells of one packing collapse to one community,
     // so extras do not walk the force budget after that compacted
     // census closes. Leftover-SOAP arrivals stay the hole generator
     // while the sparsified book still has holes.

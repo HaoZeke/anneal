@@ -1,5 +1,5 @@
 # Copyright (c) anneal developers
-"""DECAF atom classes compare across frames and join symmetric atoms."""
+"""Leader atom classes compare across frames and join symmetric atoms."""
 
 import numpy as np
 import pytest
@@ -23,7 +23,7 @@ Z = [6, 6, 1, 1, 1, 1, 1, 1]
 
 def test_symmetric_atoms_share_a_class_across_frames():
     moved = ETHANE @ np.array([[0, -1, 0], [1, 0, 0], [0, 0, 1]]) + [4.0, -2.0, 1.0]
-    out = anneal.decaf_atom_classes([ETHANE, moved], Z, radius=1e-6)
+    out = anneal.leader_atom_classes([ETHANE, moved], Z, radius=1e-6)
     classes = out["classes"]
     assert classes.shape == (2, 8)
     np.testing.assert_array_equal(classes[0], classes[1])
@@ -34,10 +34,10 @@ def test_symmetric_atoms_share_a_class_across_frames():
 
 
 def test_default_radius_and_validation():
-    out = anneal.decaf_atom_classes([ETHANE], Z)
+    out = anneal.leader_atom_classes([ETHANE], Z)
     assert out["radius"] > 1e-6
     assert out["leaders"] == 2
     with pytest.raises(ValueError):
-        anneal.decaf_atom_classes([ETHANE], Z[:3])
+        anneal.leader_atom_classes([ETHANE], Z[:3])
     with pytest.raises(ValueError):
-        anneal.decaf_atom_classes([], Z)
+        anneal.leader_atom_classes([], Z)

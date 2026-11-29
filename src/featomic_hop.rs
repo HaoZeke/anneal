@@ -46,7 +46,7 @@ pub const SOAP_PACK_MERGE: f64 = 0.10;
 /// Measured on the LJ75 icosahedral fixture, twelve seeds, sweeping
 /// this from one to five merge radii: the walk reaches 0.33 to 0.55 in
 /// the cloud mean and the quench that follows returns to the same
-/// DECAF family every time, at every distance. Distance is not what
+/// Leader-class family every time, at every distance. Distance is not what
 /// separates packings here, so there is nothing to buy by walking
 /// further, and the extra Cartesian displacement is not free.
 /// Occupancy Leave uses this walk as the archive-hole start.
@@ -1823,7 +1823,7 @@ mod tests {
     /// A single hole step does not do it. Sweeping the escape distance
     /// from one to five merge radii on the LJ75 icosahedral fixture,
     /// the walk reaches 0.33 to 0.55 in the cloud mean and the quench
-    /// returns to the same DECAF family in every one of twelve seeds
+    /// returns to the same leader-class family in every one of twelve seeds
     /// at every distance. What leaves is the requench loop: step,
     /// quench, continue from the quenched structure with a wider
     /// scale, and kick in the occupied packing's null space if six
@@ -1852,7 +1852,7 @@ mod tests {
                 &mut rng,
             );
             let (_, quenched) = quench_lj(one.view());
-            if crate::catalog::different_decaf_family(
+            if crate::catalog::different_packing_cell(
                 origin,
                 quenched.as_slice().expect("quench is contiguous"),
             ) {
@@ -1869,7 +1869,7 @@ mod tests {
                 |v| quench_lj(v).1,
                 &mut rng,
             );
-            if crate::catalog::different_decaf_family(
+            if crate::catalog::different_packing_cell(
                 origin,
                 many.as_slice().expect("leave is contiguous"),
             ) {
@@ -2047,7 +2047,7 @@ mod tests {
     }
 
     #[test]
-    fn leave_accepts_a_quench_that_opens_a_new_decaf_family() {
+    fn leave_accepts_a_quench_that_opens_a_new_packing_cell() {
         let ico75 = load_xyz(include_str!("../tests/fixtures/lj75_ico.xyz"));
         let marks = load_xyz(include_str!("../tests/fixtures/lj75_marks.xyz"));
         let mu = soap_cloud_mean(ico75.view(), 3.5, None, None);
@@ -2063,7 +2063,7 @@ mod tests {
             &mut rng,
         );
         assert_eq!(left, marks);
-        assert!(crate::catalog::different_decaf_family(
+        assert!(crate::catalog::different_packing_cell(
             ico75.as_slice().unwrap(),
             left.as_slice().unwrap()
         ));
@@ -2132,7 +2132,7 @@ mod tests {
             "leave must quench more than once when the first snaps stay ico, n={n}"
         );
         assert_eq!(left, marks);
-        assert!(crate::catalog::different_decaf_family(
+        assert!(crate::catalog::different_packing_cell(
             ico75.as_slice().unwrap(),
             left.as_slice().unwrap()
         ));

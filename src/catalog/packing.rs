@@ -1,7 +1,7 @@
 //! Packing-family identity from per-center SOAP class histograms.
 //!
 //! The exact census radius is quench reproducibility. A book cell is the
-//! DECAF histogram of per-atom environments, leader-clustered at a fixed
+//! Leader-class histogram of per-atom environments, leader-clustered at a fixed
 //! radius, merged at [`PACKING_MERGE`]. A packing is a single-linkage
 //! community of cells at [`PACKING_LINK`], because isomers of one packing
 //! spread further from their own reference than a competing packing sits
@@ -23,7 +23,7 @@ mod peers;
 pub use peers::{PackingPeerScope, nearby_packing_peers, set_packing_peers};
 
 /// Leader-clustering radius on per-center `local_nu3_z` rows. Same number
-/// as `examples/decaf_local_classes.rs` and `rewrite_2026/data/decaf/decaf_r14.txt`.
+/// as `examples/leader_local_classes.rs` and `rewrite_2026/data/decaf/decaf_r14.txt`.
 pub const ENVIRONMENT_RADIUS: f64 = 1.4;
 
 /// Histogram L1 at or below this is one book cell. The cell grain, not the
@@ -34,7 +34,7 @@ pub const PACKING_MERGE: f64 = 0.20;
 ///
 /// A radius from one reference cannot do this. Measured on quenched isomers
 /// within \(8\varepsilon\) of each icosahedral floor, against the sealed
-/// fixtures (`examples/decaf_packing_separator`): the LJ75 shelf reaches L1
+/// fixtures (`examples/leader_packing_separator`): the LJ75 shelf reaches L1
 /// \(0.56\) from the ico reference while ico-Marks is \(0.4267\), so the
 /// shelf spread straddles the gap and no ball around ico holds one and not
 /// the other. Single linkage separates them instead.
@@ -50,7 +50,7 @@ pub const PACKING_MERGE: f64 = 0.20;
 /// swallows Marks. This is the middle of what both sizes allow.
 pub const PACKING_LINK: f64 = 0.35;
 
-/// DECAF used [`SoapSpec::default`], not the leftover hop spec.
+/// The first leader-class histograms used [`SoapSpec::default`], not the leftover hop spec.
 ///
 /// The angular band stays at `l_max` 3. On 72 LJ75 points (70 shelf
 /// isomers and the two references) the book gap is 0.4267 at `l_max`
@@ -67,7 +67,7 @@ pub const PACKING_SPEC: SoapSpec = SoapSpec {
 /// A closed-shell class histogram needs a real neighbour cloud.
 pub(crate) const MINIMUM_PACKING_ATOMS: usize = 13;
 
-/// Recompute DECAF only when some atom moved more than this.
+/// Recompute the leader-class histogram only when some atom moved more than this.
 /// Sits well below [`ENVIRONMENT_RADIUS`] and the packing-family grain.
 pub const PACKING_MOVE_EPS: f64 = 0.05;
 
@@ -168,7 +168,7 @@ impl PackingBook {
     /// Unseen environments share one extra bin so a query cannot mutate
     /// the book. Visit/offer is what grows the codebook. A structure
     /// whose atoms have not moved by [`PACKING_MOVE_EPS`] reuses the
-    /// last histogram; DECAF cannot change family on that displacement.
+    /// last histogram; the leader-class histogram cannot change family on that displacement.
     pub fn histogram(&self, coordinates: &[f64]) -> Option<Vec<f64>> {
         if let Some(histogram) = self.cached(coordinates, false) {
             return Some(histogram);
@@ -242,7 +242,7 @@ impl PackingBook {
         self.visits.get(family).copied().unwrap_or(0)
     }
 
-    /// Occupied DECAF cells on file. Visit count, not leftover-SOAP
+    /// Occupied leader-class cells on file. Visit count, not leftover-SOAP
     /// basin count. Empty until `observe` records a histogram.
     ///
     /// A live LJ75 icosahedral shelf holds tens of these. Packing
@@ -343,7 +343,7 @@ impl PackingBook {
             .collect()
     }
 
-    /// Chao1 completeness of leftover-well arrivals per DECAF family.
+    /// Chao1 completeness of leftover-well arrivals per leader-class family.
     /// Hop re-observes are not draws. Leftover SOAP still uses the
     /// unseen-mass ceiling; packing does not.
     pub fn families_saturated(&self) -> bool {
@@ -421,7 +421,7 @@ impl PackingBook {
     }
 
     /// Family count occupancy may retire on. Leftover-SOAP Good--Turing
-    /// plus two singleton DECAF slots is not two occupied funnels.
+    /// plus two singleton leader-class slots is not two occupied funnels.
     pub fn certificate_family_count<I, C>(&self, structures: I) -> usize
     where
         I: IntoIterator<Item = C>,
@@ -624,12 +624,12 @@ pub fn leftover_arrivals_saturated(arrivals: impl IntoIterator<Item = u64>) -> b
     GoodTuringSample::from_counts(arrivals).saturated()
 }
 
-/// Whether `trial` is a different DECAF packing family from `origin`.
+/// Whether `trial` falls in a different packing cell from `origin`.
 ///
 /// One throwaway book: observe `origin`, then histogram `trial` against
 /// that codebook. Occupancy Leave accepts a quench only when this is
 /// true. Leftover-SOAP off-well is not a family change.
-pub fn different_decaf_family(origin: &[f64], trial: &[f64]) -> bool {
+pub fn different_packing_cell(origin: &[f64], trial: &[f64]) -> bool {
     let mut book = PackingBook::default();
     if book.observe(origin).is_none() {
         return false;
@@ -657,12 +657,12 @@ pub fn packing_fingerprint(coordinates: &[f64]) -> Option<Vec<f64>> {
     book.assign_growing(coordinates)
 }
 
-/// Per-atom DECAF class under a throwaway leader book of this structure.
+/// Per-atom leader class under a throwaway leader book of this structure.
 ///
 /// Lai, Poths, Matera, Scheurer and Reuter (*Phys. Rev. Lett.* **134**,
 /// 096201 (2025)): APE classifies local environments and queues dimer
 /// searches on a highlighted atom, not a global packing-mean cover.
-pub fn atom_decaf_classes(coordinates: &[f64]) -> Vec<usize> {
+pub fn atom_leader_classes(coordinates: &[f64]) -> Vec<usize> {
     if !coordinates.len().is_multiple_of(3) {
         return Vec::new();
     }
@@ -686,12 +686,12 @@ pub fn atom_decaf_classes(coordinates: &[f64]) -> Vec<usize> {
     classes
 }
 
-/// APE to-do list: atoms grouped by DECAF class, most occupied class first.
+/// APE to-do list: atoms grouped by leader class, most occupied class first.
 ///
 /// One queue entry per local environment class. The extra walks this
 /// list; each Leave highlights one atom and seeds a dimer there.
 pub fn ape_highlight_queue(coordinates: &[f64]) -> Vec<(usize, usize)> {
-    let classes = atom_decaf_classes(coordinates);
+    let classes = atom_leader_classes(coordinates);
     if classes.is_empty() {
         return Vec::new();
     }
@@ -732,7 +732,7 @@ pub fn ape_local_seed(coordinates: &[f64], atom: usize, amplitude: f64, draw: us
     out
 }
 
-/// Fraction of atoms whose local DECAF class is absent from the occupied book.
+/// Fraction of atoms whose local leader class is absent from the occupied book.
 ///
 /// APE reclassifies the search endpoint against environments already on
 /// file. A positive share is a new local environment. The other packing
@@ -982,7 +982,7 @@ pub fn remember_packing_reference(coordinates: &[f64]) {
     update_packing_reference(coordinates, true);
 }
 
-fn record_sub_decaf_reference(
+fn record_sub_packing_reference(
     held: Vec<PackingReference>,
     coordinates: &[f64],
     count_matching_arrival: bool,
@@ -1020,7 +1020,7 @@ fn update_packing_reference(coordinates: &[f64], count_matching_arrival: bool) {
         book.observe(&reference.coordinates);
     }
     if book.observe(coordinates).is_none() {
-        // DECAF starts at [`MINIMUM_PACKING_ATOMS`]. A smaller well still
+        // The leader-class histogram starts at [`MINIMUM_PACKING_ATOMS`]. A smaller well still
         // belongs in the cloud: the Leave repels from positions, and a
         // numerically identical copy is one well, not a missing one.
         if !coordinates.is_empty()
@@ -1028,7 +1028,7 @@ fn update_packing_reference(coordinates: &[f64], count_matching_arrival: bool) {
             && coordinates.len() / 3 < MINIMUM_PACKING_ATOMS
             && coordinates.iter().all(|value| value.is_finite())
         {
-            record_sub_decaf_reference(held, coordinates, count_matching_arrival);
+            record_sub_packing_reference(held, coordinates, count_matching_arrival);
         }
         return;
     }
@@ -1148,7 +1148,7 @@ pub fn nearby_packing(here: &[f64], other: &[f64]) -> bool {
     if here.len() != other.len() || here.is_empty() || !here.len().is_multiple_of(3) {
         return false;
     }
-    // DECAF histograms start at [`MINIMUM_PACKING_ATOMS`]. Below that the
+    // Leader-class histograms start at [`MINIMUM_PACKING_ATOMS`]. Below that the
     // book has no cells, and a 0.01% copy would read as a different
     // packing. The move epsilon is the displacement the book itself
     // treats as the same structure.
@@ -1178,14 +1178,14 @@ pub fn nearby_packing_book(here: &[f64]) -> Vec<PackingReference> {
 /// reads is [`crate::bias::BasinBias`], keyed on the cluster fingerprint.
 /// Every icosahedral isomer therefore opens its own account, and the
 /// icosahedral shelf of LJ75 carries hundreds of minima that the live
-/// book splits into about thirty-two DECAF families. A deposit of 0.25
+/// book splits into about thirty-two leader-class families. A deposit of 0.25
 /// eps a visit, fragmented that far, never approaches the 8.69 eps
 /// between the funnels: the mechanism that could make the funnel
 /// expensive never sees it as one place.
 ///
 /// Nor can a single walk leave it. Measured from the sealed icosahedral
 /// minimum, twenty-four raw quenches dropped along a transformed
-/// trajectory reaching 1.87 in DECAF distance, against a Marks
+/// trajectory reaching 1.87 in leader-class distance, against a Marks
 /// separation of 0.4267, every one returned to the floor. What does
 /// reach Marks is plain hopping, over a sequence of ordinary moves. So
 /// the pile has to tilt the hopping, and to do that it has to be keyed
@@ -1309,7 +1309,7 @@ impl PackingPave {
 /// progress deliver expected frontier mass \\(n\\,p^k\\) over a
 /// \\(k\\)-stage road, exponentially small in the depth.
 ///
-/// The bank keeps the lowest-energy representative in each band of DECAF
+/// The bank keeps the lowest-energy representative in each band of leader-class
 /// distance from the run's own floor. A stuck chain restarts from the
 /// furthest banked structure instead of from the floor, which restores
 /// each occupied stage to full population before the next attempt and
@@ -1349,7 +1349,7 @@ pub const SEAM_DOORWAY_WINDOW: f64 = 6.0;
 /// the difference between the two is the whole finding.
 pub const SEAM_BURST_SHOTS: usize = 24;
 
-/// Width of one seam band, in the DECAF L1 the grain is quoted in.
+/// Width of one seam band, in the leader-class L1 the grain is quoted in.
 pub const SEAM_BIN_WIDTH: f64 = 0.05;
 
 /// Bands kept: up to 0.60, past the 0.35 grain and the measured 0.4267
@@ -1382,7 +1382,7 @@ pub const FIVEFOLD_TEMPLATE_CUTOFF: f64 = 1.6;
 ///
 /// True when `energy` is within [`FIVEFOLD_FLOOR_WINDOW`] of the floor
 /// and the icosahedral template share is strictly below the floor's share.
-/// A DECAF gap and an energy doorway are not inputs.
+/// A leader-class gap and an energy doorway are not inputs.
 pub fn fivefold_channel(energy: f64, floor_energy: f64, ico_share: f64, floor_share: f64) -> bool {
     energy.is_finite()
         && floor_energy.is_finite()
@@ -1482,7 +1482,7 @@ impl SeamBank {
     }
 }
 
-/// DECAF distance from the run's floor to a trial, in the L1 the grain
+/// Leader-class distance from the run's floor to a trial, in the L1 the grain
 /// and the seam bands are quoted in. `NaN` when either histogram cannot
 /// be built, which no band accepts.
 pub fn packing_seam_gap(floor: &[f64], trial: &[f64]) -> f64 {

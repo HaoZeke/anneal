@@ -880,7 +880,7 @@ fn occupancy_brains_sbatch_require_family_floor_and_leftover_well_stop() {
             .unwrap_or_else(|error| panic!("failed to read {name}: {error}"));
         assert!(
             !source.contains("CATALOG_MIN_FAMILIES"),
-            "{name} must not override the Fiedler-and-DECAF family floor"
+            "{name} must not override the Fiedler-and-leader-class family floor"
         );
         assert!(
             source.contains("export CATALOG_WAVE=24"),

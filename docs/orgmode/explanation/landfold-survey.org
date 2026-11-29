@@ -13,7 +13,7 @@ Each entry has an energy and 3N coordinates.
 anneal reads =.min= dumps, one minimum per line, and multi-frame =.xyz= files.
 
 Each minimum becomes one row of a packing-identity descriptor.
-The descriptor comes from the Descriptor Embedding and Clustering for Atomistic-environment Framework (DECAF).
+The descriptor takes the idea of classifying atomic environments from the Descriptor Embedding and Clustering for Atomistic-environment Framework (DECAF), and not its algorithm: DECAF embeds the environments by classical MDS and clusters them by mean shift, and anneal clusters them by a leader rule at a fixed radius.
 A row gives the fraction of the atoms of a minimum in each packing class of one shared codebook.
 The codebook is built from anneal's own smooth overlap of atomic positions (SOAP) power spectrum.
 The rows are histograms over its classes.
@@ -72,7 +72,7 @@ Laplacian eigenmaps use the graph Laplacian [[belkin2003]].
 A minima book is not a sampled manifold.
 It is a set of clusters, often disconnected at small k.
 Isomap then fails on disconnected graphs or joins funnels through one short edge.
-Duplicate DECAF rows make the neighbour graph degenerate.
+Duplicate leader-class rows make the neighbour graph degenerate.
 
 ** t-SNE
 
@@ -111,7 +111,7 @@ The original method uses farthest-point landmarks, iterative metric MDS as a sta
 Tribello and co-workers later used it to bias simulations in sketch-map coordinates [[tribello2012]].
 
 Sketch-map and its variants are the common choice for structure maps in materials chemistry [[de2016]] [[cheng2020]].
-The usual descriptor for these maps is SOAP [[bartok2013]], and DECAF rows are built on SOAP too.
+The usual descriptor for these maps is SOAP [[bartok2013]], and leader-class rows are built on SOAP too.
 The reference sketch-map code [[sketchmapcode]] is serial C++ and uses conjugate gradients.
 
 ** Embeddings built for structure search
@@ -174,14 +174,14 @@ Parallel loops write disjoint slots and reduce in index order.
 A seed therefore fixes the map at any thread count.
 
 For a map of collective variables in a Euclidean frame, anneal already had =methods::sketchmap::SketchMap2d=.
-=landfold= is the book pipeline: L1 on DECAF rows, the mixed stress, the grid and the weights.
+=landfold= is the book pipeline: L1 on leader-class rows, the mixed stress, the grid and the weights.
 It also has a stable command-line interface (CLI) and Python application programming interface (API).
 
 * Benchmark
 
 The paper data was not reachable, so the books do not come from it.
 Instead, the anneal example =landfold_lj_book= wrote LJ38, LJ75 and LJ98 books of 2000 distinct minima each.
-Every method maps the same set of DECAF rows with the L1 distance.
+Every method maps the same set of leader-class rows with the L1 distance.
 
 Trustworthiness T and continuity C are those of Venna and Kaski at ten neighbours [[venna2001]] [[venna2006]].
 The Kruskal column is stress-1 on the raw distances.
@@ -202,7 +202,7 @@ They thread only inside Basic Linear Algebra Subprograms (BLAS) and OpenMP kerne
 anneal_landfold_serial is the same fold on one thread.
 Its runtime is measured separately.
 The map columns on that row are the eight-thread map.
-anneal_landfold_book times the whole path from the book file: reading, DECAF rows and the fold.
+anneal_landfold_book times the whole path from the book file: reading, leader-class rows and the fold.
 
 The reference row is lab-cosmo/sketchmap at c2871db187f4a60377e7727af781da6c6c3426cb.
 It uses the landfold landmarks, sigma and switch exponents 2, 4.

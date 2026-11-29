@@ -91,7 +91,7 @@ pub struct CatalogCandidate {
 /// never enters the census.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CatalogFrontierPost {
-    /// DECAF L1 gap from the producer's floor at capture.
+    /// Leader-class L1 gap from the producer's floor at capture.
     pub gap: f64,
     /// Raw energy at capture, unquenched by construction.
     pub energy: f64,
@@ -542,15 +542,15 @@ pub struct PolicyState {
     pub interface_threshold: f64,
     /// Number of leftover-SOAP interfaces in the current ladder.
     pub interface_count: u32,
-    /// Occupied DECAF families on the packing book.
+    /// Occupied leader-class families on the packing book.
     pub occupied_family_count: u32,
-    /// DECAF-family Good--Turing: unseen packing mass is small.
+    /// Leader-class-family Good--Turing: unseen packing mass is small.
     pub packing_saturated: bool,
     /// Consecutive leftover-SOAP occupancy_gt records under the ceiling.
     pub leftover_dwell: bool,
     /// FunnelModel Jones EI on seen packings is at most the model noise.
     pub ei_exhausted: bool,
-    /// Measured Fiedler-and-DECAF family floor for this hop graph.
+    /// Measured Fiedler-and-leader-class family floor for this hop graph.
     pub min_families: u32,
     /// Joint-minimum-information role for this same-system replica.
     pub discovery_role: DiscoveryRole,

@@ -26,7 +26,7 @@ Fold a minima book onto the plane and write one row per minimum.
 
 A BOOK is a .min dump (one minimum per line: energy, then 3N coordinates)
 or a multi-frame .xyz file. Several books are concatenated in order.
-Each minimum becomes a DECAF class histogram on one shared codebook, and
+Each minimum becomes a leader-class histogram on one shared codebook, and
 minima are compared by the L1 distance of their histograms.
 
 Options:

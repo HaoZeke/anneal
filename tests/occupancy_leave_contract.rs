@@ -254,7 +254,7 @@ fn occupancy_leave_action_does_not_fall_back_to_a_random_cluster() {
     );
     assert!(
         arm.contains("occupied_family_count"),
-        "OtherFamily draws another occupied DECAF family, not an isomer bin"
+        "OtherFamily draws another occupied leader-class family, not an isomer bin"
     );
     assert!(
         arm.contains("current_energy"),
@@ -271,7 +271,7 @@ fn occupancy_leave_action_does_not_fall_back_to_a_random_cluster() {
     let server = include_str!("../src/catalog_rpc/server.rs");
     assert!(
         server.contains("scientific.packing.occupied_packing_count()"),
-        "PolicyState occupied_family_count is occupied packing communities, not DECAF cells"
+        "PolicyState occupied_family_count is occupied packing communities, not leader-class cells"
     );
     let policy_state = server
         .split("CatalogOperation::PolicyState")

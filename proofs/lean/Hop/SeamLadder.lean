@@ -2,7 +2,7 @@
 
 Measured on LJ75: there is no single-shot exit from the icosahedral
 packing. Twenty-four raw quenches dropped along a transformed trajectory
-reaching 4.4 times the DECAF road to Marks all return to the floor, and
+reaching 4.4 times the leader-class road to Marks all return to the floor, and
 every displacement Leave is 0 of 16 at any deposit height. What does
 reach Marks is plain hopping, 2 of 16 seeds, over about ten thousand
 ordinary accepted moves: the crossing is a staged rare event, passed as
@@ -22,7 +22,7 @@ restored to population `n` before the next attempt, and the expected
 mass arriving at the frontier is `n * p` at every stage -- constant in
 `k`, not decaying. The gain over walking alone is `p^(1-k)`, geometric
 in the depth of the ladder. This is Grassberger's go-with-the-winners
-and the splitting step of forward-flux sampling, keyed here on the DECAF
+and the splitting step of forward-flux sampling, keyed here on the leader-class
 packing distance from the occupied floor.
 
 And the reseeding does not touch `p`. It changes only where restarts

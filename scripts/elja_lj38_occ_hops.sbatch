@@ -8,7 +8,7 @@
 #SBATCH --output=/users/home/rog32/ljwork/jcc/lj38-occ-sb/slurm.%j.out
 # LJ38 occupancy on mixing / Good-Turing stop. Paper budget 4e5.
 # Binary: anneal-stop b78ce10. Ensemble 0003: mailbox hop; Leave uses
-# the shared leftover-SOAP hole; keep only a new DECAF family.
+# the shared leftover-SOAP hole; keep only a new leader-class family.
 set -euo pipefail
 export PATH="/usr/bin:$HOME/.cargo/bin:$PATH"
 export LJ_ROOT=$HOME/anneal-stop

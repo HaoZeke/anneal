@@ -71,7 +71,7 @@ from anneal._core import (
     energy_ohh as _core_energy_ohh,
     gmin_tip4p_sites,
     interleaved_gmin_from_block as _core_interleaved_gmin_from_block,
-    decaf_atom_classes as _core_decaf_atom_classes,
+    leader_atom_classes as _core_leader_atom_classes,
     low_discrepancy_points as _core_low_discrepancy_points,
     osa_acceptance_rate,
     pilot_draws_qmc as _core_pilot_draws_qmc,
@@ -603,10 +603,10 @@ def low_discrepancy_points(low, high, n: int, skip: int = 1):
     )
 
 
-def decaf_atom_classes(
+def leader_atom_classes(
     frames, species=None, *, rcut=3.5, radius=None, n_max=None, l_max=None
 ):
-    """DECAF classes of the atoms of several frames, comparable across frames.
+    """Leader classes of the atoms of several frames, comparable across frames.
 
     ``frames`` is a sequence of ``(n_atoms, 3)`` Cartesian coordinates (no
     cell), the same atoms in the same order. ``species`` is one atomic number
@@ -619,7 +619,7 @@ def decaf_atom_classes(
     """
     flat = [_flat(frame).tolist() for frame in frames]
     zs = None if species is None else [int(z) for z in np.asarray(species).reshape(-1)]
-    out = _core_decaf_atom_classes(
+    out = _core_leader_atom_classes(
         flat,
         zs,
         rcut=float(rcut),
@@ -1968,7 +1968,7 @@ def global_optimize_objective(
 
 
 __all__ = [
-    "decaf_atom_classes",
+    "leader_atom_classes",
     "BasinBias",
     "BinaryLennardJones",
     "Boltzmann",

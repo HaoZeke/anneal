@@ -39,7 +39,7 @@ BIN=target/release/examples/lj_cluster_search
 ldd "$BIN"
 # The Leave accept is the packing community, not the cell grain, so the
 # binary must carry leaves_packing and must not carry the two cell-grain
-# entry points it replaced: a DECAF L1 of 0.20 is passed by icosahedral
+# entry points it replaced: a leader-class L1 of 0.20 is passed by icosahedral
 # isomers of the packing being left, which is what made isomer motion
 # read as a new packing. The deposit is a free energy, so the arrivals
 # and the standing bias have to reach it.
@@ -50,7 +50,7 @@ for symbol in leaves_packing different_packing_family arm_leave_free \
     exit 1
   fi
 done
-for symbol in different_decaf_family occupancy_leave_new_class; do
+for symbol in different_packing_cell occupancy_leave_new_class; do
   if grep -a -F -q "$symbol" "$BIN"; then
     echo "built binary still reaches the cell grain through $symbol" >&2
     exit 1

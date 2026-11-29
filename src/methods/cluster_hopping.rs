@@ -6408,7 +6408,7 @@ where
         .is_ok_and(|value| value == "1")
         .then(crate::catalog::PackingPave::new);
     // The seam bank. Shares partial progress along the road out of the
-    // occupied packing: every accepted quench is offered by its DECAF
+    // occupied packing: every accepted quench is offered by its leader-class
     // distance from the run's floor, and a stuck chain restarts from the
     // furthest banked structure instead of from the floor. Nothing here
     // touches the acceptance rule -- that is what Hop.road_priced
@@ -10182,7 +10182,7 @@ where
                 // The two template shares that separate the funnels on the
                 // sealed pair: FCC 0.013 against 0.120 and icosahedral
                 // 0.307 against 0.120. Whether the isomers smear across
-                // that separation the way they smeared across the DECAF
+                // that separation the way they smeared across the leader-class
                 // gap is what the trace is for.
                 let novel = trace_book
                     .as_mut()

@@ -316,11 +316,11 @@ name = "catalog_journal_scan"
 required-features = ["bank-rpc"]
 
 [[example]]
-name = "decaf_packing_separator"
+name = "leader_packing_separator"
 required-features = []
 
 [[example]]
-name = "decaf_packing_grain"
+name = "leader_packing_grain"
 required-features = []
 
 [[example]]
@@ -340,11 +340,11 @@ name = "catalog_supervisor"
 required-features = ["bank-rpc"]
 
 [[example]]
-name = "decaf_local_classes"
+name = "leader_local_classes"
 required-features = ["bank-rpc"]
 
 [[example]]
-name = "decaf_cost"
+name = "leader_rows_cost"
 required-features = ["featomic"]
 
 [[example]]

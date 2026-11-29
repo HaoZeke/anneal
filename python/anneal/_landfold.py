@@ -3,7 +3,7 @@
 
 ``landfold(rows)`` folds an ``(n, D)`` array of descriptor rows.
 ``landfold_book(paths)`` reads ``.min`` or multi-frame ``.xyz`` books,
-describes each minimum by its DECAF class histogram, and folds those
+describes each minimum by its leader-class histogram, and folds those
 rows with the L1 distance.
 
 Both return a dict with ``xy`` ``(n, 2)``, ``landmarks``, ``sigma``,
@@ -52,7 +52,7 @@ def landfold(rows, **kwargs):
 
 
 def landfold_book(paths, **kwargs):
-    """Read minima books and fold their DECAF rows.
+    """Read minima books and fold their leader-class rows.
 
     ``paths`` is one path or a sequence of paths, read in order. The
     options of :func:`landfold` apply, apart from ``metric``.

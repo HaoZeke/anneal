@@ -1,4 +1,4 @@
-//! DECAF classes of the atoms of a set of frames.
+//! Leader classes of the atoms of a set of frames.
 //!
 //! Every atom of every frame gets one row of [`crate::soap::local_nu3_z`], the SOAP
 //! power spectrum and four-body scalars of its neighbour cloud. The rows of
@@ -7,7 +7,12 @@
 //! atoms share a class when their rows join the same leader, whichever frame
 //! they come from, so classes compare across frames.
 //!
-//! The default radius is the one of `examples/decaf_local_classes.rs`: half
+//! This is not DECAF (Lai et al., J. Chem. Phys. 159, 024129 (2023)), which
+//! embeds the environments by classical MDS and clusters them by mean shift.
+//! The `landfold` crate implements that one. The two share only the idea of
+//! classifying atomic environments.
+//!
+//! The default radius is the one of `examples/leader_local_classes.rs`: half
 //! the median distance between a subsample of at most about 200 pooled rows,
 //! leaving out distances at rounding level between copies of one
 //! environment.
@@ -24,7 +29,7 @@
 //! [`featomic_rows`] builds the same rows on featomic's spherical expansion
 //! (a Dirac density without the centre and these radial functions as a
 //! tabulated basis). It is a reference only: the tests check that both give
-//! the same rows and the same classes, and `examples/decaf_cost.rs` times
+//! the same rows and the same classes, and `examples/leader_rows_cost.rs` times
 //! them. No classification path calls it.
 
 use ndarray::Array2;
@@ -78,7 +83,7 @@ const ROUNDING_FRACTION: f64 = 1e-9;
 /// of ethane), and their median is zero, which would split equivalent atoms
 /// on rounding noise. On a cluster or a molecule without such symmetry the
 /// distinct distances are all of them and the rule is the half median of
-/// `examples/decaf_local_classes.rs`.
+/// `examples/leader_local_classes.rs`.
 fn default_radius(rows: &[Vec<f64>]) -> f64 {
     let step = (rows.len() / 200).max(1);
     let sample: Vec<&Vec<f64>> = rows.iter().step_by(step).collect();
@@ -192,7 +197,7 @@ pub fn leader_classes(rows: &[Array2<f64>], radius: Option<f64>) -> AtomClasses 
 /// The descriptor every classification uses.
 const DESCRIPTOR: &str = "anneal";
 
-/// The DECAF rows of one frame: [`crate::soap::local_nu3_z`].
+/// The leader-class rows of one frame: [`crate::soap::local_nu3_z`].
 pub fn descriptor_rows(x: &[f64], species: Option<&[u32]>, spec: SoapSpec) -> Array2<f64> {
     crate::soap::local_nu3_z(ndarray::ArrayView1::from(x), spec, species)
 }
@@ -287,7 +292,7 @@ pub mod featomic_rows {
             let mut cache = cache.borrow_mut();
             let calc = cache.entry(key).or_insert_with(|| {
                 Calculator::new("spherical_expansion", hypers(spec))
-                    .expect("featomic rejected the DECAF hypers")
+                    .expect("featomic rejected the leader-class hypers")
             });
             calc.compute(&mut systems, CalculationOptions::default())
                 .expect("featomic spherical_expansion failed")
@@ -499,7 +504,7 @@ mod tests {
     }
 
     /// The hop-loop descriptor and featomic's expansion give the same rows
-    /// (1e-12 relative) and the same DECAF classes, so they cannot drift
+    /// (1e-12 relative) and the same leader classes, so they cannot drift
     /// apart: an LJ75 cluster at the packing spec without species, as the
     /// packing book computes it, and the two endpoints of the 37-atom
     /// Grignard reaction of the Birkholz benchmark (C, H, O, Mg, Br) with
