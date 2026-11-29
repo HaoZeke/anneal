@@ -44,10 +44,11 @@ dependencies = [
  "capnp-rpc",
  "cc",
  "criterion",
- "dlpk",
+ "dlpk 0.1.5",
  "eindir-core",
  "featomic",
  "futures",
+ "landfold",
  "libc",
  "libloading",
  "libm",
@@ -399,6 +400,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ddb117e43bbf7dacf0a4190fef4d345b9bad68dfc649cb349e7d17d28428e51"
 dependencies = [
  "clap_builder",
+ "clap_derive",
 ]
 
 [[package]]
@@ -411,6 +413,18 @@ dependencies = [
  "anstyle",
  "clap_lex",
  "strsim",
+]
+
+[[package]]
+name = "clap_derive"
+version = "4.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2ce8604710f6733aa641a2b3731eaa1e8b3d9973d5e3565da11800813f997a9"
+dependencies = [
+ "heck 0.5.0",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -574,6 +588,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dlpk"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "503a32bf50768101d25609707da323aa3a1c78328adf500989bb7d75a4f6acb0"
+dependencies = [
+ "ndarray 0.17.2",
+]
+
+[[package]]
 name = "doxygen-rs"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -611,7 +634,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e330e3abad9c1a597b144d40eb4b07ab3511d79f7d2cdbbcb37a44662f974db0"
 dependencies = [
  "cbindgen 0.29.4",
- "dlpk",
+ "dlpk 0.1.5",
  "ndarray 0.17.2",
  "num-traits",
  "numpy",
@@ -1344,6 +1367,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "landfold"
+version = "0.1.0"
+source = "git+https://github.com/lode-org/landfold.git?rev=017008ce9ae3fe673a5e136ea4be3ec96f93e056#017008ce9ae3fe673a5e136ea4be3ec96f93e056"
+dependencies = [
+ "clap",
+ "dlpk 0.4.1",
+ "eindir-core",
+ "nalgebra",
+ "ndarray 0.17.2",
+ "rayon",
+ "serde_json",
+ "thiserror 2.0.18",
+ "xtsci-optimize",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.186"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1513,6 +1552,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "nalgebra"
+version = "0.33.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d43ddcacf343185dfd6de2ee786d9e8b1c2301622afab66b6c73baf9882abfd"
+dependencies = [
+ "approx",
+ "matrixmultiply",
+ "nalgebra-macros",
+ "num-complex",
+ "num-rational",
+ "num-traits",
+ "simba",
+ "typenum",
+]
+
+[[package]]
+name = "nalgebra-macros"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "254a5372af8fc138e36684761d3c0cdb758a4410e938babcff1c860ce14ddbfc"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "nano-gemm"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1666,6 +1732,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "num-bigint"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c89e69e7e0f03bea5ef08013795c25018e101932225a656383bd384495ecc367"
+dependencies = [
+ "num-integer",
+ "num-traits",
+]
+
+[[package]]
 name = "num-complex"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1681,6 +1757,17 @@ version = "0.1.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7969661fd2958a5cb096e56c8e1ad0444ac2bbcd0061bd28660485a44879858f"
 dependencies = [
+ "num-traits",
+]
+
+[[package]]
+name = "num-rational"
+version = "0.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
+dependencies = [
+ "num-bigint",
+ "num-integer",
  "num-traits",
 ]
 
@@ -2173,7 +2260,7 @@ version = "0.14.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a056eead97a09120c0fb07bc4e5c591653af39aa6535d0e068bfa46b838187f0"
 dependencies = [
- "dlpk",
+ "dlpk 0.1.5",
  "fast-float2",
  "flate2",
  "half 1.8.3",
@@ -2260,7 +2347,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2f5fec1e2ba0832a2209321e8cf69332455d80bc9fed88038c2de0232ef1f30b"
 dependencies = [
  "cbindgen 0.29.4",
- "dlpk",
+ "dlpk 0.1.5",
  "eindir-core",
  "libm",
  "multiversion",
@@ -2275,7 +2362,7 @@ version = "3.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df34626c5c9d888c234e6a0921e7e6c0335561ec50460fcf74e4b77772c89ede"
 dependencies = [
- "dlpk",
+ "dlpk 0.1.5",
  "eindir-core",
 ]
 
@@ -2293,7 +2380,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9e4decaf3904dea11c0fa5e6a0b01d5bcefa4f86e12c5966bb8695497db7a2"
 dependencies = [
- "dlpk",
+ "dlpk 0.1.5",
  "eindir-core",
  "faer",
  "linkcell",
@@ -2345,6 +2432,15 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
+
+[[package]]
+name = "safe_arch"
+version = "0.7.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96b02de82ddbe1b636e6170c21be622223aea188ef2e139be0a5b219ec215323"
+dependencies = [
+ "bytemuck",
+]
 
 [[package]]
 name = "same-file"
@@ -2493,6 +2589,19 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+
+[[package]]
+name = "simba"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c99284beb21666094ba2b75bbceda012e610f5479dfcc2d6e2426f53197ffd95"
+dependencies = [
+ "approx",
+ "num-complex",
+ "num-traits",
+ "paste",
+ "wide",
+]
 
 [[package]]
 name = "simd-adler32"
@@ -2996,6 +3105,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wide"
+version = "0.7.33"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0ce5da8ecb62bcd8ec8b7ea19f69a51275e91299be594ea5cc6ef7819e16cd03"
+dependencies = [
+ "bytemuck",
+ "safe_arch",
+]
+
+[[package]]
 name = "winapi"
 version = "0.3.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3067,6 +3186,19 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "xtsci-optimize"
+version = "0.1.0"
+source = "git+https://github.com/HaoZeke/xtsci-optimize.git?rev=d7849538b85fa25a1118f9a22c379e311cb26a3c#d7849538b85fa25a1118f9a22c379e311cb26a3c"
+dependencies = [
+ "cbindgen 0.29.4",
+ "dlpk 0.1.5",
+ "eindir-core",
+ "ndarray 0.17.2",
+ "rand 0.9.5",
+ "thiserror 2.0.18",
+]
 
 [[package]]
 name = "xxhash-rust"

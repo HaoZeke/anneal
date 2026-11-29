@@ -165,6 +165,10 @@ rgpot-core = { version = "=3.5.1" }
 libloading = "0.8"
 # The workflow contract tests parse .github/workflows/release.yml and ci.yml.
 serde_yaml_ng = "0.10"
+# The landfold crate, for tests/landfold_crate_parity.rs only: the test
+# measures anneal's own sketch-map pieces against it. landfold is not on
+# crates.io, so it is a dev-dependency, which cargo package drops.
+landfold = { git = "https://github.com/lode-org/landfold.git", rev = "017008ce9ae3fe673a5e136ea4be3ec96f93e056" }
 
 [build-dependencies]
 cc = "1"
@@ -382,3 +386,10 @@ required-features = []
 # packaged, and the packaged check does not enable `featomic`.
 [patch.crates-io]
 metatensor-sys = { path = "vendor/metatensor-sys" }
+
+# landfold pins eindir-core 0.6.0 by git revision, and its optimizer
+# dependency follows that pin. The rest of this workspace takes eindir-core
+# 0.6.0 from crates.io. Without this entry the test that links landfold
+# carries two copies of eindir-core.
+[patch."https://github.com/HaoZeke/eindir.git"]
+eindir-core = { version = "0.6.0" }
