@@ -31,6 +31,8 @@ registered in `bench/unreachable-revisions.csv`. `runs/2002-2011/run.txt`
 records source_tree ebf950655aa92c42bf6a14c9b6754f13614f7154, the tree of
 78cb93d307309a599b44fd3b20970d4213d54e01. Seeds 2000 and 2001 cite
 e609b08299ab9e1fe24440e4e1ddcbacfa9a1ada and have no run.txt.
+The harness Hartree factor is 27.211386245988. The recorded rows were
+scored with 27.21138505, and that change does not alter the hit class.
 
 ## Anneal rows
 

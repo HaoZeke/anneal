@@ -448,7 +448,7 @@ def main() -> None:
     parser.add_argument("--target-a", type=Path, default=None)
     parser.add_argument("--target-b", type=Path, default=None)
     args = parser.parse_args()
-    if TARGET_LITERAL != "-965.208734903136":
+    if TARGET_LITERAL != "-965.208777325749":
         raise SystemExit(f"target literal {TARGET_LITERAL}")
     engine_so = required_path(args.engine_so, "NH3_ENGINE_SO")
     lib_dir = required_path(args.lib_dir, "NH3_LIB_DIR")

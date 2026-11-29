@@ -24,3 +24,10 @@ seed 2011 hit 0 calls_to_hit 332676 charged 332656
 Flag off, A ade36267 against B b35601b7 with the flag off, ABBA, seeds 2000-2001. The rows are in `aa-flag-off.csv`. Bit-identical on hit, calls_to_hit, total and polish calls, and best energy for both seeds. Resolved config sha256 identical for A and B: 6a61b1a66debbed4e27444724056bfb9159d11fd183b16029d69f74613322cab.
 
 These figures are the values printed by `analyze.py`. The flag-off lines are the values printed by `run_aa.py`.
+
+## CORRECTED 2026-11-29
+
+The target string and the config sha256 above are the values of the runs
+that were recorded. The harness Hartree factor is now 27.211386245988.
+Recomputing every recorded row at tolerance zero does not change the hit
+class. The recorded target string stays -965.208734903136.

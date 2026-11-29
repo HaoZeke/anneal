@@ -26,7 +26,7 @@ Thread-count environment variables are fixed at one.
 The configuration is `Config::recommended_molecular` with energy scale 1 eV,
 as selected by the paper executable at `examples/gfn2_mol_h2h.rs:443` of b35601b7.
 The harness changes only `target_energy`, setting it to
-`(-35.470769324714 + 0.000001) * 27.21138505` eV. The hop returns when the
+`(-35.470769324714 + 0.000001) * 27.211386245988` eV. The hop returns when the
 loose incumbent reaches that threshold. Otherwise the hop spends the calls
 it can see, and the final polish spends the reserved tail of the same budget.
 
@@ -52,3 +52,9 @@ Hit counts are compared with a two-sided Fisher exact test. Anneal and CREST
 call counts are not compared. The CREST `calls` column is a full-run total,
 and CREST first-hit counts are not recorded for NH3. The anneal median uses
 the miss value 332676.
+
+## CORRECTED 2026-11-29
+
+The recorded rows were scored with the Hartree factor 27.21138505. The
+formula above now uses 27.211386245988, and that change does not alter
+the hit class.
