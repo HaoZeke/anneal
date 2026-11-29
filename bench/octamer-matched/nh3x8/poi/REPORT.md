@@ -19,7 +19,7 @@ seed 2011 hit 0 calls_to_hit 332676 charged 332656
 
 `H2H_POLISH_ON_IMPROVE=1` sets `cfg.polish_on_improve`. The harness target on `cfg.target_energy` is -965.208734903136 eV. Resolved config sha256: 876927f0452637745d4bfe7b24ed773b1b091141e38954ee42f04c665eefbe27.
 
-`calls_to_hit` is the ledger count at the first objective evaluation at or below that target. Polish-on-improve evaluations go through the same counter: `polish_answer_at` calls `ledger.charge` at `src/methods/cluster_search.rs:1977` of b35601b7, and `Ledger::charge` increments `spent` at `src/methods/cluster_hopping.rs:884`. The run stores that `spent` on the next line of `charge`. `polish_calls` in the table is the polish-on-improve charge count. `charged` is the ledger total at stop.
+`calls_to_hit` is the ledger count at the first objective evaluation at or below that target. `recommended_molecular` installs a molecular library, so `CallWall::of` is Covalent. Polish-on-improve evaluations charge through `polish_answer_walled_at`: `polish_improved_answer` matches the wall at `src/methods/cluster_search.rs:2016` of b35601b7, and `led.charge` is at `src/methods/cluster_search.rs:600`. `Ledger::charge` increments `spent` at `src/methods/cluster_hopping.rs:884`. The run stores that `spent` on the next line of `charge`. `polish_calls` in the table is the polish-on-improve charge count. `charged` is the ledger total at stop.
 
 Flag off, A ade36267 against B b35601b7 with the flag off, ABBA, seeds 2000-2001. The rows are in `aa-flag-off.csv`. Bit-identical on hit, calls_to_hit, total and polish calls, and best energy for both seeds. Resolved config sha256 identical for A and B: 6a61b1a66debbed4e27444724056bfb9159d11fd183b16029d69f74613322cab.
 

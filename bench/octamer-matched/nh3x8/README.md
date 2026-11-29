@@ -23,9 +23,10 @@ target. The harness reads `energy_calls` from `run.txt`
 stop_reason to target (`run_campaign.py:161-163`). A miss that spent the
 budget is stored as 332676 (`run_campaign.py:164-166`).
 
-`energy_calls` is `ledger.spent()` (`examples/gfn2_mol_h2h.rs:540` and
-`examples/gfn2_mol_h2h.rs:545`). The example also writes `search_calls` as
-that total minus `polish_calls` (`examples/gfn2_mol_h2h.rs:558-559`).
+`energy_calls` is `ledger.spent()` (`examples/gfn2_mol_h2h.rs:544` and
+`examples/gfn2_mol_h2h.rs:549` of b35601b7). The example also writes
+`search_calls` as that total minus `polish_calls`
+(`examples/gfn2_mol_h2h.rs:562-563`).
 
 `search_from` holds a tail out of the same budget before the hop
 (`src/methods/cluster_search.rs:1618-1620`). `molecular_answer_reserve`

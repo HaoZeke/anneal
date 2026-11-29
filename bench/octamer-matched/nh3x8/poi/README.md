@@ -17,4 +17,4 @@ seed 2009 hit 1 calls_to_hit 16633 charged 20300
 seed 2010 hit 1 calls_to_hit 331947 charged 332675
 seed 2011 hit 0 calls_to_hit 332676 charged 332656
 
-2. `calls_to_hit` is `Ledger::spent` at the first objective evaluation at or below the harness target. A miss is stored as 332676. Polish-on-improve evaluations are on that ledger: `polish_answer_at` calls `ledger.charge` at `src/methods/cluster_search.rs:1977` of b35601b7, and `Ledger::charge` does `self.spent += 1` at `src/methods/cluster_hopping.rs:884`.
+2. `calls_to_hit` is `Ledger::spent` at the first objective evaluation at or below the harness target. A miss is stored as 332676. `recommended_molecular` installs a molecular library, so `CallWall::of` is Covalent. Polish-on-improve evaluations charge on that ledger through `polish_answer_walled_at`: `polish_improved_answer` matches the wall at `src/methods/cluster_search.rs:2016` of b35601b7, and `led.charge` is at `src/methods/cluster_search.rs:600`. `Ledger::charge` does `self.spent += 1` at `src/methods/cluster_hopping.rs:884`.

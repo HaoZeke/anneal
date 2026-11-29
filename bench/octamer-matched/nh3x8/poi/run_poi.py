@@ -11,8 +11,11 @@ one seed, one core, one thread.
 ``calls_to_hit`` is ``Ledger::spent`` at the first finite objective
 evaluation at or below that target. ``Ledger::charge`` stores the new
 ``spent`` in ``LAST_LEDGER_SPENT``, and the objective reads it on that
-evaluation. Polish-on-improve evaluations go through ``ledger.charge``
-in ``polish_answer_at`` (b35601b7 ``src/methods/cluster_search.rs:1977``).
+evaluation. ``recommended_molecular`` installs a molecular library, so
+``CallWall::of`` is Covalent. Polish-on-improve evaluations charge
+through ``polish_answer_walled_at``: ``polish_improved_answer`` matches
+the wall at b35601b7 ``src/methods/cluster_search.rs:2016``, and
+``led.charge`` is at ``src/methods/cluster_search.rs:600``.
 """
 
 from __future__ import annotations
@@ -91,6 +94,15 @@ def require_once(text: str, old: str, label: str) -> None:
 def patch_library(root: Path) -> None:
     path = root / "src/methods/cluster_hopping.rs"
     text = path.read_text()
+    search = (root / "src/methods/cluster_search.rs").read_text()
+    walled = (
+        "    match CallWall::of(cfg) {\n"
+        "        CallWall::Open => {\n"
+        "            polish_answer_at::<O, true>(objective, ledger, start, tolerance, max_iter)\n"
+        "        }\n"
+        "        wall => polish_answer_walled_at::<O, true>(\n"
+    )
+    require_once(search, walled, "walled polish path")
     if "LAST_LEDGER_SPENT" in text:
         return
     anchor = (

@@ -11,7 +11,7 @@ does not rerun CREST.
 Both arms use GFN2-xTB 6.7.1. The recorded scoring command is
 `xtb --gfn 2 --opt vtight --acc 0.01 --iterations 500`
 (`scripts/mol_crest_h2h.py:122`). The anneal evaluator is
-`RgpotObjective::xtb` (`examples/gfn2_mol_h2h.rs:508`) with accuracy 0.01 and
+`RgpotObjective::xtb` (`examples/gfn2_mol_h2h.rs:512` of b35601b7) with accuracy 0.01 and
 500 electronic iterations. The historical hit definition is within
 1e-6 Eh of -35.470769324714 Eh (`bench/nh3-octamer/README.md:3-7`).
 
@@ -24,7 +24,7 @@ six recorded per-seed CREST call counts. The executable is built with feature
 Thread-count environment variables are fixed at one.
 
 The configuration is `Config::recommended_molecular` with energy scale 1 eV,
-as selected by the paper executable at `examples/gfn2_mol_h2h.rs:443`.
+as selected by the paper executable at `examples/gfn2_mol_h2h.rs:443` of b35601b7.
 The harness changes only `target_energy`, setting it to
 `(-35.470769324714 + 0.000001) * 27.21138505` eV. The hop returns when the
 loose incumbent reaches that threshold. Otherwise the hop spends the calls
