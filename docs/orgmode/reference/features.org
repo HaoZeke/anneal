@@ -34,6 +34,8 @@ cargo check --locked --features graphkey
 
 featomic SOAP power spectrum. Off by default because the metatensor C core is built from source by cmake.
 
+The feature never replaces anneal's own SOAP. The hand-rolled expansion in =src/soap.rs= is the implementation: it is faster than featomic and gives the analytic Jacobians the hop moves pull back through. With this feature, =decaf::featomic_rows= rebuilds the same DECAF rows on featomic's spherical expansion. The tests use it as the reference (rows agree to 1e-12 relative, classes are identical) and =examples/decaf_cost.rs= times both; no search or classification path calls it.
+
 #+begin_src sh
 cargo check --locked --features featomic
 #+end_src

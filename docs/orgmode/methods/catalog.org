@@ -673,7 +673,10 @@ and catalog identity on.
 ** SOAP / ACE power spectra and analytic pullback
 
 What it is: the crate's own SOAP (smooth overlap of atomic positions)
-power-spectrum implementation, with analytic Jacobians and a Cartesian
+power-spectrum implementation. It is the one every path uses, DECAF
+included (=decaf::atom_classes=); featomic only verifies it, under the
+=featomic= feature, by rebuilding the same rows on its spherical
+expansion. With analytic Jacobians and a Cartesian
 pullback (=J^+= via least squares) that turns a desired descriptor-space
 residual directly into a Cartesian displacement, no finite differences.
 Also carries the ACE nu=3 (three-body) invariant block and classifier-

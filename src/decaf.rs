@@ -18,13 +18,14 @@
 //! Coordinates are Cartesian and free of a cell: the rows see no periodic
 //! image.
 //!
-//! With the `featomic` feature the spherical expansion comes from featomic's
-//! `spherical_expansion` calculator: a Dirac density without the centre and
-//! the radial functions of [`crate::soap::local_nu3_z`] (cosine cutoff included) as a
-//! tabulated explicit basis, not orthonormalised. The power spectrum and the
-//! nu=3 scalars are then contracted here from those coefficients, exactly as
-//! [`crate::soap::local_nu3_z`] contracts its own. Without the feature the rows are
-//! [`crate::soap::local_nu3_z`]. [`AtomClasses::descriptor`] says which one ran.
+//! The rows are always anneal's own [`crate::soap::local_nu3_z`], whatever the
+//! features: it is faster than featomic and carries the analytic Jacobians
+//! the hop moves pull back through. With the `featomic` feature,
+//! [`featomic_rows`] builds the same rows on featomic's spherical expansion
+//! (a Dirac density without the centre and these radial functions as a
+//! tabulated basis). It is a reference only: the tests check that both give
+//! the same rows and the same classes, and `examples/decaf_cost.rs` times
+//! them. No classification path calls it.
 
 use ndarray::Array2;
 
@@ -39,7 +40,7 @@ pub struct AtomClasses {
     pub radius: f64,
     /// Number of classes (leaders).
     pub leaders: usize,
-    /// Where the rows came from: `"featomic"` or `"anneal"`.
+    /// Where the rows came from: always `"anneal"`.
     pub descriptor: &'static str,
 }
 
@@ -127,8 +128,7 @@ pub fn atom_classes(
     {
         return Err(AtomClassesError::Radius);
     }
-    let mut pooled = Vec::new();
-    let mut sizes = Vec::with_capacity(frames.len());
+    let mut rows = Vec::with_capacity(frames.len());
     for (index, frame) in frames.iter().enumerate() {
         if !frame.len().is_multiple_of(3) {
             return Err(AtomClassesError::Ragged(index, frame.len()));
@@ -142,10 +142,21 @@ pub fn atom_classes(
         {
             return Err(AtomClassesError::SpeciesLength(index, atoms, species.len()));
         }
-        let rows = descriptor_rows(frame, species, spec);
-        pooled.extend(rows.rows().into_iter().map(|row| row.to_vec()));
-        sizes.push(atoms);
+        rows.push(descriptor_rows(frame, species, spec));
     }
+    Ok(leader_classes(&rows, radius))
+}
+
+/// Pooled leader classes of per-frame descriptor rows.
+///
+/// [`atom_classes`] on rows already computed; the featomic cross-check
+/// classifies both descriptors through this one rule.
+pub fn leader_classes(rows: &[Array2<f64>], radius: Option<f64>) -> AtomClasses {
+    let pooled: Vec<Vec<f64>> = rows
+        .iter()
+        .flat_map(|frame| frame.rows().into_iter().map(|row| row.to_vec()))
+        .collect();
+    let sizes: Vec<usize> = rows.iter().map(Array2::nrows).collect();
     let radius = radius.unwrap_or_else(|| default_radius(&pooled));
     let mut leaders: Vec<&Vec<f64>> = Vec::new();
     let mut flat = Vec::with_capacity(pooled.len());
@@ -164,38 +175,30 @@ pub fn atom_classes(
             }
         }
     }
-    let mut classes = Vec::with_capacity(frames.len());
+    let mut classes = Vec::with_capacity(sizes.len());
     let mut offset = 0;
     for atoms in sizes {
         classes.push(flat[offset..offset + atoms].to_vec());
         offset += atoms;
     }
-    Ok(AtomClasses {
+    AtomClasses {
         classes,
         radius,
         leaders: leaders.len(),
         descriptor: DESCRIPTOR,
-    })
+    }
 }
 
-#[cfg(feature = "featomic")]
-const DESCRIPTOR: &str = "featomic";
-#[cfg(not(feature = "featomic"))]
+/// The descriptor every classification uses.
 const DESCRIPTOR: &str = "anneal";
 
-/// The DECAF rows of one frame, from featomic when the feature is on.
+/// The DECAF rows of one frame: [`crate::soap::local_nu3_z`].
 pub fn descriptor_rows(x: &[f64], species: Option<&[u32]>, spec: SoapSpec) -> Array2<f64> {
-    #[cfg(feature = "featomic")]
-    {
-        featomic_rows::rows(x, species, spec)
-    }
-    #[cfg(not(feature = "featomic"))]
-    {
-        crate::soap::local_nu3_z(ndarray::ArrayView1::from(x), spec, species)
-    }
+    crate::soap::local_nu3_z(ndarray::ArrayView1::from(x), spec, species)
 }
 
-/// The rows of [`crate::soap::local_nu3_z`] built on featomic's spherical expansion.
+/// The rows of [`crate::soap::local_nu3_z`] built on featomic's spherical
+/// expansion, as the reference the tests compare against.
 #[cfg(feature = "featomic")]
 pub mod featomic_rows {
     use std::cell::RefCell;
@@ -457,12 +460,89 @@ mod tests {
         }
     }
 
+    #[test]
+    fn classes_always_come_from_anneal() {
+        let (x, z) = ethane();
+        let result = atom_classes(&[x], Some(&z), angstrom(), None).unwrap();
+        assert_eq!(result.descriptor, "anneal");
+    }
+
+    /// Frames of an xyz file (several frames, Angstrom or reduced units).
+    #[cfg(feature = "featomic")]
+    fn xyz_frames(text: &str) -> (Vec<Vec<f64>>, Vec<u32>) {
+        let z_of = |s: &str| match s {
+            "H" => 1,
+            "C" => 6,
+            "O" => 8,
+            "Mg" => 12,
+            "Br" => 35,
+            _ => 0,
+        };
+        let lines: Vec<&str> = text.lines().collect();
+        let (mut frames, mut species, mut at) = (Vec::new(), Vec::new(), 0);
+        while at < lines.len() && !lines[at].trim().is_empty() {
+            let n: usize = lines[at].trim().parse().expect("atom count");
+            let body = &lines[at + 2..at + 2 + n];
+            species = body
+                .iter()
+                .map(|l| z_of(l.split_whitespace().next().unwrap()))
+                .collect();
+            frames.push(
+                body.iter()
+                    .flat_map(|l| l.split_whitespace().skip(1).take(3))
+                    .map(|v| v.parse::<f64>().expect("coordinate"))
+                    .collect(),
+            );
+            at += n + 2;
+        }
+        (frames, species)
+    }
+
+    /// The hop-loop descriptor and featomic's expansion give the same rows
+    /// (1e-12 relative) and the same DECAF classes, so they cannot drift
+    /// apart: an LJ75 cluster at the packing spec without species, as the
+    /// packing book computes it, and the two endpoints of the 37-atom
+    /// Grignard reaction of the Birkholz benchmark (C, H, O, Mg, Br) with
+    /// species at 3.5 A. `local_nu3_z` takes no cell, so the hop
+    /// path has no periodic case to compare.
     #[cfg(feature = "featomic")]
     #[test]
-    fn classes_come_from_featomic_when_the_feature_is_on() {
-        let (x, z) = mixed();
-        let result = atom_classes(&[x], Some(&z), angstrom(), None).unwrap();
-        assert_eq!(result.descriptor, "featomic");
+    fn featomic_reference_matches_the_hop_loop_descriptor() {
+        let lj = xyz_frames(include_str!("../tests/fixtures/lj75_ico.xyz"));
+        let grignard = xyz_frames(include_str!(
+            "../tests/fixtures/birkholz-grignard-endpoints.xyz"
+        ));
+        let cases = [
+            (lj.0, None, crate::catalog::PACKING_SPEC),
+            (grignard.0, Some(grignard.1), angstrom()),
+        ];
+        for (frames, species, spec) in cases {
+            let species = species.as_deref();
+            let own: Vec<_> = frames
+                .iter()
+                .map(|x| local_nu3_z(ArrayView1::from(x.as_slice()), spec, species))
+                .collect();
+            let reference: Vec<_> = frames
+                .iter()
+                .map(|x| featomic_rows::rows(x, species, spec))
+                .collect();
+            for (a, b) in own.iter().zip(&reference) {
+                assert_eq!(a.dim(), b.dim());
+                let scale = a.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+                let worst = a
+                    .iter()
+                    .zip(b.iter())
+                    .fold(0.0_f64, |m, (p, q)| m.max((p - q).abs()));
+                assert!(
+                    worst <= 1e-12 * scale,
+                    "rows differ by {worst} at scale {scale}"
+                );
+            }
+            let ours = leader_classes(&own, None);
+            let theirs = leader_classes(&reference, None);
+            assert_eq!(ours.classes, theirs.classes);
+            assert_eq!(ours.leaders, theirs.leaders);
+        }
     }
 
     #[test]

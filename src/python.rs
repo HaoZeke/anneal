@@ -3247,8 +3247,7 @@ fn run(
 ///
 /// Returns a dict with `classes` (one list of class indices per frame,
 /// comparable across frames), `radius`, `leaders` and `descriptor`
-/// (``"featomic"`` when the rows come from featomic's spherical expansion,
-/// ``"anneal"`` otherwise).
+/// (always ``"anneal"``: the rows are anneal's own expansion).
 #[pyfunction]
 #[pyo3(signature = (frames, species = None, *, rcut = 3.5, radius = None, n_max = None, l_max = None))]
 fn decaf_atom_classes<'py>(
