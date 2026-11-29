@@ -17,7 +17,11 @@ import resource
 import shutil
 import subprocess
 import importlib.util
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
+from target_tol import energy_hits  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
@@ -328,7 +332,7 @@ def row_from_run(meta: Path, engine: str, seed: int, slot: int, cpu_s: float) ->
     intact = field(meta, "best_intact") == "true"
     ledger = int(field(meta, "first_hit_ledger") or "0")
     charged = int(field(meta, "energy_calls") or "0")
-    hit = intact and best_ev <= TARGET_EV and ledger > 0 and ledger != 2**64 - 1
+    hit = intact and energy_hits(best_ev, TARGET_EV, 0.0) and ledger > 0 and ledger != 2**64 - 1
     bits = field(meta, "objective_best_bits") or ""
     return {
         "engine": engine,

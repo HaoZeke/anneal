@@ -6,10 +6,14 @@ from __future__ import annotations
 import csv
 import json
 import math
+import sys
 from pathlib import Path
 
 import numpy as np
 from scipy.stats import fisher_exact
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from target_tol import energy_hits  # noqa: E402
 
 BUDGET = 332_675
 MISS_CALLS = BUDGET + 1
@@ -100,7 +104,7 @@ def main() -> None:
         if record["polished_from_eV"] <= TARGET_EV:
             raise SystemExit(f"seed {seed} loose seat is already at the target")
         row = anneal[seed - 2000]
-        final_hit = record["objective_best_eV"] <= TARGET_EV
+        final_hit = energy_hits(record["objective_best_eV"], TARGET_EV, 0.0)
         if final_hit != (row["hit"] == "yes"):
             raise SystemExit(f"seed {seed} csv hit disagrees with objective_best_eV")
         splits.append(record)

@@ -12,6 +12,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+from target_tol import energy_hits  # noqa: E402
+
 BUDGET = 332_675
 MISS_CALLS = BUDGET + 1
 REFERENCE_EH = -35.470769324714
@@ -157,7 +160,7 @@ def run_seed(
     wall = float(field(meta, "wall_s") or "nan")
     best_ev = float(field(meta, "objective_best_eV") or "nan")
     best_eh = best_ev / AUTOEV
-    hit = best_ev <= TARGET_EV
+    hit = energy_hits(best_ev, TARGET_EV, 0.0)
     if hit:
         stop = "target"
         calls_to_hit = calls

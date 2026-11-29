@@ -28,6 +28,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / "scripts"))
+from target_tol import energy_hits  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 CAMPAIGN = HERE.parent / "run_campaign.py"
 REPO = HERE.parents[3]
@@ -374,7 +377,7 @@ def row_from_run(
     ledger = int(field(meta, "first_hit_ledger") or "0")
     objective = int(field(meta, "first_hit_objective") or "0")
     charged = int(field(meta, "energy_calls") or "0")
-    energy_hit = best_ev <= TARGET_EV
+    energy_hit = energy_hits(best_ev, TARGET_EV, 0.0)
     hit = intact and energy_hit and ledger > 0 and ledger != 2**64 - 1
     calls = ledger if hit else MISS_CALLS
     best_eh = best_ev / AUTOEV
