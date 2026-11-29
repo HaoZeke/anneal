@@ -2255,9 +2255,9 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "rgmin"
-version = "0.5.0"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0f31d99cd0ac55c273927e5cd56f3f79d756823b283c22faf3789877d3af75d"
+checksum = "2f5fec1e2ba0832a2209321e8cf69332455d80bc9fed88038c2de0232ef1f30b"
 dependencies = [
  "cbindgen 0.29.4",
  "dlpk",
@@ -2289,9 +2289,9 @@ dependencies = [
 
 [[package]]
 name = "rgsaddle"
-version = "0.3.0"
+version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3855348c141e8e625ba89f057fe59876bda42c677131f792b07c4dd1a3cbd86"
+checksum = "0e9e4decaf3904dea11c0fa5e6a0b01d5bcefa4f86e12c5966bb8695497db7a2"
 dependencies = [
  "dlpk",
  "eindir-core",

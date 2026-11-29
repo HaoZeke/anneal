@@ -86,8 +86,8 @@ history-nng = ["dep:nng"]
 # Minimum-saddle-minimum sessions, stationary-index checks, the
 # constant-energy (NVE) minima-hopping escape, and the dense symmetric
 # eigensolve used by a connected spectral split. Off by default. `python`
-# and `bank-rpc` turn it on. The feature compiles rgsaddle 0.3.0 from
-# crates.io against rgmin 0.5.0.
+# and `bank-rpc` turn it on. The feature compiles rgsaddle 0.3.2 from
+# crates.io against rgmin 0.5.2.
 rgsaddle = ["dep:rgsaddle"]
 # The gradient-enhanced Gaussian process of gpr_optim, over its C API. Needs
 # libgpr_optim on the link path; set GPR_OPTIM_LIB_DIR when building.
@@ -113,8 +113,8 @@ dlpk        = { version = "0.1.5", features = ["ndarray", "half"] }
 linkcell    = { version = "=0.3.11", default-features = false }
 # eindir-core 0.6.0 on crates.io matches the previous git pin's sources.
 eindir-core = { version = "0.6.0", features = ["capi"] }
-rgmin = "0.5.0"
-rgsaddle = { version = "0.3.0", optional = true }
+rgmin = "0.5.2"
+rgsaddle = { version = "0.3.2", optional = true }
 readcon-core = "=0.14.8"
 readcon-db = "=0.1.5"
 num-traits  = "0.2"
