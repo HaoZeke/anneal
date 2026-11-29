@@ -193,6 +193,15 @@ def quench(
     method: str = "lbfgs",
     species: Sequence[int] | None = None,
 ) -> dict[str, Any]: ...
+def decaf_atom_classes(
+    frames: Sequence[npt.ArrayLike],
+    species: npt.ArrayLike | None = None,
+    *,
+    rcut: float = 3.5,
+    radius: float | None = None,
+    n_max: int | None = None,
+    l_max: int | None = None,
+) -> dict[str, Any]: ...
 def low_discrepancy_points(
     low: npt.ArrayLike,
     high: npt.ArrayLike,
@@ -565,6 +574,7 @@ __all__ = [
     "rigid_from_ohh",
     "TvmFfiTensorMetadata",
     "__version__",
+    "decaf_atom_classes",
     "low_discrepancy_points",
     "pilot_draws_qmc",
     "polish",

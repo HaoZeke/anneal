@@ -397,6 +397,7 @@ A name that is not exported is not listed.
 - =global_optimize=, =global_optimize_objective= :: portfolio search. The objective form takes ~noise_sigma~ and ~policy~.
 - =minimize=, =MinimizeResult= :: SciPy-shaped box minimization and its result.
 - =low_discrepancy_points=, =pilot_draws_qmc= :: low-discrepancy points and pilot parameter draws.
+- =decaf_atom_classes= :: DECAF classes of the atoms of several frames, pooled so they compare across frames; its descriptor key names whether the rows came from featomic or from anneal.
 - =polish=, =qmc_polish=, =qmc_polish_objective=, =shifted_qmc_polish= :: bounded L-BFGS polish from a start or from low-discrepancy starts.
 - =qmc_best1bin_scout=, =qmc_best1bin_scout_objective= :: best/1/bin differential-evolution scout from low-discrepancy points.
 - =qmc_gsa_global_search=, =qmc_gsa_global_search_objective= :: generalized simulated annealing from low-discrepancy starts.

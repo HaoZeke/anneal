@@ -688,6 +688,15 @@ def interleaved_gmin_from_block(
     block: npt.NDArray[np.float64],
 ) -> npt.NDArray[np.float64]: ...
 def gmin_tip4p_sites() -> npt.NDArray[np.float64]: ...
+def decaf_atom_classes(
+    frames: Sequence[Sequence[float]],
+    species: Sequence[int] | None = None,
+    *,
+    rcut: float = 3.5,
+    radius: float | None = None,
+    n_max: int | None = None,
+    l_max: int | None = None,
+) -> dict[str, Any]: ...
 def low_discrepancy_points(
     low: npt.NDArray[np.float64],
     high: npt.NDArray[np.float64],
@@ -1169,6 +1178,7 @@ __all__ = [
     "PyObjective",
     "cluster_search",
     "quench",
+    "decaf_atom_classes",
     "low_discrepancy_points",
     "osa_acceptance_rate",
     "pilot_draws_qmc",

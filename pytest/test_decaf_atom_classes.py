@@ -1,3 +1,4 @@
+# Copyright (c) anneal developers
 """DECAF atom classes compare across frames and join symmetric atoms."""
 
 import numpy as np
