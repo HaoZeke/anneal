@@ -5828,7 +5828,7 @@ def cover_letter(audit: Audit) -> None:
     audit.said(COVER, "Every printed number is computed from rows committed to the repository.")
 
 
-REFS_BLOB = "06303453f665b6418f74b1a8544f1cc116decb16"
+REFS_BLOB = "3931e2f7adf7c92d20c2d3ffabb16c6fb2ebaafd"
 # Wording the review of the first rewrite showed to overclaim; none may come back.
 OVERCLAIMS = ("same trap", "confined to one funnel", "cannot become the stored best", "cannot win",
               "basin-hopping setting", "one setting", "adds nothing", "does no better", "this setting",
