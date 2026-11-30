@@ -1456,6 +1456,34 @@ None of the three papers reports a TIP4P or GFN2-xTB water-hexamer energy, the w
 
 Cite `yanEvaFlow2026`, `xuGenerativeQc2026`, and `qiuPlanarBoron2026`.
 
+## 2026-11-20: Universal potentials, Thomson and Tammes, and two-dimensional binary Lennard-Jones
+
+Marcial, Chaudhary, Gorbunova, and Kolmogorov, Machine Learning: Science and Technology 7, 050501 (9 September 2026), doi:10.1088/2632-2153/ae94e1, benchmark twelve pretrained universal machine-learning potentials (`M3GNet`, `MACE-MATPES`, `MACE-mh-1`, `SevenNet`, `EquiformerV2`, `EquiformerV3`, `MatterSim`, `GRACE`, `eSEN`, `Orb-v3`, `PET-MAD`, and `PET-OAM`) inside unconstrained evolutionary global optimization of nonmagnetic inorganic crystals, including tests on `hcp-Zn`, `MB4`, and `LiBy`. Predictive reliability across low-energy basins ranges from near ab initio to essentially non-predictive. The RANGE-TS note and the CuI minima-hopping screen are already filed as `zhangRangeTs2026` and `seifertCuiMinima2026`.
+
+Kuznetsov and Sahinidis, Discrete Applied Mathematics 391, 464-478 (October 2026), doi:10.1016/j.dam.2026.05.015, publish a deterministic global optimization algorithm for the Thomson and Tammes problems. The Crossref record carries bibliographic metadata and no abstract. Kuznetsov and Sahinidis already give 5- and 6-atom Lennard-Jones results (`kuznetsovLennardJones2025`). Finite Lennard-Jones clusters at 38 atoms and larger remain open (`lecomteDiameter2026`). Thomson sphere packings stay outside the manuscript's free-cluster comparison.
+
+Patel, Tartero, and Krauth, arXiv:2610.39793 (29 October 2026), benchmark non-reversible event-chain Monte Carlo (`ECMC`) against the factorized Metropolis filter on long-range two-dimensional binary Lennard-Jones mixtures up to the depletion limit. Kajouri, Agrawal, Stärk, Schlaich, and Holm, arXiv:2610.16599 (12 October 2026; v2, 23 October 2026), use grand-canonical Wang-Landau sampling on a binary Lennard-Jones mixture in bulk and slit nanopores. The abstract says the grand-potential minimum differs from the ensemble-averaged solute loading in small pores, and that reading the loading from the grand-potential minimum underestimates it.
+
+Relevance: None of these papers reports a three-dimensional `LJ38`-`LJ104`, Morse, or `TIP4P` global-minimum hit rate. None reports the withdrawn hexamer hit rates. The manuscript does not print a water-hexamer motif count. None requires a head-to-head on the current benchmarks.
+
+Cite `marcialUmlps2026`, `kuznetsovThomsonTammes2026`, `patelBljEcmc2026`, and `kajouriWangLandauBlj2026`.
+
+## 2026-11-20: Periodic GFN2-xTB, optical rotation, and conformer samplers
+
+Jorgensen compressibilities, the graphene-confined hexamer, Camarillo `TIP4P/Ice` nucleation, Kirov's surface-structure note, and Xu `GenerativeQC` forces are already filed as `jorgensenCompressibility2026`, `jinGrapheneHexamer2026`, `camarilloTip4pIce2026`, `kirovSurfaceWater2026`, and `xuGenerativeQc2026`.
+
+Alizadeh, Pototschnig, Seidler, Ehlert, and Kühne, Journal of Chemical Theory and Computation 22, 9688-9699 (8 September 2026), doi:10.1021/acs.jctc.6c01034, implement periodic `GFN2-xTB` with multipolar Ewald electrostatics in `CP2K`. On the `DMC-ICE13` ice polymorph ranking, periodic `GFN2-xTB` reduces the mean absolute error from 8.01 to 3.46 kJ/mol relative to `GFN1-xTB`. The abstract says the two models differ in several coupled terms, so the comparison does not isolate the multipolar electrostatics. The ranking is of ice polymorphs. It reports no Cambridge Lennard-Jones energy and no gas-phase Wales-Hodges `TIP4P` cluster energy, and it does not contradict the withdrawn hexamer hit rates. The manuscript does not print a water-hexamer motif count. The ranking warrants no new head-to-head on the current benchmarks.
+
+`QVib`, the odorant ensemble (ChemRxiv v3), spectral conformer distinguishability, `EVA-Flow`, and the QUBO ligand selection are already filed as `suarezDouQvib2026`, `shangFodorant2026`, `simonsSpectralConformer2026`, `yanEvaFlow2026`, and `leeQuboConformer2026`. Muñoz, Chirality 38, e70156 (October 2026), doi:10.1002/chir.70156, benchmarks three-dimensional convolutional optical-rotation models. The three descriptors on a common grid are an `HF/STO-3G` electron density, a `B3LYP/cc-pVDZ` electron density, and `GFN2-xTB` charge fields, each combined with atom-type channels. The reference set has 82,790 conformer-level records, and an independently generated `CREST`/`GFN2-xTB` ensemble covers 65 compounds (705 conformers).
+
+Cheng and co-workers, arXiv:2611.00875 (31 October 2026), build `HamFormer`, an `SE(3)` transformer whose Lie-Trotter splitting of a Hamiltonian flow supplies the conformation-optimization step. Hanna, Cremer, Erarslan, and Medrano Sandonas, arXiv:2609.16527 (15 September 2026), couple an `E(3)`-equivariant property-guided diffusion model with active learning and `EquiDTB` tight-binding evaluations. The dataset `alloQM`, introduced in that work, has 6,253 conformers. Omidi, He, Gsponer, and Syed, arXiv:2609.17823 (15 September 2026), formulate `METALICA` to run metadynamics with replica exchange on a pretrained diffusion sampler.
+
+Relevance: None of these samplers scores a free water hexamer, `CREST 3.0.2` on that hexamer, or `LJ38`-`LJ104`. None reports the withdrawn hexamer hit rates. The manuscript does not print a water-hexamer motif count.
+
+The query strings for this 20 November pass are appended in `paper/related-work-watch-queries-2026-11-20.txt`.
+
+Cite `alizadehPeriodicGfn22026`, `munozOpticalRotation2026`, `chengHamformer2026`, `hannaQalpa2026`, and `omidiMetalica2026`.
+
 ## 2026-11-21 — Post-generation conformer selection
 
 Vahediahmar, Zweig, Zhang, and Azizi, bioRxiv (20 November 2026), doi:10.64898/2026.11.19.767840, select compact conformer ensembles from candidate pools produced by frozen pretrained generators. CovSelect greedily maximises coverage of distinct reference states, while RefSelect trades some coverage for precision using the same learned reference-likelihood classifier. On GEOM-DRUGS, the abstract reports 91.33 percent mean recall and 98.36 percent median recall for CovSelect, with gains over the raw generators also reported on QMugs, pepconf, and Platinum.
