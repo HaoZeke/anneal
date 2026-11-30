@@ -1691,6 +1691,26 @@ Pass-2 release check on 24 November 2026: `crest-lab/crest` remains `v3.0.2` (ma
 
 Cite `ramosLiquidWaterHyperpol2026`, `camarilloTip4pIce2026`, `ignatovWaterDescriptors2026`, `roldaoFluxional2026`, `santosTm13Her2026`, `zhangCgtransformer2026`, and `nguyenClff2026`.
 
+## 2026-11-24: CALYPSO sodium phases and platinum turnover
+
+Wang, Zhang, Wang, Niu, Lv, and Wang, arXiv:2611.29889 (23 November 2026), pair `CALYPSO` crystal structure prediction with concurrently learned Deep Potential models over more than \(1.6\times 10^{6}\) configurations near sodium's melting-curve minimum, recovering `tI50` (`I4/m`) and proposing candidate crystal phases (`oC120`, `aP90`, `tI52`, `oP72`, `oP92`).
+
+Marino, Han, Samira, Berry, Gordon, Alexandrova, and Christopher, Journal of the American Chemical Society (23 November 2026), doi:10.1021/jacs.6c18784, combine in situ IR spectroscopy with grand-canonical sampling to show that CO-covered supported platinum nanoparticles undergo kinetic trapping into flat, nonequilibrium metastable free-energy regions when CO turnover is faster than metal rearrangement (extending the experimental-catalysis context beside `chenDynamicCluster2026`).
+
+Relevance: Neither gives a Cambridge Lennard-Jones energy, a Morse energy, or an `Au55` global-minimum hit count. Neither reports the withdrawn hexamer hit rates. The manuscript does not print a water-hexamer motif count. Neither fills the ASE, AGOX, and GMIN comparison kit, and neither calls for a new head-to-head on the current benchmarks.
+
+Cite `wangSodiumCsp2026` and `marinoTurnoverPt2026`.
+
+## 2026-11-24: Naphthalene-water clusters and nickel water adsorption
+
+Foitzik and co-workers study mixed naphthalene-water clusters `[(Np)m(H2O)n]+/0/-` from helium-nanodroplet and supersonic-expansion sources (The Journal of Physical Chemistry A 130(45), 9127-9138, published online 2 November 2026, print 12 November 2026, doi:10.1021/acs.jpca.6c05674). They find that \(n=4\) is magic in all spectra, and that \(n=4\) and \(n=8\) are both magic in the negative-ion spectra from helium nanodroplets and from coexpansion. Monti, Noppe, Lugier, Brands, and Ensing, arXiv:2611.20706 (16 November 2026; v2, 22 November 2026), screen dissociative water (`OH* + H*`) adsorption sites on bare `MACE`-relaxed nickel nanoparticles (`Ni55`, `Ni91`, `Ni130`, up to ~3,000 atoms) using adsorbate-free graph neural networks.
+
+Relevance: Neither performs a global-minimum search on bare TIP4P or GFN2-xTB water clusters. Neither reports the withdrawn hexamer hit rates or a Cambridge TIP4P or Lennard-Jones energy. The manuscript does not print a water-hexamer motif count. Neither calls for a new head-to-head on the current benchmarks.
+
+The query strings for this 24 November pass are appended in `paper/related-work-watch-queries-2026-11-24.txt`.
+
+Cite `foitzikNaphthaleneWater2026` and `montiNiWater2026`.
+
 ## 2026-11-25 — EnFlow v3, ABCluster 3.4 check, sulfa-drug CSP check, and `tahirRpaWater2024` wording fix
 
 Xu, Yi, Meng, Zhao, and Bian, `arXiv:2512.22597` (`v1`, 27 December 2025; `v3`, 24 November 2026; Research Square mirror `doi:10.21203/rs.3.rs-9939967/v1`, 1 July 2026, `In Review`), introduce `EnFlow`, an energy-guided flow-matching model for joint molecular conformer generation and ground-state identification on `GEOM-QM9` and `GEOM-Drugs` in 1--2 ODE sampling steps, checking learned energy rankings against single-point and relaxed `GFN2-xTB` (`xTB 6.5.0`) energies (`CREST` is cited only for generating the GEOM reference ensembles).
