@@ -99,7 +99,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo clippy --all-targets --features rgpot-ex -- -D warnings
 
-      # rgsaddle compiles rgsaddle 0.3.0 from crates.io and needs no native
+      # rgsaddle compiles rgsaddle 0.3.2 from crates.io and needs no native
       # library. `python` and `bank-rpc` turn it on, but alone it is a
       # feature set of its own.
       - name: cargo clippy (rgsaddle)

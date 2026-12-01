@@ -326,8 +326,8 @@ connections return `PesExplorationError::SaddleUnavailable`. With
 `cluster_search` stops and sets `Outcome::nve_unavailable`. `python` and
 `bank-rpc` turn the feature on, including PyPI wheels and
 `maturin develop --features python`. The feature compiles
-[rgsaddle](https://github.com/OmniPotentRPC/rgsaddle) 0.3.0 from
-crates.io against rgmin 0.5.0. `rgsaddle`, `python`, and `bank-rpc`
+[rgsaddle](https://github.com/OmniPotentRPC/rgsaddle) 0.3.2 from
+crates.io against rgmin 0.5.2. `rgsaddle`, `python`, and `bank-rpc`
 build from crates.io.
 
 ```bash

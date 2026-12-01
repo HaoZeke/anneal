@@ -39,7 +39,7 @@ Hit counts, distinct minima, matched saddles, false edges, and wall times are TB
 
 Each seed writes `pt111-<arm>-seed<seed>.provenance.json` and a `RunManifest` whose `engine.build_identity` is `anneal-core` plus the package version. The provenance file records the hardware model from `/proc/cpuinfo`, the core count, `RAYON_NUM_THREADS` or the core count, `rustc -vV`, and `git rev-parse HEAD`. Those strings are TBD-from-run.
 
-Pins in `Cargo.toml` at this tree: rgmin 0.2.0 revision `20832fd169932a1cd0d47ac84dc77fa9b435f940`, rgsaddle 0.1.0 revision `84fe96bfc1ed163379c0af8bd664b74bf71407d1`. The driver needs the `rgsaddle` feature.
+Pins in `Cargo.toml` at this tree: rgmin 0.5.2, rgsaddle 0.3.2. The driver needs the `rgsaddle` feature.
 
 ## Reproduction
 
