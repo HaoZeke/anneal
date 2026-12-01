@@ -1,8 +1,12 @@
 //! Whether a native panic text is a caller mistake.
 //!
 //! `assert!` puts that text in the panic payload. `assert_eq!` wraps it as
-//! `assertion \`left == right\` failed: <text>`. A marker counts only as that
-//! text, not as a substring of some other message.
+//!
+//! ```text
+//! assertion `left == right` failed: <text>
+//! ```
+//!
+//! A marker counts only as that text, not as a substring of some other message.
 
 const MARKERS: &[&str] = &[
     "call floor must be a positive distance",

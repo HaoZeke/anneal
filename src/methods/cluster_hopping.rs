@@ -750,7 +750,7 @@ pub enum ChargeName {
     Quench,
     /// The staged settle of moved atoms.
     Settle,
-    /// Lattice pair sums charged through [`crate::methods::lattice_search::charge_oracle`].
+    /// Lattice pair sums charged through `crate::methods::lattice_search::charge_oracle`.
     Lattice,
     /// Occupation moves inside a reoccupy.
     Reoccupy,
@@ -2102,7 +2102,7 @@ impl<'a> CallFloor<'a> {
             && (0..n).all(|a| ((a + 1)..n).all(|b| pair_distance(x, a, b) > self.pair(a, b)))
     }
 
-    /// Opens every pair at or inside its floor to [`CALL_FLOOR_OPENING`]
+    /// Opens every pair at or inside its floor to `CALL_FLOOR_OPENING`
     /// times that floor, as [`open_call_floor`] does for a single one.
     pub fn open(&self, x: &mut Array1<f64>, frozen: Option<&[bool]>) -> bool {
         if self.elements.is_none() {
@@ -12436,7 +12436,7 @@ pub fn optimize_with_gradient<'g>(
 /// The start [`crate::methods::cluster_search::search`] draws for `cfg`.
 ///
 /// Rigid bodies get a rigid draw; a point cluster is drawn at liquid density,
-/// see [`Config::scaled_liquid_start`]. Every entry that seeds its own start
+/// see `Config::scaled_liquid_start`. Every entry that seeds its own start
 /// for that search, the residual archive search included, draws it here so a
 /// seed gives the same start on each.
 pub fn search_start<R: Rng + ?Sized>(cfg: &Config, rng: &mut R) -> Array1<f64> {

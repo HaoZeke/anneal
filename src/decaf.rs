@@ -21,7 +21,7 @@
 //! The rows are always anneal's own [`crate::soap::local_nu3_z`], whatever the
 //! features: it is faster than featomic and carries the analytic Jacobians
 //! the hop moves pull back through. With the `featomic` feature,
-//! [`featomic_rows`] builds the same rows on featomic's spherical expansion
+//! `featomic_rows` builds the same rows on featomic's spherical expansion
 //! (a Dirac density without the centre and these radial functions as a
 //! tabulated basis). It is a reference only: the tests check that both give
 //! the same rows and the same classes, and `examples/decaf_cost.rs` times

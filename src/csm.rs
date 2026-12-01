@@ -258,7 +258,7 @@ pub fn propose(x: ArrayView1<'_, f64>, classes: &[u32]) -> Option<GroupProjectio
 ///
 /// A detected projection keeps only operations that carry every atom onto
 /// a distinct atom of its own class, and its [`GroupProjection::group`] is
-/// `"detected"`. Each image must land within [`DETECTION_TOLERANCE`] of
+/// `"detected"`. Each image must land within `DETECTION_TOLERANCE` of
 /// that atom on unit-radius coordinates. A swap onto a different class
 /// fails even when the two atoms lie closer than that bound.
 pub fn propose_for(
