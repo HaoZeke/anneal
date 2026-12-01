@@ -5,3 +5,6 @@
 ``anneal.ase.PotentialCalculator`` are exposed to Python. ``cluster_search``
 and ``quench`` accept native cluster potentials directly without per-call
 Python callbacks.
+The Rust structs are ``PyPairPotential``, ``PyBinaryLennardJones``,
+``PySuttonChen``, ``PyGupta``, ``PyTip4pCluster`` and ``PyGminTip4p``
+in the private module ``python::potentials``.

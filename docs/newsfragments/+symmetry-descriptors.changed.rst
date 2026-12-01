@@ -5,6 +5,13 @@
 ``branch_disjoint`` and ``branch_shared``.
 ``SPARSE_FIVE_FOLD_PER_ATOM`` and ``DENSE_FIVE_FOLD_PER_ATOM`` are
 ``SPARSE_DESCRIPTOR_PER_ATOM`` and ``DENSE_DESCRIPTOR_PER_ATOM``.
+``MotifClass::None`` is ``DescriptorClass::Low``. ``descriptor_class``
+returns ``DescriptorClass::Low`` when the ring-like density is 0, the
+same density test on which ``motif_class`` returned ``MotifClass::None``.
+``Sparse``, ``Moderate`` and ``Dense`` keep their names, and ``index``
+still returns 0, 1, 2 and 3 for ``Low``, ``Sparse``, ``Moderate`` and
+``Dense``. ``LocalPairCounts::contacts`` is the contact-pair count, the
+field ``MotifCounts::contacts`` carried.
 
 ``symmetrise::generate_group`` returns
 ``Result<Vec<Rot>, GroupCapExceeded>``. A set that would pass ``cap``

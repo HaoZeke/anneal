@@ -134,6 +134,7 @@ See the [[file:architecture.org][architecture]] page for the five signatures and
    bindings
    device
    changelog
+   api-diff-0.13.0
    used_by
 #+end_export
 

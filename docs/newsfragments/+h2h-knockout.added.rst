@@ -1,3 +1,6 @@
+``Knockouts::parse`` reads a comma-separated list into ``Knockouts``.
+An empty list is the default. ``prior_soap`` and ``move_choice`` set
+those fields. Any other token returns ``RemovedConfigKeyError``.
 ``Knockouts`` and ``Config::apply_knockouts`` switch off named parts of
 a preset: ``prior_soap`` turns off the fivefold SOAP proposal and
 ``move_choice`` draws the move arm uniformly. The ``h2h_gmin_proof``,
