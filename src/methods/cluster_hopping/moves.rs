@@ -2974,7 +2974,7 @@ pub(crate) fn plane_rearrangement<R: Rng + ?Sized>(
         }
     } else {
         let angle = rng.random::<f64>() * std::f64::consts::TAU;
-        let (sine, cosine) = angle.sin_cos();
+        let (sine, cosine) = libm::sincos(angle);
         let mut pivot = [0.0; 3];
         for &index in &chosen {
             for axis in 0..3 {
