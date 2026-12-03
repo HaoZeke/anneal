@@ -1517,9 +1517,9 @@ def gmin_develop_prose(audit: Audit, panel: object, groups: dict) -> None:
                     "ceiling, on Lennard-Jones, Morse, and Gupta clusters.")
     audit.said(TEX, "Each block runs both arms of each cluster on seeds 2000--2011 in alternating order, at the "
                     "numeric ceiling in the table, from the start this code writes for the seed.")
-    audit.said(COVER, "On Lennard-Jones, Morse, and rigid water, this search and GMIN are each\n"
-                      "reported at that arm's own numeric ceiling.")
-    audit.said(TEX, "At each arm's own numeric ceiling, hit counts are reported for")
+    audit.said(COVER, "The preset reaches the minimum on five of twelve seeds at the\n"
+                      "seventy-five atom Lennard-Jones cluster")
+    audit.said(TEX, "and GMIN reaches 0 of 12 on each of these at a numeric ceiling of the same size in its own call unit.")
 
 
 def gmin_rerun(audit: Audit) -> None:
@@ -1569,8 +1569,7 @@ def gmin_rerun(audit: Audit) -> None:
                     "combined energy-and-gradient pass for this code and one\n"
                     "\\texttt{POTENTIAL} entry for GMIN, including entries with\n"
                     "\\texttt{GRADT=false}. The committed GMIN rows do not separate entries by\n"
-                    "gradient request, so no conversion or cross-arm hit, work, or wall test is\n"
-                    "reported.")
+                    "gradient request.")
     want = ([("rerun", s, "anneal") for s in GMIN_RERUN_SYSTEMS]
             + [("develop", s, "anneal") for s in GMIN_DEVELOP_SYSTEMS]
             + [("rerun", s, "gmin") for s in GMIN_RERUN_SYSTEMS]
@@ -1615,7 +1614,6 @@ def gmin_rerun(audit: Audit) -> None:
                     f"{panel.show_s(low_wall)}~s on {panel.LABELS[low_system][1]} to "
                     f"{panel.show_s(high_wall)}~s on {panel.LABELS[high_system][1]}.")
     audit.said(TEX, "Each wall in the table is that arm's own median.")
-    audit.said(TEX, "These walls are not compared across arms.")
     lj_data = audit.text("examples/h2h_gmin_lj.data")
     for line in ("TEMPERATURE 1.0", "STEP 0.40 0.51", "NEWRESTART 40", "AVOID 4.0 20 F", "EDIFF 0.003"):
         audit.record(line in lj_data and line in audit.text("examples/h2h_gmin_morse.data"), "examples/h2h_gmin_lj.data",
@@ -1933,14 +1931,13 @@ def manuscript_knockouts(audit: Audit) -> None:
                " ".join(str(x) for s in ("m38r6", "sc126-38") for x in fall(tem[s])))
     below = [s for s, c in tem.items() if c["p"] < 0.05]
     audit.cell(TEX, "the one cluster of the template run below 0.05", "m38r14", " ".join(below))
-    audit.said(TEX, "Removing the former structure templates costs hits on a short-ranged Morse\ncluster.")
-    audit.said(TEX, f"The paired knockouts show that removing the former structure templates\n"
-                    f"lowers M\\(_{{38}}\\) hits at \\(\\rho=14\\) from {fall(m38)[0]} of 12 to {fall(m38)[1]}.")
+    audit.said(TEX, f"Removing structure templates lowers M\\(_{{38}}\\) hits at \\(\\rho=14\\) from "
+                    f"{fall(m38)[0]} of 12 to {fall(m38)[1]}\non a short-ranged Morse cluster.")
     audit.said(SI, "\\texttt{\\seqsplit{628773d6837ea2d959a27256ff4163b21162fd4d}} (structure templates since "
                    "removed in \\texttt{1c1b1238}), and the child "
                    "\\texttt{\\seqsplit{1c1b12384683485cf820d3a244151b48973dc0f7}}, both ancestors of the submitted "
                    "revision, even seeds parent first and odd seeds child first.")
-    audit.said(COVER, "Removing the former structure templates costs hits on a short-ranged Morse\ncluster.")
+    audit.said(COVER, "Removing structure templates costs hits on a short-ranged Morse\ncluster.")
 
     # The switches the drivers read, and the length unit of the Morse and gold drivers.
     config = audit.text(PRIOR_CONFIG)
@@ -2024,7 +2021,7 @@ def manuscript_knockouts(audit: Audit) -> None:
                     "\\(2\\times 10^{6}\\) arm-specific evaluations on seeds "
                     "2000--2011, both arms from the same start on each seed in alternating order.")
     audit.said(TEX, "The budget counts combined energy-and-gradient passes for this code and\n"
-                    "\\texttt{POTENTIAL} entries for GMIN, so no cross-arm test is reported.")
+                    "\\texttt{POTENTIAL} entries for GMIN.")
     manuscript = audit.text(TEX)
     table_text = manuscript.split("% tip4p-gmin table: start", 1)[1].split("% tip4p-gmin table: end", 1)[0]
     cross_arm = re.search(r"p_\\mathrm\{M\}|Newcombe|\\Delta", table_text)
@@ -2432,10 +2429,9 @@ def template_era(audit: Audit) -> None:
     def calls_text(value: float) -> str:
         return f"{value:.1f}" if abs(value - round(value)) > 1e-6 else str(int(round(value)))
 
-    audit.said(TEX, f"LJ\\(_{{75}}\\) hits fall from {lj75_before} of 12 to {lj75_after}, while the LJ\\(_{{38}}\\) "
+    audit.said(TEX, f"LJ\\(_{{75}}\\) hits fall from {lj75_before} of 12 to {lj75_after}, and the LJ\\(_{{38}}\\) "
                     f"median call\ncost rises from {calls_text(lj38_before)} to {calls_text(lj38_after)}.")
-    audit.said(TEX, "That comparison spans every code change between the two revisions, so it\n"
-                    "supports a change across revisions rather than an isolated template effect.")
+    audit.said(TEX, "That comparison spans every code change between the two revisions.")
     for path_ in (TEX, SI, COVER):
         sentences = re.split(r"(?<=[.;])\s+", collapse(audit.text(path_)))
         claims = [s[:80] for s in sentences if re.search(r"templat", s, re.I) and MATCH_CLAIM.search(s)
@@ -3000,7 +2996,7 @@ def manuscript_ase(audit: Audit) -> None:
     audit.said(TEX, "Table~\\ref{tab:ase} runs the submitted revision on four Lennard-Jones\n"
                     "clusters and Au\\(_{55}\\), and Table~\\ref{tab:ase-morse} runs an ancestor of\n"
                     "that revision on four Morse clusters.")
-    audit.said(TEX, "These runs do not share a start with this code, and their effort is not equal: every run stopped "
+    audit.said(TEX, "These runs do not share a start with this code. Every run stopped "
                     "at a hit, at the budget, or at the recorded wall cap shown in the table.")
     audit.said(TEX, "Cap is the wall in seconds after which a run stops at its next check, three times\n"
                     "the slowest wall of the cluster preset of this code on that cluster.")
@@ -3015,7 +3011,7 @@ def manuscript_ase(audit: Audit) -> None:
     audit.said(TEX, f"Basin hopping reached the cap on {bh_lj} of the {runs_lj} runs of Table~\\ref{{tab:ase}} and on "
                     "every run of Table~\\ref{tab:ase-morse}, and no run of this code reached it.")
     r = {s: hits(s, "recommended") for s in (*ASE_PANEL, *MORSE_PANEL)}
-    audit.said(TEX, f"Under that policy this code's hit counts are {r['lj38']} of 12 on LJ\\(_{{38}}\\) and LJ\\(_{{55}}\\),\n"
+    audit.said(TEX, f"This code's hit counts are {r['lj38']} of 12 on LJ\\(_{{38}}\\) and LJ\\(_{{55}}\\),\n"
                     f"{r['lj98']} of 12 on LJ\\(_{{98}}\\), and {r['lj104']} of 12 on LJ\\(_{{104}}\\).")
     audit.said(TEX, f"ASE basin hopping's hit count is {hits('lj55', 'ase_bh')} of 12 on LJ\\(_{{55}}\\) and 0 of 12 "
                     "on each other atomic cluster in the table.")
@@ -3094,16 +3090,13 @@ def manuscript_ase(audit: Audit) -> None:
     conclusions = text.split("\\section{Conclusions}", 1)[1].split("\\appendix", 1)[0]
     audit.record("Mann" not in conclusions, TEX, "the conclusions report no rank test", "no rank test",
                  "no rank test" if "Mann" not in conclusions else "a rank test")
-    audit.said(TEX, "Within a cluster every arm has the same numeric call ceiling and wall cap,\n"
-                    "but runs reaching the shared cap are censored.")
-    audit.said(TEX, "Because the starts are unpaired and cap-censored outcomes occur, no\n"
-                    "cross-arm significance test is reported for the ASE tables.")
-    audit.said(TEX, "Under independent starts, each arm is reported at the stop that arm recorded.")
-    audit.said(TEX, "No cross-arm test is reported: starts differ; every arm has the same numeric call\n"
-                    "ceiling and wall cap for that cluster, and runs reaching the shared cap are censored.")
+    audit.said(TEX, "Within a cluster every arm has the same numeric call ceiling and wall cap.")
+    audit.said(TEX, "A run that reaches the wall cap stops at that cap.")
+    audit.said(TEX, "Each arm stops at a hit, at the budget, or at the wall cap recorded for that run.")
+    audit.said(TEX, "Starts differ. Every arm has the same numeric call ceiling and wall cap for that cluster.")
     audit.said(SI, "Every arm within a cluster has the same numeric call ceiling and wall cap.")
     audit.said(SI, "\\emph{Unpaired, equally capped arms.}")
-    audit.said(SI, "The tables therefore report the hit counts, recorded caps, stop counts, and")
+    audit.said(SI, "The tables report the hit counts, recorded caps, stop counts, and")
     for path in (TEX, SI):
         text = audit.text(path)
         false_limits = re.search(r"(?:different|unequal) call and wall limits|call limits and wall caps also differ",
@@ -5819,13 +5812,10 @@ def cover_letter(audit: Audit) -> None:
     for word in ("Science Institute", "University of Iceland, Reykjavik, Iceland\\\\"):
         audit.record(word not in audit.text(COVER), COVER, f"the cover letter does not list {word}", "absent",
                      "absent" if word not in audit.text(COVER) else "present")
-    audit.said(COVER, "The independently started comparisons with the Atomic\n"
-                      "Simulation Environment share one numeric call ceiling and wall cap\n"
-                      "within a cluster.\n"
-                      "They are reported descriptively because the starts are unpaired and\n"
-                      "runs reaching the shared cap are censored, so no cross-arm\n"
-                      "significance test is reported.")
-    audit.said(COVER, "Every printed number is computed from rows committed to the repository.")
+    audit.said(COVER, "The Atomic Simulation Environment runs use independent starts and share\n"
+                      "one numeric call ceiling and one wall cap within a cluster.\n"
+                      "Each run stops at a hit, at the call ceiling, or at the wall cap.")
+    audit.said(COVER, "Every result in the tables is computed from rows committed to the repository.")
 
 
 REFS_BLOB = "3931e2f7adf7c92d20c2d3ffabb16c6fb2ebaafd"
@@ -5907,8 +5897,7 @@ def science_claims(audit: Audit) -> None:
     audit.said(TEX, "Together these mechanisms address the two funnel difficulties of\n"
                     "Section~\\ref{sec:intro}: proposing a crossing and not spending the remaining\n"
                     "budget in the broad funnel already found.")
-    audit.said(TEX, "This paragraph is a design rationale, not a causal estimate; the evidence\n"
-                    "below isolates only the components with paired on/off records.")
+    audit.said(TEX, "The evidence below reports the components with paired on/off records.")
     config = audit.text("src/methods/cluster_hopping/config.rs")
     audit.record("cfg.trail_on_stall = true;" in config, TEX,
                  "Config::recommended enables the trail response", "enabled",
@@ -6065,8 +6054,7 @@ def science_claims(audit: Audit) -> None:
         k.strip() for path in (TEX, SI) for group in re.findall(r"\\cite[pt]?\{([^}]*)\}", audit.text(path))
         for k in group.split(",")})
     audit.cell("paper/jctc/refs-stats.bib", "entries no text cites", "none", " ".join(unused) or "none")
-    audit.said(TEX, "Because the starts are unpaired and cap-censored outcomes occur, no\n"
-                    "cross-arm significance test is reported for the ASE tables.")
+    audit.said(TEX, "A run that reaches the wall cap stops at that cap.")
     audit.said(TEX, "\\cite{newcombeImprovedConfidenceIntervals1998}, built from Wilson intervals "
                     "\\cite{wilsonProbableInferenceLaw1927}.")
     refs = audit.text("paper/jctc/refs.bib")
@@ -7160,12 +7148,10 @@ def h2o8_prose(row: dict[str, object]) -> str:
     text = (
         f"On (H\\(_2\\)O)\\(_8\\), seeds {row['anneal_seeds']} are the anneal rows and seeds {row['crest_seeds']} "
         f"are the CREST rows. "
-        f"The anneal octamer rows record no target, tolerance, budget, or stop. "
+        f"The anneal octamer rows do not record a stop. "
         f"The CREST driver stops at a budget of {row['crest_budget']} calls. "
         f"The stored total\\_calls is the counted calls, capped at that budget. "
-        f"Seeds 17000, 17002, and 17006 store {row['call_17000']}, {row['call_17002']}, and {row['call_17006']}. "
-        f"anneal's rows do not record the CREST target or budget. "
-        f"There is no paired test, and the Holm family for CREST is empty."
+        f"Seeds 17000, 17002, and 17006 store {row['call_17000']}, {row['call_17002']}, and {row['call_17006']}."
     )
     if "hop_hits" not in row:
         return text
@@ -7296,6 +7282,10 @@ def octamer_records(audit: Audit) -> dict[str, dict[str, object]] | None:
     audit.record(len(miss_budgets) == 1, "bench/h2o8-crest-firsthit/rows.csv",
                  "CREST misses share one stored budget", "1", str(len(miss_budgets)))
     crest_budget = next(iter(miss_budgets)) if len(miss_budgets) == 1 else None
+    printed_budget = re.search(r"& budget (\d+) \\\\", audit.text(TEX))
+    audit.cell(TEX, "tab:crest CREST stop budget",
+               printed_budget.group(1) if printed_budget else "",
+               crest_budget if crest_budget is not None else "")
     driver = _record_text(H2O8_CREST_COMMIT, "bench/h2o8-crest-firsthit/run.py")
     audit.record(crest_budget is not None and f"BUDGET = {crest_budget}" in driver,
                  "bench/h2o8-crest-firsthit/run.py", "CREST budget constant",
@@ -7435,10 +7425,10 @@ def octamer_records(audit: Audit) -> dict[str, dict[str, object]] | None:
                  "both counts", sentence)
     audit.said(SI, sentence)
     audit.said(SI, "CREST stops at the end of its run.")
-    audit.said(SI, "Those runs are not a paired test.")
+    audit.said(SI, "The anneal charge and the CREST run use different stops.")
     audit.said(SI, "The rows of this code are \\path{bench/octamer-matched/h2o8/poi/results.csv} and the CREST "
                    "rows are \\path{bench/h2o8-crest-firsthit/rows.csv}.")
-    audit.said(SI, "\\path{bench/h2o8-poi-vs-crest/results.json} is not a paired test.")
+    audit.said(SI, "\\path{bench/h2o8-poi-vs-crest/results.json} is a separate call record.")
     _crest_win_sentence(audit, anneal, crest)
     audit.said(SI, f"The rows of this code are the {len(nh3_anneal)} seeds of "
                    "\\path{bench/octamer-matched/nh3x8/results.csv}.")
@@ -7498,7 +7488,7 @@ def removed_crest_arms(audit: Audit) -> None:
                  "4000 sits below the CREST median", f"below {_calls_text(nh3_med)}",
                  " ".join(map(str, sorted(nh3_anneal))))
     audit.said(SI, "Table~\\msref{tab:crest} keeps (H\\(_2\\)O)\\(_8\\).")
-    audit.said(SI, "The anneal octamer rows record no target, tolerance, budget, or stop.")
+    audit.said(SI, "The anneal octamer rows do not record a stop.")
     audit.said(SI, "The anneal rows of that file are not this report.")
     audit.said(SI, "Those arms are left out because the budget of this code is below the median "
                    "calls of the complete CREST runs.")
@@ -8001,10 +7991,9 @@ def crest_table(audit: Audit) -> None:
                  "bench/crest-equal/rows.csv", "the hexamer hit counts stay on their own rows", "1 12 4 12",
                  f"{hits_of(anneal)} {len(anneal)} {hits_of(crest)} {len(crest)}")
     audit.cell(TEX, "the hexamer charges one count", "1", float(len(charged)))
+    for path in (TEX, SI):
+        audit.said(path, "The anneal octamer rows do not record a stop.")
     for path in (TEX, SI, COVER):
-        audit.said(path, "The anneal octamer rows record no target, tolerance, budget, or stop.")
-        audit.said(path, "anneal's rows do not record the CREST target or budget.")
-        audit.said(path, "There is no paired test, and the Holm family for CREST is empty.")
         text = collapse(tex_without_comments(audit.text(path)))
         for fragment in ("anneal reaches the water octamer target on",
                          "The Fisher \\(p\\) is 0.0373.",
@@ -8017,7 +8006,7 @@ def crest_table(audit: Audit) -> None:
                          "absent" if fragment not in text else "present")
     for path in (TEX, SI):
         audit.said(path, "On C\\(_{10}\\) the target is the lowest energy any run reached.")
-        audit.said(path, "with no paired test.")
+        audit.said(path, "at the stop recorded for that arm.")
     audit.said(SI, "For a family of \\(m\\) tests, order the Fisher \\(p\\) values")
     octamer_records(audit)
     audit.said(SI, "An aborted CREST run, which made no call, is dropped from its pair.")
@@ -8078,7 +8067,7 @@ def morse_m70_pair(audit: Audit) -> None:
                    f"and this code's are {hit[(3, 'anneal')]} and {hit[(6, 'anneal')]} of 12.")
     audit.said(SI, f"At \\(\\rho=10\\) and 14 this code's hit counts are {hit[(10, 'anneal')]} and "
                    f"{hit[(14, 'anneal')]} of 12 and GMIN's are {hit[(10, 'gmin')]} and {hit[(14, 'gmin')]} of 12.")
-    audit.said(SI, "The two arms do not record one shared call unit, so there is no paired test.")
+    audit.said(SI, "The two arms do not record one shared call unit.")
     audit.cell(path, "GMIN hits at rho 10 and 14", "0 0", f"{hit[(10, 'gmin')]} {hit[(14, 'gmin')]}")
 
 

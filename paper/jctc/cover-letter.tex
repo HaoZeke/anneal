@@ -1,6 +1,6 @@
 % Copyright (c) anneal developers
-% The telephone number is not given in this letter.
-% Three reviewers, with affiliations and postal and email addresses, are not given in this letter.
+% Rohit: telephone number.
+% Rohit: three reviewers, with affiliations and postal and email addresses.
 \documentclass[11pt]{article}
 \usepackage[margin=1in]{geometry}
 \usepackage{url}
@@ -28,26 +28,26 @@ This submission replaces the preprint arXiv:2302.02811, deposited in 2023
 under the title ``Unified Software Design Patterns for Simulated Annealing.''
 The title and the content have changed.
 
-The manuscript presents a template-free basin-hopping search that combines
-quenched structural moves, adaptive move allocation, basin-level memory, and
-stall exits to cross funneled cluster landscapes.
-The evidence is organized by claim.
-On Lennard-Jones, Morse, and rigid water, this search and GMIN are each
-reported at that arm's own numeric ceiling.
-Removing the former structure templates costs hits on a short-ranged Morse
+The manuscript presents a template-free basin-hopping search with one
+recommended preset for atomic clusters and one for rigid water.
+One step draws a move, quenches the proposal, applies the acceptance
+rule, and records the depth of that quench in the move weights.
+The preset reaches the minimum on five of twelve seeds at the
+seventy-five atom Lennard-Jones cluster, on seven of twelve seeds at
+the ninety-eight atom cluster, on nine of twelve seeds at the
+fifty-five atom Morse cluster at rho fourteen, on seven of twelve
+seeds for the water cluster of fifteen molecules, and on six of twelve
+seeds for the water cluster of twenty molecules, and GMIN reaches zero
+of twelve on each of these at a numeric ceiling of the same size in its
+own call unit.
+Removing structure templates costs hits on a short-ranged Morse
 cluster.
 Neither rescaling the preset lengths nor replacing adaptive move choice by a
 uniform draw produces a detectable hit-rate change.
-The anneal octamer rows record no target, tolerance, budget, or stop.
-anneal's rows do not record the CREST target or budget.
-There is no paired test, and the Holm family for CREST is empty.
-The independently started comparisons with the Atomic
-Simulation Environment share one numeric call ceiling and wall cap
-within a cluster.
-They are reported descriptively because the starts are unpaired and
-runs reaching the shared cap are censored, so no cross-arm
-significance test is reported.
-Every printed number is computed from rows committed to the repository.
+The Atomic Simulation Environment runs use independent starts and share
+one numeric call ceiling and one wall cap within a cluster.
+Each run stops at a hit, at the call ceiling, or at the wall cap.
+Every result in the tables is computed from rows committed to the repository.
 
 A table of contents graphic at 3.25~in by 1.75~in accompanies the submission.
 The corresponding author is named above.

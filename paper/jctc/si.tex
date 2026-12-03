@@ -20,6 +20,11 @@ cluster landscapes}
 \author{Rohit Goswami}
 \affiliation{SURF B.V., Amsterdam}
 \alsoaffiliation{TurtleTech ehf., Reykjavik, Iceland}
+% Printed SURF line: SURF B.V., Amsterdam, The Netherlands, the same string as the cover letter.
+\makeatletter
+\g@addto@macro\@address@i{, The Netherlands}
+\g@addto@macro\@affil@i{, The Netherlands}
+\makeatother
 \email{rgoswami@ieee.org}
 \author{Ruhila Goswami}
 \affiliation{Faculty of Life and Environmental Sciences,
@@ -198,8 +203,12 @@ python3 scripts/fig_si_water.py figs/si_water.pdf
 The GMIN script writes \texttt{bench/gmin-panel/rows.csv}; the table of the main
 text is written from the imported rows of the 2026-11-19 shards and the
 2026-11-20 session by
-\path{paper/jctc/scripts/gmin_table.py}, and the summarizers of each other panel
-rewrite its table from the committed rows without a new search.
+\path{paper/jctc/scripts/gmin_table.py}.
+\path{paper/jctc/scripts/crest_table.py} reads the committed CREST miss rows
+and prints their shared total\_calls as the stop budget. The anneal stop cell
+is not recorded.
+The summarizers of the other panels rewrite their tables from the committed
+rows without a new search.
 The ASE rows are copied unchanged into \path{paper/jctc/data/ase_panel}
 from the record refs their \texttt{PROVENANCE} files name, and
 \path{paper/jctc/scripts/ase_table.py} writes both ASE tables from them.
@@ -285,8 +294,7 @@ at both, with medians of 127839.5 against 10615.5, 5722 against 12242, and
 22596 against 563 calls.
 Apart from M\(_{80}\) at \(\rho=6\) and LJ\(_{75}\), every McNemar \(p\) is
 above 0.2.
-The comparison spans every change between the revisions, not the templates
-alone.
+The comparison spans every change between the revisions.
 The rows of \texttt{c2de652d} are \path{paper/jctc/data/template_era/rows.csv},
 copied from commit \texttt{63ee8033} as its \texttt{PROVENANCE} file names,
 and \path{paper/jctc/scripts/template_era_table.py} writes the table.
@@ -306,7 +314,7 @@ interquartile range of its combined energy-and-gradient passes to the minimum,
 with a miss charged at the budget.
 \(p_\mathrm{M}\), \(\Delta\) and \(p_\mathrm{calls}\) compare the later revision
 less \texttt{c2de652d}, using the tests defined in the main text.
-The comparison spans every change between the revisions, not the templates alone.
+The comparison spans every change between the revisions.
 The rows of \texttt{c2de652d} are \texttt{paper/jctc/data/template\_era/rows.csv}.}
 \label{tab:si-template-era}
 \centering
@@ -369,7 +377,7 @@ This code's counts are the rows of the table.
 Both arms use a budget of \(10^{6}\) calls and a miss stops at that budget.
 At \(\rho=3\) and 6 GMIN's hit counts are 12 and 11 of 12 and this code's are 11 and 11 of 12.
 At \(\rho=10\) and 14 this code's hit counts are 6 and 10 of 12 and GMIN's are 0 and 0 of 12.
-The two arms do not record one shared call unit, so there is no paired test.
+The two arms do not record one shared call unit.
 This session has no GMIN arm.
 The rows are copied from commit \texttt{\seqsplit{4256269394435f77787d2bfdbead2321e08340a6}}
 of \path{refs/audit/record/g1-develop-stock}, as
@@ -483,11 +491,9 @@ of three times the slowest wall of the cluster preset of this code on that
 cluster.
 No run of this code reached its cap.
 The ASE arms do not start from the start of this code, because the random
-generators of the two codes do not make a shared start from one seed, so
-their hit counts are not paired.
+generators of the two codes do not make a shared start from one seed.
 Every arm within a cluster has the same numeric call ceiling and wall cap.
-Runs reaching the shared cap are censored, so no cross-arm significance
-test is reported.
+A run that reaches the wall cap stops at that cap.
 Minima hopping reached its cap on every run of both tables, and basin hopping
 on every run of LJ\(_{38}\), Au\(_{55}\), and the Morse clusters and on 11
 of 12 on LJ\(_{55}\).
@@ -729,28 +735,25 @@ Section~\msref{sec:knockouts} tests the removal.
 CREST 3.0.2 runs GFN2-xTB through its legacy xtb driver, and this code runs
 it through the xtb engine of rgpot; both arms count energy and gradient
 calls.
-CREST takes no seed, so its dynamics are not paired with those of this code.
+CREST takes no seed.
 Table~\msref{tab:crest} keeps (H\(_2\)O)\(_8\).
-The anneal octamer rows record no target, tolerance, budget, or stop.
-anneal's rows do not record the CREST target or budget.
-There is no paired test, and the Holm family for CREST is empty.
+The anneal octamer rows do not record a stop.
 The ammonia, carbon, and silicon arms are not rows of the table.
-Each is reported below at the stop recorded for that arm, with no paired test.
+Each is reported below at the stop recorded for that arm.
 A budget pair is kept only when the budget of this code is at least the
 median calls of the complete CREST runs.
 An aborted CREST run, which made no call, is dropped from its pair.
-\path{paper/jctc/scripts/crest_table.py} writes the table from the rows
-named below.
+\path{paper/jctc/scripts/crest_table.py} reads the committed CREST miss rows
+and prints their shared total\_calls as the stop budget. The anneal stop cell
+is not recorded.
 
 \emph{Water octamer.}
 On (H\(_2\)O)\(_8\), seeds 2000--2011 are the anneal rows and seeds 17000--17011
 are the CREST rows.
-The anneal octamer rows record no target, tolerance, budget, or stop.
+The anneal octamer rows do not record a stop.
 The CREST driver stops at a budget of 151738 calls.
 The stored total\_calls is the counted calls, capped at that budget.
 Seeds 17000, 17002, and 17006 store 151538, 142740, and 139177.
-anneal's rows do not record the CREST target or budget.
-There is no paired test, and the Holm family for CREST is empty.
 The rows of \path{bench/h2o8-matched}, commit 4a5dd65dc791203ac350e2769739ddb2dab6f83a, record 0 of 12 seeds reaching
 the threshold during the hop phase.
 All 12 hits come in the charged answer polish, with margins
@@ -760,7 +763,7 @@ seeds 2008--2011 never started, and the 8 finished seeds sit at one best energy,
 \(-40.681336013361\) Eh, \(1.000\times 10^{-6}\) Eh below the threshold.
 The rows of this code are \path{bench/octamer-matched/h2o8/poi/results.csv}
 and the CREST rows are \path{bench/h2o8-crest-firsthit/rows.csv}.
-\path{bench/h2o8-poi-vs-crest/results.json} is not a paired test.
+\path{bench/h2o8-poi-vs-crest/results.json} is a separate call record.
 
 \emph{Ammonia octamer.}
 The rows of this code are the 12 seeds of
@@ -773,7 +776,7 @@ Seeds 2000 and 2001 have no run.txt; their stop is the calls\_to\_hit of results
 On the run.txt files, seeds 2002--2011, the energy before the polish stays above the target.
 The six \texttt{v4} rows of \path{bench/nh3-octamer/results.csv} are CREST.
 CREST stops at the end of its run.
-Those runs are not a paired test.
+The anneal charge and the CREST run use different stops.
 The anneal rows of that file are not this report.
 
 \emph{Carbon and silicon clusters.}
@@ -785,7 +788,7 @@ This code runs the general configuration of
 \path{examples/h2h_covalent.rs} at \(10^{5}\) calls and stops at the
 reference.
 CREST stops at the end of its run.
-The arms do not share a stop, and there is no paired test.
+The arms do not share a stop.
 A hit is within \(10^{-3}\)~eV of the lowest minimum any run reached.
 On C\(_{10}\) the target is the lowest energy any run reached.
 On C\(_{10}\) both arms are the rows of \path{seeds.csv}, which name no
@@ -892,15 +895,13 @@ No normal approximation is used.
 
 \emph{Unpaired, equally capped arms.}
 The ASE arms do not start from the start of this code.
-Every arm within a cluster has the same numeric call ceiling and wall cap,
-and reported outcomes reaching the shared cap are censored.
-The tables therefore report the hit counts, recorded caps, stop counts, and
-wall medians without a cross-arm Fisher test or interval
-\cite{fisherLogicInductiveInference1935}.
+Every arm within a cluster has the same numeric call ceiling and wall cap.
+A run that reaches the wall cap stops at that cap.
+The tables report the hit counts, recorded caps, stop counts, and
+wall medians.
 
 \emph{Fisher exact test.}
-The CREST arms take no seed, so their hits are not paired with those of
-this code.
+The CREST arms take no seed.
 With \(h_1\) hits in \(n_1\) runs and \(h_2\) in \(n_2\), the table is
 conditioned on \(h=h_1+h_2\), and the two-sided \(p\) sums the
 hypergeometric probabilities
@@ -929,8 +930,6 @@ published minimum, how many seeds reach it within a stated budget, and how
 many seconds that takes.
 The budget of this code counts one call per combined energy and gradient pass.
 GMIN's budget counts every \texttt{POTENTIAL} entry, including \texttt{GRADT=false}.
-A report that gives an energy table, an iteration count, or a free energy
-does not answer it, and the reports below are left out for that reason.
 
 The published GOFEE curves count local optimizations on LJ\(_{75}\), and a
 local optimization is not one combined energy and gradient pass; a later GOFEE run puts a

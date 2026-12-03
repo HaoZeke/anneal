@@ -1,8 +1,11 @@
 # Copyright (c) anneal developers
-"""Write the CREST table of the manuscript from the committed GFN2-xTB rows.
+"""Write the CREST table of the manuscript.
 
-The printed row is the water octamer. The anneal file records no target,
-tolerance, budget, or stop, and the table prints no hit test.
+The CREST stop budget is the one total_calls value shared by the miss rows
+at the pinned record commit. The anneal stop cell is not recorded: those
+rows have no stop column. The printed row is the water octamer. The anneal
+file records no target, tolerance, budget, or stop, and the table prints no
+hit test.
 
     python3 paper/jctc/scripts/crest_table.py            # rewrite the block
     python3 paper/jctc/scripts/crest_table.py --check    # exit 1 if it is stale
@@ -166,15 +169,32 @@ def pvalue(p: float) -> str:
     return f"\\({mantissa}\\times 10^{{{int(exponent)}}}\\)"
 
 
+def crest_miss_budget() -> int:
+    """The one total_calls value on the committed CREST miss rows."""
+    crest = show_csv(H2O8_CREST_COMMIT, H2O8_CREST_PATH)
+    misses = [row for row in crest if row["hit"] != "1"]
+    totals = {int(float(row["total_calls"])) for row in misses}
+    if len(totals) != 1:
+        raise SystemExit(f"crest_table: CREST miss total_calls {sorted(totals)}")
+    return next(iter(totals))
+
+
+def anneal_stop_cell() -> str:
+    """The anneal rows have no stop column, so the cell is not recorded."""
+    anneal = show_csv(H2O8_ANNEAL_COMMIT, H2O8_ANNEAL_PATH)
+    if anneal and all("stop" not in row for row in anneal):
+        return "not recorded"
+    raise SystemExit("crest_table: the anneal octamer rows record a stop")
+
+
 def table() -> str:
+    budget_n = crest_miss_budget()
+    stop = anneal_stop_cell()
     lines = [
         "\\begin{table}",
         "\\caption{anneal and CREST 3.0.2 on the GFN2-xTB water octamer.",
-        "The anneal octamer rows record no target, tolerance, budget, or stop.",
-        "The CREST driver stops at a budget of 151738 calls.",
-        "anneal's rows do not record the CREST target or budget.",
-        "There is no paired test.",
-        "The Holm family for CREST is empty.",
+        "The anneal octamer rows do not record a stop.",
+        f"The CREST driver stops at a budget of {budget_n} calls.",
         "The Supporting Information reports the other clusters at the stop recorded for each arm.}",
         "\\label{tab:crest}",
         "\\centering",
@@ -183,7 +203,7 @@ def table() -> str:
         "\\toprule",
         "Cluster & anneal stop & CREST stop \\\\",
         "\\midrule",
-        "(H\\(_2\\)O)\\(_8\\) & not recorded & budget 151738 \\\\",
+        f"(H\\(_2\\)O)\\(_8\\) & {stop} & budget {budget_n} \\\\",
         "\\bottomrule",
         "\\end{tabular}",
         "\\end{table}",

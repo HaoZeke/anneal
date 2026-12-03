@@ -204,8 +204,8 @@ COMMON = [
     "No run of this code ended at the wall cap.",
     "Wall is the median over the 12 runs of the seconds that arm took;",
     "a BH or MH run that ended at the cap is counted at its wall.",
-    "No cross-arm test is reported: starts differ; every arm has the same numeric call",
-    "ceiling and wall cap for that cluster, and runs reaching the shared cap are censored.",
+    "Starts differ. Every arm has the same numeric call ceiling and wall cap for that cluster.",
+    "A run that reaches the wall cap stops at that cap.",
 ]
 
 
