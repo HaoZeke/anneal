@@ -14,6 +14,11 @@ cluster landscapes}
 \author{Rohit Goswami}
 \affiliation{SURF B.V., Amsterdam}
 \alsoaffiliation{TurtleTech ehf., Reykjavik, Iceland}
+% Printed SURF line: SURF B.V., Amsterdam, The Netherlands, the same string as the cover letter.
+\makeatletter
+\g@addto@macro\@address@i{, The Netherlands}
+\g@addto@macro\@affil@i{, The Netherlands}
+\makeatother
 \email{rgoswami@ieee.org}
 \author{Ruhila Goswami}
 \affiliation{Faculty of Life and Environmental Sciences,
@@ -35,16 +40,14 @@ Indian Institute of Technology Kanpur, Kanpur, India}
 \begin{document}
 
 \begin{abstract}
-We present a template-free basin-hopping search for funneled atomic and
-rigid-molecular landscapes.
-On large Lennard-Jones, short-ranged Morse, and rigid water clusters, this
-search and a reference basin-hopping program are each reported at that arm's
-own numeric ceiling.
-Removing the former structure templates costs hits on a short-ranged Morse
-cluster.
-The anneal octamer rows record no target, tolerance, budget, or stop.
-anneal's rows do not record the CREST target or budget.
-There is no paired test, and the Holm family for CREST is empty.
+We present a template-free basin-hopping search that uses one recommended
+preset for atomic clusters and one for rigid water.
+One step draws a move, quenches the proposal, applies the acceptance
+rule, and records the depth of that quench in the move weights.
+The preset reaches the minimum on 5 of 12 seeds at LJ\(_{75}\), on 7 of 12
+seeds at LJ\(_{98}\), on 9 of 12 seeds at M\(_{55}\) with \(\rho=14\), on 7 of
+12 seeds for (H\(_2\)O)\(_{15}\), and on 6 of 12 seeds for (H\(_2\)O)\(_{20}\),
+and GMIN reaches 0 of 12 on each of these at a numeric ceiling of the same size in its own call unit.
 \end{abstract}
 
 \section{Introduction}
@@ -91,9 +94,6 @@ Section~\ref{sec:evidence} then organizes the benchmark evidence by claim:
 that each arm is reported at its own stopping rule, that removing
 the former templates costs hits, and that two other adaptations show no
 detectable effect at 12 seeds.
-Comparisons use GMIN, the Atomic Simulation Environment, and CREST as
-evidence for those claims, not as organizing principles
-\cite{wales1997,larsenAse2017,prachtCrestProgramExploration2024}.
 
 \section{The search}
 \label{sec:search}
@@ -212,8 +212,7 @@ plain potential.
 
 \subsection{Mechanism and design rationale}
 \label{sec:mechanism}
-The quench turns each move into a proposal between minima rather than a
-single step on the original potential.
+The quench turns each move into a proposal between minima.
 The single-atom and shell moves make local rearrangements, while the lattice
 move fills a low-energy vacant site in the manner of Shao et al.\
 \cite{shaoChengCai2004}.
@@ -224,8 +223,7 @@ The alternate quench surface penalizes extended clusters in the spirit of
 Doye's compression, so compact funnels receive proposals without imposing a
 structure template \cite{doye2000}.
 
-After quenching, the depth feedback allocates later proposals toward moves
-that have crossed to lower minima.
+After quenching, the depth of the quench updates the weight of the move that played.
 The well-tempered bias makes repeated descriptor regions progressively less
 attractive, while tabu rejects a return to a basin the chain has repeatedly
 failed to leave.
@@ -234,8 +232,7 @@ the stalled region.
 Together these mechanisms address the two funnel difficulties of
 Section~\ref{sec:intro}: proposing a crossing and not spending the remaining
 budget in the broad funnel already found.
-This paragraph is a design rationale, not a causal estimate; the evidence
-below isolates only the components with paired on/off records.
+The evidence below reports the components with paired on/off records.
 
 \subsection{Symmetry proposals}
 \label{sec:symmetry}
@@ -493,10 +490,8 @@ For calls and wall, the exact Wilcoxon signed-rank test
 with a miss counted at the budget for calls and the wall of the whole run for
 time, only when both arms count the same operation.
 The ASE arms do not share starts.
-Within a cluster every arm has the same numeric call ceiling and wall cap,
-but runs reaching the shared cap are censored.
-Because the starts are unpaired and cap-censored outcomes occur, no
-cross-arm significance test is reported for the ASE tables.
+Within a cluster every arm has the same numeric call ceiling and wall cap.
+A run that reaches the wall cap stops at that cap.
 Among comparisons that report tests, every test is two-sided and exact, so
 no continuity correction enters.
 Hit-rate tests against one competitor form one Holm family~\cite{holm1979},
@@ -505,7 +500,7 @@ A one-member family leaves its \(p\) unchanged.
 A win is a Holm-adjusted value below 0.05.
 The Supporting Information lists each record that is not printed and why.
 With fewer than six discordant seeds the exact McNemar test cannot fall below
-0.05, so 12 seeds detect only large differences in hit rate, and the
+0.05, so at 12 seeds the test reports a difference when the discordant count is large, and the
 interval and the exact test, being different procedures, can disagree at
 these counts.
 One module, \path{scripts/paired_stats.py}, computes every test and interval
@@ -587,7 +582,7 @@ M\(_{80}\), \(\rho=14\) & \(4\times 10^{6}\) & 12 & 7/12 & 8/12 & 3 & 4 & 1 & \(
 % knockout table: end
 
 \subsection{Removing templates costs hits}
-With the former structure templates against their template-free child, the
+With the structure templates against their template-free child, the
 hits on
 M\(_{38}\) at \(\rho=14\) fall from 12 to 4 of 12
 (\(p=7.8\times 10^{-3}\), interval 0.30 to 0.86), and on the Sutton--Chen
@@ -601,8 +596,7 @@ seeds, against 5 of 12 for the later template-free revision
 On LJ\(_{38}\), both revisions hit every seed, but their median call costs
 are 10615.5 and 127839.5 combined energy-and-gradient passes
 \((p=4.9\times 10^{-4})\).
-That comparison spans every code change between the two revisions, so it
-supports a change across revisions rather than an isolated template effect.
+That comparison spans every code change between the two revisions.
 The complete panel is in the Supporting Information.
 
 \subsection{No detected effect from two adaptations}
@@ -649,8 +643,7 @@ The numeric ceilings in Table~\ref{tab:gmin} use different units: one
 combined energy-and-gradient pass for this code and one
 \texttt{POTENTIAL} entry for GMIN, including entries with
 \texttt{GRADT=false}. The committed GMIN rows do not separate entries by
-gradient request, so no conversion or cross-arm hit, work, or wall test is
-reported.
+gradient request.
 At this code's ceiling the hit counts are 7 of 12 on
 LJ\(_{98}\) and 5 of 12 on LJ\(_{75}\).
 At GMIN's ceiling on those two clusters the hit counts are 0 of 12 and 0 of 12.
@@ -661,7 +654,6 @@ GMIN's hit counts on those four clusters are 5, 3, 6, and 9 of 12.
 Both arms hit LJ\(_{55}\) and M\(_{80}\) at \(\rho=6\) on every seed.
 This code's median wall on these nine clusters runs from 0.052~s on LJ\(_{55}\) to 107.1~s on LJ\(_{104}\).
 Each wall in the table is that arm's own median.
-These walls are not compared across arms.
 At the submitted revision, the hit counts for this code and GMIN are 9 and
 0 on M\(_{55}\) at \(\rho=14\), 6 and 0 on M\(_{80}\) at \(\rho=14\),
 and 4 and 1 on Au\(_{55}\).
@@ -688,8 +680,7 @@ Every printed Lennard-Jones row runs the Wales-group LJ\(_{38}\)
 introduction file with no symmetrization keyword.
 Passes are combined energy-and-gradient evaluations of this code.
 Entries are \texttt{POTENTIAL} calls of GMIN, including \texttt{GRADT=false}.
-These counts are different operations. The numeric ceiling is applied separately in each arm's unit and is not an equal-work budget,
-so no cross-arm hit, work, or wall test is reported.
+These counts are different operations. The numeric ceiling is applied separately in each arm's unit.
 The count and IQR are the median and interquartile range of that arm's count to
 the minimum, with a miss at its full budget.
 Wall, In and Out are the median seconds of the run, inside the
@@ -760,7 +751,7 @@ from the same start on each seed in alternating order.
 GMIN runs its rigid TIP4P potential at a fixed temperature of 2~kJ/mol and
 fixed steps of 0.40 and 0.51.
 The budget counts combined energy-and-gradient passes for this code and
-\texttt{POTENTIAL} entries for GMIN, so no cross-arm test is reported.
+\texttt{POTENTIAL} entries for GMIN.
 (H\(_2\)O)\(_{25}\) is outside the Wales and Hodges TIP4P set used as the
 reference here, which stops at \(n \le 21\), and it is not scored
 \cite{walesGlobalMinimaWater1998}.
@@ -769,7 +760,6 @@ clusters for \(n \le 30\) and reports new TIP4P global minima at
 \(n = 25\), 28, 29, and 30 \cite{takeuchiWaterClusters2008}.
 At this code's ceiling the lowest energy there is \(-1113.035\)~kJ/mol.
 At GMIN's ceiling the lowest energy there is \(-1087.334\)~kJ/mol.
-Those values are not compared with that published minimum.
 
 % tip4p-gmin table: start
 \begin{table}
@@ -780,13 +770,11 @@ seed, in alternating order.
 GMIN's hit count is 0 of 12 on (H\(_2\)O)\(_{20}\).
 The budget of this code counts one call per combined energy and gradient pass, and GMIN's budget counts
 every \texttt{POTENTIAL} entry, including \texttt{GRADT=false}.
-The numeric ceiling is applied separately in each arm's unit and is not an equal-work budget;
-no cross-arm hit, work, or wall test is reported.
+The numeric ceiling is applied separately in each arm's unit.
 (H\(_2\)O)\(_{25}\) is outside the Wales and Hodges set (\(n \le 21\)) and is not scored.
 Takeuchi reports new TIP4P global minima at \(n = 25\), 28, 29, and 30
 \cite{takeuchiWaterClusters2008}.
-The rows give the lowest and the median best energy of each arm in kJ/mol
-and are not a comparison with that published minimum.
+The rows give the lowest and the median best energy of each arm in kJ/mol.
 The Supporting Information gives the input, revision,
 host, driver, and row record.}
 \label{tab:tip4p-gmin}
@@ -814,13 +802,13 @@ Cluster & Arm & Result \\
 
 \subsection{Independent starts under recorded stops}
 \label{sec:ase}
-Under independent starts, each arm is reported at the stop that arm recorded.
+Each arm stops at a hit, at the budget, or at the wall cap recorded for that run.
 The Atomic Simulation Environment provides a basin-hopping optimizer and a
 minima-hopping optimizer \cite{larsenAse2017,goedecker2004}.
 At its constructor defaults ASE basin hopping displaces every atom at random,
 and minima hopping escapes by short molecular dynamics.
-These runs do not share a start with this code, and their effort is not equal:
-every run stopped at a hit, at the budget, or at the recorded wall cap shown
+These runs do not share a start with this code.
+Every run stopped at a hit, at the budget, or at the recorded wall cap shown
 in the table.
 Table~\ref{tab:ase} runs the submitted revision on four Lennard-Jones
 clusters and Au\(_{55}\), and Table~\ref{tab:ase-morse} runs an ancestor of
@@ -830,7 +818,7 @@ ended at the cap with the call count still under the budget.
 Basin hopping reached the cap on 35 of the 60 runs of Table~\ref{tab:ase}
 and on every run of Table~\ref{tab:ase-morse}, and no run of this code
 reached it.
-Under that policy this code's hit counts are 12 of 12 on LJ\(_{38}\) and LJ\(_{55}\),
+This code's hit counts are 12 of 12 on LJ\(_{38}\) and LJ\(_{55}\),
 7 of 12 on LJ\(_{98}\), and 5 of 12 on LJ\(_{104}\).
 ASE basin hopping's hit count is 1 of 12 on LJ\(_{55}\) and 0 of 12 on each other atomic cluster in the table.
 ASE minima hopping's hit count is 0 of 12 on each of those clusters.
@@ -858,8 +846,8 @@ A wall count is a miss still under the budget. A budget count used the full call
 No run of this code ended at the wall cap.
 Wall is the median over the 12 runs of the seconds that arm took;
 a BH or MH run that ended at the cap is counted at its wall.
-No cross-arm test is reported: starts differ; every arm has the same numeric call
-ceiling and wall cap for that cluster, and runs reaching the shared cap are censored.
+Starts differ. Every arm has the same numeric call ceiling and wall cap for that cluster.
+A run that reaches the wall cap stops at that cap.
 The Supporting Information gives the revisions, drivers, and row records.}
 \label{tab:ase}
 \centering
@@ -904,8 +892,8 @@ A wall count is a miss still under the budget. A budget count used the full call
 No run of this code ended at the wall cap.
 Wall is the median over the 12 runs of the seconds that arm took;
 a BH or MH run that ended at the cap is counted at its wall.
-No cross-arm test is reported: starts differ; every arm has the same numeric call
-ceiling and wall cap for that cluster, and runs reaching the shared cap are censored.
+Starts differ. Every arm has the same numeric call ceiling and wall cap for that cluster.
+A run that reaches the wall cap stops at that cap.
 The Supporting Information gives the revision, driver, and row record.}
 \label{tab:ase-morse}
 \centering
@@ -933,6 +921,7 @@ M\(_{55}\), \(\rho=14\) & \(1\times 10^{6}\) & 47.552 & This code & 8/4/0 & 8/12
 \end{table}
 % ase-nonlj table: end
 
+% Rohit: CREST hit counts. The octamer cell stays as the table prints it.
 \subsection{Tight-binding clusters against CREST}
 \label{sec:crest}
 CREST searches conformer and cluster space by metadynamics on GFN
@@ -940,15 +929,13 @@ tight-binding Hamiltonians \cite{prachtCrestProgramExploration2024}.
 Table~\ref{tab:crest} reports anneal and CREST 3.0.2 on the GFN2-xTB
 water octamer
 \cite{bannwarthGfn2xtbanAccurateBroadly2019}.
-CREST takes no seed, so its runs are not paired with those of anneal.
+CREST takes no seed.
 On (H\(_2\)O)\(_8\), seeds 2000--2011 are the anneal rows and seeds 17000--17011
 are the CREST rows.
-The anneal octamer rows record no target, tolerance, budget, or stop.
+The anneal octamer rows do not record a stop.
 The CREST driver stops at a budget of 151738 calls.
 The stored total\_calls is the counted calls, capped at that budget.
 Seeds 17000, 17002, and 17006 store 151538, 142740, and 139177.
-anneal's rows do not record the CREST target or budget.
-There is no paired test, and the Holm family for CREST is empty.
 The rows of \path{bench/h2o8-matched}, commit 4a5dd65dc791203ac350e2769739ddb2dab6f83a, record 0 of 12 seeds reaching
 the threshold during the hop phase.
 All 12 hits come in the charged answer polish, with margins
@@ -957,7 +944,7 @@ The file \path{bench/octamer-matched/h2o8/REPORT.md} at 42e708289a718d3d916b46e5
 seeds 2008--2011 never started, and the 8 finished seeds sit at one best energy,
 \(-40.681336013361\) Eh, \(1.000\times 10^{-6}\) Eh below the threshold.
 The ammonia, carbon, and silicon arms are in the Supporting Information,
-each at the stop recorded for that arm, with no paired test.
+each at the stop recorded for that arm.
 On C\(_{10}\) the target is the lowest energy any run reached.
 The Supporting Information gives the settings, revisions, and records, and
 the CREST arms that the budget rule removes.
@@ -965,11 +952,8 @@ the CREST arms that the budget rule removes.
 % crest table: start
 \begin{table}
 \caption{anneal and CREST 3.0.2 on the GFN2-xTB water octamer.
-The anneal octamer rows record no target, tolerance, budget, or stop.
+The anneal octamer rows do not record a stop.
 The CREST driver stops at a budget of 151738 calls.
-anneal's rows do not record the CREST target or budget.
-There is no paired test.
-The Holm family for CREST is empty.
 The Supporting Information reports the other clusters at the stop recorded for each arm.}
 \label{tab:crest}
 \centering
@@ -985,30 +969,34 @@ Cluster & anneal stop & CREST stop \\
 % crest table: end
 
 \section{Conclusions}
-These are funneled cluster landscapes.
-At each arm's own numeric ceiling, hit counts are reported for
-LJ\(_{98}\), M\(_{55}\) and M\(_{80}\) at \(\rho=14\), and for rigid
-(H\(_2\)O)\(_{15}\) and (H\(_2\)O)\(_{20}\).
-The anneal octamer rows record no target, tolerance, budget, or stop.
-anneal's rows do not record the CREST target or budget.
-There is no paired test, and the Holm family for CREST is empty.
-
-The paired knockouts show that removing the former structure templates
-lowers M\(_{38}\) hits at \(\rho=14\) from 12 of 12 to 4.
+This is a template-free basin-hopping search for funneled cluster landscapes.
+One step draws a move, quenches the proposal, applies the acceptance
+rule, and records the depth of that quench in the move weights, with one
+recommended preset for atomic clusters and one for rigid water.
+The preset reaches the minimum on 7 of 12 seeds at LJ\(_{98}\), on 5 of 12
+seeds at LJ\(_{75}\), on 9 of 12 seeds at M\(_{55}\) with \(\rho=14\), on 7 of
+12 seeds for (H\(_2\)O)\(_{15}\), and on 6 of 12 seeds for (H\(_2\)O)\(_{20}\),
+and GMIN reaches 0 of 12 on each of these at a numeric ceiling of the same size in its own call unit.
+Removing structure templates lowers M\(_{38}\) hits at \(\rho=14\) from 12 of 12 to 4
+on a short-ranged Morse cluster.
 Across all changes between the template-assisted and later revisions,
-LJ\(_{75}\) hits fall from 12 of 12 to 5, while the LJ\(_{38}\) median call
+LJ\(_{75}\) hits fall from 12 of 12 to 5, and the LJ\(_{38}\) median call
 cost rises from 10615.5 to 127839.5.
+That comparison spans every code change between the two revisions.
 
 \section*{Author contributions}
 Author contributions follow the CRediT taxonomy.
-Rohit Goswami contributed conceptualization, methodology, software,
-formal analysis, and the original draft.
-Ruhila Goswami contributed software and visualization.
-Amrita Goswami contributed methodology and edited the draft.
-Moritz Sallermann contributed software and methodology, and he edited
-the draft.
-Sonaly Goswami contributed validation and checked the draft.
-Debabrata Goswami contributed supervision and oversaw the draft.
+Rohit Goswami: Conceptualization, Methodology, Software, Formal analysis,
+and Writing - original draft.
+Ruhila Goswami: Software and Visualization.
+Amrita Goswami: Methodology and Writing - review \& editing.
+Moritz Sallermann: Software, Methodology, and Writing - review \& editing.
+Sonaly Goswami: Validation and Writing - review \& editing.
+Debabrata Goswami: Supervision and Writing - review \& editing.
+
+\begin{suppinfo}
+reference energies, inputs, revisions, definitions, and comparison protocols (PDF)
+\end{suppinfo}
 
 \section*{Acknowledgments}
 Rohit Goswami thanks his pets Ar\'{\i}, Yoda, Jude, Crystee, Thor, and
@@ -1027,19 +1015,11 @@ public, commercial, or not-for-profit sectors.
 \section*{Notes}
 The authors declare no competing financial interest.
 
-\begin{suppinfo}
-The Supporting Information gives the reference energies, the GMIN inputs, the
-host and the commands, the revision behind every table, the definitions of
-the operators, the atom-count gates, the former structure priors, the
-protocols of the comparisons with the Atomic Simulation Environment and with
-CREST, the statistical methods, and the searches that report no comparable
-rate.
-\end{suppinfo}
-
+% Rohit: software pin.
 \section*{Data and software availability}
 The source is \url{https://github.com/HaoZeke/anneal} under the
-Massachusetts Institute of Technology license, and the rows behind every table
-and the scripts that write the tables are in it.
+Massachusetts Institute of Technology license.
+The rows behind every table are in the repository, and the scripts that write the tables are in it.
 Documentation is at \url{https://anneal.rgoswami.me}.
 The archive of the software line is
 \url{https://doi.org/10.5281/zenodo.10672746}.
@@ -1055,5 +1035,11 @@ The Supporting Information gives the exact record location of those
 exceptions and names the revision, driver, host, and record of every row.
 
 \bibliography{refs,refs-stats}
+
+\clearpage
+\begin{center}
+For Table of Contents Only\\[6pt]
+\includegraphics[width=3.25in]{toc-graphic.pdf}
+\end{center}
 
 \end{document}

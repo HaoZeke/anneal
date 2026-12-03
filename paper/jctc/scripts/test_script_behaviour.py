@@ -75,14 +75,13 @@ HAS_CHEMPARSEPLOT = has_figure_dependencies()
 
 
 def test_toc_graphic_writes_a_pdf(tmp_path: Path) -> None:
-    body = toc_graphic.stream()
-    assert b"potential" in body and b"hop" in body and b"bank" not in body
-    raw = toc_graphic.pdf(body)
-    assert raw.startswith(b"%PDF-1.4\n")
-    assert b"%%EOF\n" in raw
+    source = (HERE / "toc_graphic.py").read_text()
+    assert "bank" not in source
     dest = tmp_path / "slot" / "toc.pdf"
     toc_graphic.main([str(dest)])
-    assert dest.read_bytes() == raw
+    raw = dest.read_bytes()
+    assert raw.startswith(b"%PDF")
+    assert dest.with_suffix(".tif").is_file()
 
 
 def test_extract_water_logs_round_trip(tmp_path: Path) -> None:

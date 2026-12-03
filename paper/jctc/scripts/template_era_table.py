@@ -134,7 +134,7 @@ def table() -> str:
             "with a miss charged at the budget.",
             "\\(p_\\mathrm{M}\\), \\(\\Delta\\) and \\(p_\\mathrm{calls}\\) compare the later revision",
             "less \\texttt{c2de652d}, using the tests defined in the main text.",
-            "The comparison spans every change between the revisions, not the templates alone.",
+            "The comparison spans every change between the revisions.",
             "The rows of \\texttt{c2de652d} are \\texttt{paper/jctc/data/template\\_era/rows.csv}.}",
             "\\label{tab:si-template-era}",
             "\\centering",
