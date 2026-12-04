@@ -508,14 +508,14 @@ def main(
     write_rows(seeds_path, rows)
 
     toolchain = "/usr/local/rustup/toolchains/1.88.0-x86_64-unknown-linux-gnu/bin"
-    os.environ["PATH"] = toolchain + os.pathsep + os.environ.get("PATH", "")
-    os.environ["CARGO_HOME"] = os.environ.get("CARGO_HOME", "/usr/local/cargo")
     target = work / "target"
     env = os.environ.copy()
+    env["PATH"] = toolchain + os.pathsep + env.get("PATH", "")
+    env["CARGO_HOME"] = env.get("CARGO_HOME", "/usr/local/cargo")
     env["CARGO_TARGET_DIR"] = str(target)
     env["TMPDIR"] = str(work / "rustc-tmp")
     (work / "rustc-tmp").mkdir(parents=True, exist_ok=True)
-    cargo = os.environ.get(
+    cargo = env.get(
         "CARGO",
         "/usr/local/rustup/toolchains/1.88.0-x86_64-unknown-linux-gnu/bin/cargo",
     )
