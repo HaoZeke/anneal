@@ -182,7 +182,7 @@ def crest_miss_budget() -> int:
 def anneal_stop_cell() -> str:
     """The anneal rows have no stop column, so the cell is not recorded."""
     anneal = show_csv(H2O8_ANNEAL_COMMIT, H2O8_ANNEAL_PATH)
-    if anneal and all("stop" not in row for row in anneal):
+    if anneal and not any("stop" in key.lower() for row in anneal for key in row):
         return "not recorded"
     raise SystemExit("crest_table: the anneal octamer rows record a stop")
 
