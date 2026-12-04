@@ -2720,11 +2720,13 @@ def test_au55_scale_and_morse14_h2h_regenerate_from_committed_legacy_csvs(
 def test_morse_panel_and_morse_gmin_regenerate_from_committed_legacy_csvs(
     tmp_path, monkeypatch
 ):
+    import os
     import shutil
     import socket
     import subprocess
     from gmin_pin import REVISION, TARBALL_SHA256
 
+    path_before = os.environ.get("PATH")
     morse_panel = _load_module("legacy_morse_panel", "scripts/morse_panel/run_panel.py")
     morse_gmin = _load_module("legacy_morse_gmin", "scripts/morse_gmin/run_panel.py")
 
@@ -3003,6 +3005,7 @@ def test_morse_panel_and_morse_gmin_regenerate_from_committed_legacy_csvs(
         writer.writerows(mg_rows)
     with pytest.raises(ValueError, match="gmin_build_key"):
         morse_gmin.main([*mg_base, "--overwrite-legacy"])
+    assert os.environ.get("PATH") == path_before
 
 
 def test_the_provenance_docs_describe_unrecorded_ids_and_no_host_read():
