@@ -711,7 +711,7 @@ def test_unequal_ase_limits_are_reported():
     audit = audit_mod.Audit()
     tex = audit.text(audit_mod.TEX)
     old = "same numeric call ceiling and wall cap"
-    assert tex.count(old) == 1
+    assert tex.count(old) == 3
     audit.text_cache[audit_mod.TEX] = tex.replace(old, "different call and wall limits", 1)
     audit_mod.manuscript_ase(audit)
     assert sorted(r[2] for r in audit.drifts()) == [
@@ -852,9 +852,10 @@ def test_a_placeholder_in_the_text_is_reported():
 def test_a_claim_that_the_template_era_rows_hold_is_reported():
     audit = audit_mod.Audit()
     si = audit.text(audit_mod.SI)
-    old = "The comparison spans every change between the revisions, not the templates\nalone."
-    assert si.count(old) == 1
-    audit.text_cache[audit_mod.SI] = si.replace(old, old + "\nThe later code reproduces the template-assisted rows.")
+    old = "The comparison spans every change between the revisions."
+    assert si.count(old) == 2
+    audit.text_cache[audit_mod.SI] = si.replace(
+        old, old + "\nThe later code reproduces the template-assisted rows.", 1)
     audit_mod.template_era(audit)
     assert [(r[1], r[2]) for r in audit.drifts()] == [
         (audit_mod.SI, "no sentence says the later code matches the template-assisted rows")]
@@ -1015,13 +1016,13 @@ def test_a_drifted_gmin_panel_summary_cell_is_reported():
 def test_a_cross_arm_work_p_value_in_the_gmin_table_is_reported():
     audit = audit_mod.Audit()
     tex = audit.text(audit_mod.TEX)
-    old = "no cross-arm hit, work, or wall test is reported."
+    old = "The numeric ceiling is applied separately in each arm's unit."
     assert tex.count(old) == 2
     start, rest = tex.split("% gmin-panel table: start", 1)
     table, end = rest.split("% gmin-panel table: end", 1)
     audit.text_cache[audit_mod.TEX] = (
         start + "% gmin-panel table: start"
-        + table.replace(old, "\\(p_\\mathrm{calls}=0.021\\). " + old, 1)
+        + table.replace(old, old + " \\(p_\\mathrm{calls}=0.021\\).", 1)
         + "% gmin-panel table: end" + end)
     audit_mod.manuscript_gmin(audit)
     assert [r[2] for r in audit.drifts()] == ["tab:gmin reports no cross-arm tests"]
@@ -1358,7 +1359,7 @@ def test_a_fisher_test_in_the_gmin_section_is_reported():
 def test_a_tip4p_cross_arm_interval_is_reported():
     audit = audit_mod.Audit()
     tex = audit.text(audit_mod.TEX)
-    old = "no cross-arm hit, work, or wall test is reported."
+    old = "The numeric ceiling is applied separately in each arm's unit."
     assert tex.count(old) == 2
     start, rest = tex.split("% tip4p-gmin table: start", 1)
     audit.text_cache[audit_mod.TEX] = start + "% tip4p-gmin table: start" + rest.replace(
