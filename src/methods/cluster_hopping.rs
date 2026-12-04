@@ -128,12 +128,7 @@ pub use moves::*;
 #[cfg(test)]
 use preset::LennardJonesPreset;
 
-/// Work ledger: every objective or gradient evaluation is charged.
-///
-/// A relaxation inside a move spends the same budget as a proposal does, which
-/// is the accounting that makes methods with different internal structure
-/// comparable. Published cluster success rates are quoted per hopping step,
-/// with the relaxation inside each step uncounted.
+/// Outcome of one recorded relaxation boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuenchStatus {
     /// The relaxation ended at a freshly checked minimum.
@@ -879,6 +874,20 @@ impl ChargeSplit {
 }
 
 /// Charged objective-work ledger with optional per-relaxation evidence.
+///
+/// One charge is one oracle evaluation. An energy and its gradient returned
+/// together are one charge. [`Ledger::spent`] equals the counter total after
+/// every charge, and [`Ledger::charge`] asserts that identity. A finished
+/// search reports an error when any charge is unnamed, so `spent` then equals
+/// the named counters. [`Ledger::absorb_charges`] keeps the child's named
+/// split when the parent pays the whole child total. A shorter payment clips
+/// the extra, unnamed first, then probe, reoccupy, lattice, settle, quench,
+/// closure, check, full and screen.
+///
+/// A relaxation inside a move spends the same budget as a proposal does, which
+/// is the accounting that makes methods with different internal structure
+/// comparable. Published cluster success rates are quoted per hopping step,
+/// with the relaxation inside each step uncounted.
 pub struct Ledger {
     /// Visible budget, and the calls [`TailHold`] guards hide.
     account: Arc<TailAccount>,

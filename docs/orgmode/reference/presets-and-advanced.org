@@ -299,7 +299,14 @@ These stay off there, and off on every stock preset.
   times, and returns to the preset on a new lowest minimum.
   The proposal step stays put.
 - =branch_on_stall= :: spends a stalled stretch on fresh random descents.
-  Off, the chain is unchanged.
+  Each branch has its own slice of the remaining ledger and its calls are
+  settled back into the main ledger. The slice keeps its named split when
+  the parent pays the whole slice total. A shorter payment clips the extra,
+  unnamed first, then probe, reoccupy, lattice, settle, quench, closure,
+  check, full and screen.
+  The result ledger reports the number run as =branch_draws= and their
+  charged evaluations as =branch_spent=.
+  Off, the chain is unchanged and both counters are zero.
 - =call_floor= :: a pair at or below this distance is opened before a
   relaxation, and a zero-step read inside it is refused uncharged.
   Unset on every stock preset.

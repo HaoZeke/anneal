@@ -17,9 +17,21 @@ See [[file:../explanation/algebra.org][algebra]].
 - maximum a posteriori (MAP) :: Maximum a posteriori (the point estimate returned by the Bayesian pilot).
 - Thompson sampling :: Draw from each arm's posterior and pick the max (used by the mixer on the per-chain Beta posteriors).
 - BAB (B-A-B) propagator :: The B-A-B splitting integrator used by the generalized =Langevin= equation (GLE) move.
-- charged work :: Objective and gradient evaluations recorded in a monotone
-per-replica ledger.  Aggregate ensemble work is the sum of unique replica
-charges, independent of how many processor elements execute them concurrently.
+- charged work :: Oracle evaluations recorded in a monotone per-replica
+ledger.  One charge is one oracle evaluation.  An energy and a gradient
+returned together are one charge, and a separate energy call and a
+separate gradient call are two.  =spent= equals =screen= + =full= +
+=check= + =closure= + =quench= + =settle= + =lattice= + =reoccupy= +
+=probe= once every charge has a name.  Recording a charge asserts that
+=spent= equals the counter total, unnamed charges included.  An absorbed
+child keeps its named split when the parent pays the whole child total.
+A shorter payment clips the extra, unnamed first, then probe, reoccupy,
+lattice, settle, quench, closure, check, full and screen.  A split
+objective counts each together-return in =split_extras=, apart from the
+charged total.
+The gradient-orientation probe is charged once for each callback it runs.
+Aggregate ensemble work is the sum of unique replica charges, independent
+of how many processor elements execute them concurrently.
 - basin census :: Immutable descriptor medoids, memberships, and exact visit
 counts used for scarcity and unseen-mass estimates.  Active-catalogue eviction
 does not change the census.
