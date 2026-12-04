@@ -500,7 +500,7 @@ A one-member family leaves its \(p\) unchanged.
 A win is a Holm-adjusted value below 0.05.
 The Supporting Information lists each record that is not printed and why.
 With fewer than six discordant seeds the exact McNemar test cannot fall below
-0.05, so at 12 seeds the test reports a difference when the discordant count is large, and the
+0.05, so at 12 seeds the test reports a difference only when at least six seeds are discordant, and the
 interval and the exact test, being different procedures, can disagree at
 these counts.
 One module, \path{scripts/paired_stats.py}, computes every test and interval
@@ -969,11 +969,8 @@ Cluster & anneal stop & CREST stop \\
 % crest table: end
 
 \section{Conclusions}
-This is a template-free basin-hopping search for funneled cluster landscapes.
-One step draws a move, quenches the proposal, applies the acceptance
-rule, and records the depth of that quench in the move weights, with one
-recommended preset for atomic clusters and one for rigid water.
-The preset reaches the minimum on 7 of 12 seeds at LJ\(_{98}\), on 5 of 12
+On funneled cluster landscapes, the recommended presets of this template-free
+search reach the minimum on 7 of 12 seeds at LJ\(_{98}\), on 5 of 12
 seeds at LJ\(_{75}\), on 9 of 12 seeds at M\(_{55}\) with \(\rho=14\), on 7 of
 12 seeds for (H\(_2\)O)\(_{15}\), and on 6 of 12 seeds for (H\(_2\)O)\(_{20}\),
 and GMIN reaches 0 of 12 on each of these at a numeric ceiling of the same size in its own call unit.
@@ -982,7 +979,6 @@ on a short-ranged Morse cluster.
 Across all changes between the template-assisted and later revisions,
 LJ\(_{75}\) hits fall from 12 of 12 to 5, and the LJ\(_{38}\) median call
 cost rises from 10615.5 to 127839.5.
-That comparison spans every code change between the two revisions.
 
 \section*{Author contributions}
 Author contributions follow the CRediT taxonomy.
@@ -1017,6 +1013,7 @@ The authors declare no competing financial interest.
 
 % Rohit: software pin.
 \section*{Data and software availability}
+\begin{sloppypar}
 The source is \url{https://github.com/HaoZeke/anneal} under the
 Massachusetts Institute of Technology license.
 The rows behind every table are in the repository, and the scripts that write the tables are in it.
@@ -1033,6 +1030,7 @@ knockouts, which ran the submitted search source plus default-off knockout
 switches, and Table~\ref{tab:crest}.
 The Supporting Information gives the exact record location of those
 exceptions and names the revision, driver, host, and record of every row.
+\end{sloppypar}
 
 \bibliography{refs,refs-stats}
 
