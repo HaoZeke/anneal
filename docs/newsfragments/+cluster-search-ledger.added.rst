@@ -2,7 +2,7 @@
 One charge is one oracle evaluation. An energy and a gradient returned together are one charge, and a separate energy call and a separate gradient call are two.
 ``spent`` equals the sum of ``screen``, ``full``, ``check``, ``closure``, ``quench``, ``settle``, ``lattice``, ``reoccupy`` and ``probe``, in a release build as well as a debug build.
 A search that finds an unnamed charge returns an error instead of aborting.
-``callbacks`` counts raw Python callbacks and ``split_extras`` counts the together-returns, each on its own. ``probe_unbacked`` is the probe charges that had no callback. ``callbacks`` plus the internal charges plus ``probe_unbacked`` equals ``spent`` plus ``split_extras``.
+``callbacks`` counts raw Python callbacks and ``split_extras`` counts the together-returns, each on its own. The orientation probe is charged once per callback it makes. ``probe_unbacked`` is the probe charges that had no callback, and an early return leaves it at zero. ``callbacks`` plus the internal charges plus ``probe_unbacked`` equals ``spent`` plus ``split_extras``.
 The dict also counts the relaxations that ``converged`` or were ``capped``, the trials the screen dropped (``screened_out``) or the return test sent home (``returned``), the fresh-start branches run (``branch_draws``), their charged evaluations (``branch_spent``), the line-search geometries refused for overlap (``overlap_rejected``) and the ``basins`` registered.
 On archive searches, ``charged`` and ``ledger.spent`` are that same charge total.
 The Python entry point accepts ``branch_on_stall=True`` to run and report the fresh-start branch path.
