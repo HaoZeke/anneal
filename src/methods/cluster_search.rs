@@ -977,10 +977,11 @@ where
                 // A start the previous relaxation already certified at or below the
                 // stop has nothing left to descend, and the descent's first call
                 // would pay again for the energy and gradient on file.
-                let plain = match &surfaces {
-                    Some(_) => diagnostic,
-                    None => !cfg.two_phase.is_some_and(|two| two.is_active()),
-                };
+                let plain = diagnostic
+                    || match &surfaces {
+                        Some(_) => false,
+                        None => !cfg.two_phase.is_some_and(|two| two.is_active()),
+                    };
                 if plain
                     && let Some(check) = prior.as_ref()
                     && largest_component(check.gradient.view()) <= opt.gtol
@@ -1007,10 +1008,17 @@ where
                 // Phase one, when configured: relax on the compacted surface and hand
                 // that minimum to the plain relaxation below. Both phases charge.
                 let compacted;
-                let surface = match surfaces.as_mut() {
-                    Some(_) if diagnostic => None,
-                    Some(portfolio) => portfolio.begin(screening),
-                    None => cfg.two_phase.filter(|two| two.is_active()),
+                let surface = if diagnostic {
+                    // A diagnostic quench is the declared, fixed kernel on the
+                    // plain surface, whether the walk's own hops run on a
+                    // learned portfolio of surfaces or on one fixed `two_phase`
+                    // transform. Either would bias what the probe measures.
+                    None
+                } else {
+                    match surfaces.as_mut() {
+                        Some(portfolio) => portfolio.begin(screening),
+                        None => cfg.two_phase.filter(|two| two.is_active()),
+                    }
                 };
                 // The last physical point the descent paid for, kept so the
                 // convergence check below does not pay for it again. A synthetic
@@ -3635,6 +3643,48 @@ mod tests {
             led.quench_boundaries().len() > walk_boundaries,
             "the same probe outside the diagnostic scope must be recorded"
         );
+    }
+
+    /// A diagnostic quench descends on the plain surface even when the
+    /// walk's own hops run on a single fixed `two_phase` transform rather
+    /// than a learned portfolio. The transform has no block clock or
+    /// credit to protect, but the probe must still see the plain kernel
+    /// its diagnostic role promises, not a compacted or shaped surface.
+    #[test]
+    fn a_diagnostic_quench_descends_on_the_plain_surface_under_a_fixed_two_phase() {
+        let n = 13;
+        let mut cfg = Config::for_cluster(n);
+        assert!(cfg.surfaces.is_empty());
+        cfg.two_phase = Some(crate::methods::two_phase::TwoPhase::relative(0.7, 1.0));
+        let mut plain_cfg = cfg.clone();
+        plain_cfg.two_phase = None;
+        let objective = PairPotential::lennard_jones(n);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(13);
+        let mut stats = RelaxStats::default();
+        let mut plain_stats = RelaxStats::default();
+        let mut relax = warm_relax(&objective, &cfg, &mut stats, 3);
+        let mut plain = warm_relax(&objective, &plain_cfg, &mut plain_stats, 3);
+        let mut led = Ledger::new(1 << 30);
+        let mut plain_led = Ledger::new(1 << 30);
+        for _ in 0..8 {
+            let start = crate::methods::cluster_hopping::random_cluster(
+                n,
+                1.2,
+                cfg.min_separation,
+                &mut rng,
+            );
+            for steps in [cfg.screen_steps, cfg.relax_steps] {
+                let before = (led.spent(), plain_led.spent());
+                let (energy, state) = {
+                    let mut scope = led.diagnostic_scope();
+                    relax(&mut scope, start.view(), steps)
+                };
+                let (plain_energy, plain_state) = plain(&mut plain_led, start.view(), steps);
+                assert_eq!(energy.to_bits(), plain_energy.to_bits());
+                assert_eq!(state, plain_state);
+                assert_eq!(led.spent() - before.0, plain_led.spent() - before.1);
+            }
+        }
     }
 
     #[test]
