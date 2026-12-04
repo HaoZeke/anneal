@@ -771,7 +771,7 @@ def test_cluster_search_reports_where_the_budget_went():
     assert out["hops"] >= split["screened_out"] + split["returned"]
 
 
-def test_an_early_gradient_probe_counts_the_unbacked_charges():
+def test_an_early_gradient_probe_charges_the_callbacks_it_made():
     import warnings
 
     def energy(x):
@@ -784,8 +784,9 @@ def test_an_early_gradient_probe_counts_the_unbacked_charges():
         warnings.simplefilter("ignore", RuntimeWarning)
         out = cluster_search(energy, gradient, 4, 8, seed=1)
     split = out["ledger"]
-    assert split["probe"] == 3
-    assert split["probe_unbacked"] == 2
+    # The first gradient callback raises. That is the only probe evaluation.
+    assert split["probe"] == 1
+    assert split["probe_unbacked"] == 0
     assert (
         split["callbacks"] + _internal_charges(split) + split["probe_unbacked"]
         == split["spent"] + split["split_extras"]

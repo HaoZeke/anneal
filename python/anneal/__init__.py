@@ -303,7 +303,8 @@ def cluster_search(
       n: number of points. The Cartesian state length is ``3 * n``. With
         ``rigid=True`` or ``water_sites``, ``n`` is the number of bodies and
         the state length is ``6 * n``.
-      budget: charged objective and gradient evaluations.
+      budget: charged oracle evaluations. A paired energy-and-gradient
+        evaluation is one unit even when Python answers it with two callbacks.
       seed: RNG seed.
       recommended: ``Config.recommended(n)`` when true, else
         ``Config.for_cluster(n)``.
@@ -418,10 +419,11 @@ def cluster_search(
     - ``quench``, ``settle``, ``lattice``, ``reoccupy``, ``probe``: the
       other named charges.
     - ``callbacks``: raw Python callbacks. ``split_extras``: evaluations
-      that returned energy and gradient together. ``probe_unbacked``:
-      probe charges that had no callback. It is two when the gradient
-      probe returns after its first callback. Each is counted on its
-      own. ``callbacks`` plus the internal charges plus
+      that returned energy and gradient together. ``probe`` is one charge
+      per callback the orientation probe made. ``probe_unbacked``:
+      probe charges that had no callback. An early return charges only
+      the callbacks that ran, so this is zero for that probe. Each is
+      counted on its own. ``callbacks`` plus the internal charges plus
       ``probe_unbacked`` equals ``spent`` plus ``split_extras``.
     - ``quenches``: relaxations run, equal to ``converged`` plus ``capped``,
       the ones that reached a small gradient and the ones that stopped at their

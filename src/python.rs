@@ -4865,9 +4865,11 @@ fn cluster_search(
                 &errors,
                 &potential_calls,
             )?;
+            // Each callback the orientation probe made is one charge. An
+            // early return does not charge the calls it skipped.
             let probe_callbacks = PythonCallCounts::load(&potential_calls.total);
-            probe_unbacked = 3usize.saturating_sub(probe_callbacks);
-            for _ in 0..3 {
+            probe_unbacked = 0;
+            for _ in 0..probe_callbacks {
                 assert!(ledger.with_charge_name(
                     crate::methods::cluster_hopping::ChargeName::Probe,
                     |ledger| ledger.charge()
