@@ -943,7 +943,8 @@ pub struct Ledger {
     encounters: Vec<(usize, f64)>,
 }
 
-struct DiagnosticQuench<'a> {
+/// Guard that marks this ledger's quenches as diagnostic until it drops.
+pub(crate) struct DiagnosticQuench<'a> {
     ledger: &'a mut Ledger,
     previous: bool,
 }
@@ -1158,7 +1159,11 @@ impl Ledger {
         self.diagnostic_quench
     }
 
-    fn diagnostic_scope(&mut self) -> DiagnosticQuench<'_> {
+    /// Marks quenches through the returned guard as diagnostic.
+    ///
+    /// Dropping the guard restores the flag the ledger had. A diagnostic
+    /// quench descends on the plain surface and leaves the portfolio alone.
+    pub(crate) fn diagnostic_scope(&mut self) -> DiagnosticQuench<'_> {
         let previous = std::mem::replace(&mut self.diagnostic_quench, true);
         DiagnosticQuench {
             ledger: self,
