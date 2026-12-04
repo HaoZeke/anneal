@@ -1272,9 +1272,15 @@ where
                 // check stays on every other path, where the answer is not known.
                 if early {
                     stats.capped += 1;
-                    // The water census reads these boundaries. A screened descent is
-                    // not a minimum, so it is recorded without a validation gradient.
-                    led.record_quench_boundary(before, f, xr.clone(), None);
+                    // The water census reads these boundaries, and so does the
+                    // checkpoint snapshot a caller's descriptor catalog or minima
+                    // corpus admits from. A diagnostic quench is not the walk's
+                    // own boundary and must not appear in either.
+                    if !diagnostic {
+                        // A screened descent is not a minimum, so it is recorded
+                        // without a validation gradient.
+                        led.record_quench_boundary(before, f, xr.clone(), None);
+                    }
                     // `f` is the extrapolated energy, so the stored check is the
                     // descent's own evaluation at `xr`.
                     *paid.lock().expect("paid check") =
@@ -1419,8 +1425,13 @@ where
                     validated = None;
                 }
                 // Good-Turing retires from the checkpoint's quench list. Leaving this
-                // empty made that stop observe nothing and run out the budget.
-                led.record_quench_boundary(before, f, xr.clone(), validated.clone());
+                // empty made that stop observe nothing and run out the budget. A
+                // diagnostic quench is not on the walk's own quench list: it must
+                // leave this boundary unrecorded so neither that retire decision
+                // nor a caller's catalog or minima corpus admits it.
+                if !diagnostic {
+                    led.record_quench_boundary(before, f, xr.clone(), validated.clone());
+                }
                 *paid.lock().expect("paid check") = validated
                     .map(|gradient| Check {
                         at: xr.clone(),
@@ -3574,6 +3585,56 @@ mod tests {
                 assert_eq!(led.spent() - before.0, plain_led.spent() - before.1);
             }
         }
+    }
+
+    /// A diagnostic quench run on the walk's own ledger, the way a packing
+    /// probe actually runs in the hop loop, must not join that ledger's
+    /// quench-boundary record. A caller's checkpoint snapshot reads that
+    /// record as the walk's own quench history, and a catalog or minima
+    /// corpus built from it after the run reads it the same way; either
+    /// would admit a probe-only result as a member it never earned.
+    #[test]
+    fn diagnostic_quenches_leave_the_walks_quench_boundaries_alone() {
+        let n = 13;
+        let cfg = Config::recommended(n);
+        let objective = PairPotential::lennard_jones(n);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(11);
+        let mut stats = RelaxStats::default();
+        let mut relax = warm_relax(&objective, &cfg, &mut stats, 4);
+        let mut led = Ledger::new(1 << 30);
+
+        let start =
+            crate::methods::cluster_hopping::random_cluster(n, 1.2, cfg.min_separation, &mut rng);
+        led.set_screening_relax(true);
+        let (_, at) = relax(&mut led, start.view(), cfg.screen_steps);
+        led.set_screening_relax(false);
+        relax(&mut led, at.view(), cfg.relax_steps);
+        let walk_boundaries = led.quench_boundaries().len();
+        assert!(
+            walk_boundaries > 0,
+            "the walk's own quenches must be recorded"
+        );
+
+        let probe =
+            crate::methods::cluster_hopping::random_cluster(n, 1.2, cfg.min_separation, &mut rng);
+        {
+            let mut scope = led.diagnostic_scope();
+            scope.set_screening_relax(true);
+            relax(&mut scope, probe.view(), cfg.screen_steps);
+            scope.set_screening_relax(false);
+            relax(&mut scope, probe.view(), cfg.relax_steps);
+        }
+        assert_eq!(
+            led.quench_boundaries().len(),
+            walk_boundaries,
+            "a diagnostic probe's quenches must not join the walk's quench-boundary record"
+        );
+
+        relax(&mut led, probe.view(), cfg.relax_steps);
+        assert!(
+            led.quench_boundaries().len() > walk_boundaries,
+            "the same probe outside the diagnostic scope must be recorded"
+        );
     }
 
     #[test]
