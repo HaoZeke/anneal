@@ -8423,9 +8423,9 @@ def gmin_tuned(audit: Audit) -> None:
     audit.cell(path, "one session", "1", float(len({r["session"] for r in rows})))
     hit = {k: sum(r["hit"] == "1" for r in g) for k, g in got.items()}
     audit.said(TEX, f"GMIN hits LJ\\(_{{98}}\\) on {hit[('lj98', 'gmin')]} of 12 seeds and LJ\\(_{{104}}\\) on "
-                    f"{hit[('lj104', 'gmin')]} of 12.")
+                    f"{hit[('lj104', 'gmin')]} of 12 in one session.")
     audit.said(TEX, f"An ancestor of the submitted revision hits {hit[('lj98', 'anneal')]} and "
-                    f"{hit[('lj104', 'anneal')]} in the same session.")
+                    f"{hit[('lj104', 'anneal')]} in that session.")
     check = [sum(r["hit"] == "1" for r in pick(rows, system="lj98aa", code=c)) for c in ("gmin_a", "gmin_b")]
     audit.cell(path, "the two same-binary LJ98 GMIN arms", "1 1", " ".join(map(str, check)))
     audit.said(SI, "Two more GMIN arms on LJ\\(_{98}\\), with the same binary and input, hit 1 of 12 seeds each.")
