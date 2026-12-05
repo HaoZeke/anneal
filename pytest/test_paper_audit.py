@@ -1347,6 +1347,46 @@ def test_a_title_across_funnels_is_reported():
     assert "prose" in {r[2] for r in titled.drifts()}
 
 
+def test_reverted_funnel_shelf_prose_is_reported():
+    fragments = (
+        "end on one shelf",
+        "on the same cluster",
+    )
+    for fragment in fragments:
+        audit = audit_mod.Audit()
+        tex = audit.text(audit_mod.TEX)
+        assert fragment in tex
+        audit.text_cache[audit_mod.TEX] = tex.replace(fragment, "recorded in the table", 1)
+        audit_mod.manuscript_gmin(audit)
+        assert "prose" in [r[2] for r in audit.drifts()]
+
+
+def test_a_shifted_lj75_shelf_is_reported():
+    audit = audit_mod.Audit()
+    path = "paper/jctc/data/gmin_eeec8e2c/a/rows.csv"
+    for row in audit.rows(path):
+        if row["system"] == "lj75" and row["code"] == "anneal" and row["hit"] == "0":
+            row["best"] = f"{float(row['best']) + 1:.8f}"
+    audit_mod.manuscript_gmin(audit)
+    assert "prose" in [r[2] for r in audit.drifts()]
+
+
+def test_an_overlapping_funnel_wall_is_reported():
+    audit = audit_mod.Audit()
+    path = "paper/jctc/data/gmin_eeec8e2c/a/rows.csv"
+    rows = audit.rows(path)
+    row = max(
+        (item for item in rows if item["system"] == "lj75" and item["code"] == "anneal"),
+        key=lambda item: float(item["wall_s"]),
+    )
+    pot = float(row["pot_s"])
+    row["wall_s"] = "1000"
+    row["outside_s"] = f"{1000.0 - pot:.6f}"
+    audit_mod.manuscript_gmin(audit)
+    labels = [item[2] for item in audit.drifts()]
+    assert "lj75 every anneal wall is below every GMIN wall" in labels
+
+
 def test_a_fisher_test_in_the_gmin_section_is_reported():
     audit = audit_mod.Audit()
     tex = audit.text(audit_mod.TEX)
