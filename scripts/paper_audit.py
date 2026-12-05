@@ -8025,7 +8025,8 @@ def crest_table(audit: Audit) -> None:
     for path in (TEX, SI):
         audit.said(path, "On C\\(_{10}\\) the target is the lowest energy any run reached.")
         audit.said(path, "at the stop recorded for that arm.")
-    audit.said(SI, "For a family of \\(m\\) tests, order the Fisher \\(p\\) values")
+    audit.said(SI, "For a family of \\(m\\) tests, order the \\(p\\) values of those tests")
+    audit.said(SI, "Paired arms use the McNemar \\(p\\), and arms that take no seed use the Fisher \\(p\\).")
     octamer_records(audit)
     audit.said(SI, "An aborted CREST run, which made no call, is dropped from its pair.")
     for path in (TEX, SI, COVER):

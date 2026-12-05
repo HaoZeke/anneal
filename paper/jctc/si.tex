@@ -825,8 +825,10 @@ generators of the tables call it.
 \emph{Holm adjustment.}
 Hit-rate tests against one competitor are one family, and a test enters
 only when its two arms share one stopping rule \cite{holm1979}.
-For a family of \(m\) tests, order the Fisher \(p\) values so that
+For a family of \(m\) tests, order the \(p\) values of those tests so that
 \(p_{(1)}\le \cdots\le p_{(m)}\).
+Paired arms use the McNemar \(p\), and arms that take no seed use the
+Fisher \(p\).
 The adjusted value at position \(i\) is
 \(\min\bigl(1,\max_{j\le i}(m-j+1)p_{(j)}\bigr)\).
 A one-member family leaves its \(p\) unchanged.
