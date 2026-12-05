@@ -58,19 +58,15 @@ Its numeric ceiling has the same size in its own call unit.
 A basin-hopping step proposes a trial geometry, quenches it to a local
 minimum, and accepts or rejects that minimum under a Metropolis criterion at
 a fixed temperature \cite{li1987,wales1997}.
-The quench replaces the energy of every geometry by the energy of the minimum
-it drains to, which removes the barriers inside a basin and leaves a stepped
-surface over the minima.
+The quench maps each geometry to the minimum it drains to.
+Barriers inside a basin drop out, and the minima form a stepped surface.
 Wales and Doye used this walk to find the lowest known Lennard-Jones minima of
 up to 110 atoms \cite{wales1997}.
 
-Some of those minima are hard to reach for a reason the quench does not
-remove.
-A funnel is a set of minima that drain, through ever lower barriers, to one
-low minimum \cite{wales2003,walesScheraga1999}.
-LJ\(_{38}\) is the standard case: its global minimum, a face-centered cubic
-truncated octahedron, sits at the bottom of a narrow funnel, while most low
-minima are icosahedral and drain to a second, wider funnel
+Some minima stay hard to reach after the quench.
+A funnel drains through lower barriers to one low minimum \cite{wales2003,walesScheraga1999}.
+LJ\(_{38}\) puts a face-centered cubic truncated octahedron in a narrow funnel.
+Most low minima there are icosahedral and drain to a wider funnel
 \cite{Doye_Miller_Wales_1999}.
 The global minimum at 75 atoms is a Marks decahedron, a decahedral
 exception Wales and Doye report
@@ -78,29 +74,19 @@ exception Wales and Doye report
 The global minimum at 98 atoms is a tetrahedral structure of energy
 \(-543.665361\)
 \cite{leary1999}.
-The range of the pair potential changes which packing wins: the
-short-ranged Morse potential favors decahedral and close-packed structures
+Pair range changes which packing wins.
+The short-ranged Morse potential favors decahedral and close-packed structures
 \cite{doyeWalesMorse1997}.
-Earlier remedies change the surface the walk sees, by compressing the cluster
-\cite{doye2000} or by a modified potential that favors compact structures
-\cite{locatelli2002}, propose symmetric structures directly
-\cite{oakley2013}, or fill the vacant sites of a lattice read from the
-cluster \cite{shaoChengCai2004}.
+Earlier work compresses the cluster \cite{doye2000}.
+A modified potential favors compact structures \cite{locatelli2002}.
+Symmetric structures are proposed directly \cite{oakley2013}.
+Vacant sites of a lattice read from the cluster are filled \cite{shaoChengCai2004}.
 Other cluster searches are genetic and evolutionary algorithms
 \cite{deaven1995,shayeghiPoolbcgaParallelisedGenerationfree2015,johnstonEvolving2003,dieterich2010,hartkeGlobal2011},
 minima hopping \cite{goedecker2004}, the AGOX package
 \cite{christiansenAgox2022}, and the ABCluster program
 \cite{zhang2015}.
 
-A useful search must both propose routes between funnels and avoid spending
-its budget in basins already explored.
-The method here combines structural moves with feedback from quenched
-outcomes, basin-level memory, and explicit stall exits.
-Section~\ref{sec:search} gives the mechanism and its design rationale.
-Section~\ref{sec:evidence} then organizes the benchmark evidence by claim:
-that each arm is reported at its own stopping rule, that removing
-the former templates costs hits, and that two other adaptations show no
-detectable effect at 12 seeds.
 
 \section{The search}
 \label{sec:search}
