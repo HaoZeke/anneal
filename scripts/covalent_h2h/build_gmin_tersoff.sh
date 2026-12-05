@@ -52,7 +52,12 @@ if [[ ! -f $LIB ]]; then
   exit 1
 fi
 
-GMIN_H2H_WORK=$WORK bash "$HERE/build_gmin.sh" "${FORWARD_ARGS[@]}"
+# bash 3.2 with set -u rejects "${array[@]}" when the array is empty.
+if [[ ${#FORWARD_ARGS[@]} -gt 0 ]]; then
+  GMIN_H2H_WORK=$WORK bash "$HERE/build_gmin.sh" "${FORWARD_ARGS[@]}"
+else
+  GMIN_H2H_WORK=$WORK bash "$HERE/build_gmin.sh"
+fi
 got=$(python3 "$PIN" read-svnrev "$WORK/src/wales/GMIN/source/SVNREV")
 TARBALL_SHA256=$(python3 "$PIN" verify-tarball "$WORK/svn.tar.bz2")
 
