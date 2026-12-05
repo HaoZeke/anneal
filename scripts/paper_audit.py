@@ -2350,9 +2350,47 @@ def count_gates(audit: Audit, lj_rev: str) -> None:
         audit.record(fragment in hop, "src/methods/cluster_hopping.rs",
                      "the rigid factor starts at its cap and falls no lower than 1", fragment,
                      "present" if fragment in hop else "absent")
-    audit.said(SI, "A rigid-body run has a gate of its own: at 10 molecules or fewer a factor on its acceptance "
-                    "temperature starts at 24 and moves between 1 and 24 with the share of hops that reach a new "
-                    "minimum, and above 10 that factor stays at 4 and its orientation step follows the acceptance rate.")
+    audit.said(SI, "A rigid-body run accepts a quenched proposal by raw-energy Metropolis on "
+                    "\\(E(y)-E(x)\\) at the temperature of its preset. This test leaves the rigid factor unused. "
+                    "\\texttt{Config::recommended\\_tip4p} takes that temperature from "
+                    "\\texttt{Config::for\\_tip4p}, which sets it to \\(2.0\\) kJ/mol. "
+                    "At 10 molecules or fewer that factor starts at 24 and moves between 1 and 24. "
+                    "The factor follows the share of hops that accept and change the energy. "
+                    "The change is more than \\(0.05\\) in the energy unit of the run. "
+                    "Above 10 molecules the factor stays at 4 and the orientation step follows the acceptance rate.")
+    unscoped = ("A rigid-body run accepts a quenched proposal by raw-energy Metropolis on "
+                "\\(E(y)-E(x)\\) at \\(T = 2.0\\) kJ/mol.")
+    audit.record(unscoped not in collapse(audit.text(SI)), SI,
+                 "retired rigid-temperature wording stays out: every rigid run at 2.0 kJ/mol",
+                 "absent", "absent" if unscoped not in collapse(audit.text(SI)) else "present")
+    audit.said(TEX, "\\texttt{Config::recommended\\_tip4p} uses energies in kJ/mol. "
+                    "It accepts a quenched rigid proposal by raw-energy Metropolis on "
+                    "\\(E(y)-E(x)\\) at \\(T = 2.0\\) kJ/mol. "
+                    "The merge radius is \\(0.6\\) on the descriptor distance. "
+                    "Depth reward, stall tabu, the return screen, and the Bayes screen are off. "
+                    "The move gains weight when the quench lowers the incumbent.")
+    audit.said(TEX, "On that plateau the atomic preset climbs by \\(0.25\\) in reduced units.")
+    blanket = "Every constant and mechanism below is that of the atomic preset"
+    audit.record(blanket not in collapse(audit.text(TEX)), TEX,
+                 "retired blanket scope stays out: every constant and mechanism below",
+                 "absent", "absent" if blanket not in collapse(audit.text(TEX)) else "present")
+    audit.said(TEX, "The atomic preset records the depth of that quench in the move weights.")
+    audit.said(TEX, "The atomic preset applies the acceptance rule of Section~\\ref{sec:accept}.")
+    audit.said(TEX, "One hop of the atomic preset.")
+    audit.said(TEX, "The atomic preset remembers basins as descriptor regions "
+                    "(equation~\\sieqref{eq:descriptor}).")
+    audit.said(TEX, "With \\(T=0.8\\) in reduced units the atomic preset accepts \\(y\\) when")
+    audit.said(TEX, "On the atomic preset, each move \\(k\\) carries a normal-gamma posterior on the depth it reaches "
+                    "\\cite{thompson1933}.")
+    scope = "every constant below is that of the preset"
+    audit.record(scope not in collapse(audit.text(TEX)), TEX,
+                 f"retired preset-scope wording stays out: {scope}",
+                 "absent", "absent" if scope not in collapse(audit.text(TEX)) else "present")
+    for phrase in ("a factor on its acceptance temperature",
+                   "the share of hops that reach a new minimum"):
+        audit.record(phrase not in collapse(audit.text(SI)), SI,
+                     f"retired rigid-factor wording stays out: {phrase}",
+                     "absent", "absent" if phrase not in collapse(audit.text(SI)) else "present")
     audit.said(SI, "The exact assignment inside the symmetry projections also changes algorithm at 98 atoms, and both "
                     "algorithms return an assignment of the optimal cost.")
     audit.said(TEX, "In the revisions with the structure priors on, lattice growth on a plateau is held when it has "
