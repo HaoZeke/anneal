@@ -1875,6 +1875,148 @@ def knockout_pairscale(audit: Audit, cells: dict[str, dict]) -> None:
                  "absent" if "the length unit, the" not in collapse(audit.text(TEX)) else "present")
 
 
+RADIUS_SUMMARY = "bench/tip4p-h2h/summary-radius.csv"
+_RADIUS_SIZE = re.compile(r"\(H\\?\(_2\\?\)O\)\\?\(_\{?(\d+)\}?\\?\)|(\d+) molecules")
+_OF_COUNT = re.compile(r"(\d+) of (\d+)")
+
+
+def _radius_phrase(match: re.Match[str], hits: int, total: int) -> str:
+    return f"{int(match.group(hits))} of {int(match.group(total))}"
+
+
+def _radius_codes(rows: list[dict[str, str]]) -> tuple[str, str]:
+    """The default-container code and the enlarged-container code, from the summary."""
+    codes = sorted({row["code"] for row in rows})
+    default = next(code for code in codes if "control" in code)
+    enlarged = next(code for code in codes if "radius" in code and code != default)
+    return default, enlarged
+
+
+def _radius_table_sizes(audit: Audit) -> set[int]:
+    """Molecule counts named in the TIP4P table. The summary rows for those sizes are the expected set."""
+    sizes: set[int] = set()
+    for line in tex_table(audit, TEX, "tab:tip4p-gmin"):
+        for cell in line:
+            for match in _RADIUS_SIZE.finditer(cell):
+                sizes.add(int(match.group(1) or match.group(2)))
+    return sizes
+
+
+def _count_spans(match: re.Match[str]) -> list[tuple[int, int]]:
+    return [
+        (match.start() + found.start(), match.start() + found.end())
+        for found in _OF_COUNT.finditer(match.group(0))
+    ]
+
+
+def radius_study_passage(text: str) -> str:
+    """The radius-study sentences that state container hit counts."""
+    cleaned = tex_without_comments(text)
+    marker = cleaned.find("radius study")
+    if marker < 0:
+        return ""
+    sentences = re.split(r"(?<=\.)\s+", cleaned[marker:])
+    kept = [sentences[0]]
+    for sentence in sentences[1:]:
+        if re.search(r"\d+ of \d+", sentence) and re.search(r"molecules|container", sentence):
+            kept.append(sentence)
+        else:
+            break
+    return collapse(" ".join(kept))
+
+
+def radius_window_counts(
+    passage: str, window: str, default: str, enlarged: str,
+) -> tuple[list[tuple[str, str]], list[tuple[int, int]]]:
+    """Hit counts one size window states, and the spans of the counts it uses."""
+    labeled: list[tuple[str, str]] = []
+    spans: list[tuple[int, int]] = []
+    for word, code in (("default", default), ("enlarged", enlarged)):
+        match = re.search(rf"{word} container records (\d+) of (\d+)", window)
+        if match:
+            labeled.append((code, _radius_phrase(match, 1, 2)))
+            spans.extend(_count_spans(match))
+    if labeled:
+        return labeled, spans
+    both = re.search(r"both record (\d+) of (\d+)", window)
+    if both:
+        phrase = _radius_phrase(both, 1, 2)
+        return [(default, phrase), (enlarged, phrase)], _count_spans(both)
+    grown = re.search(r"from (\d+) of (\d+) to (\d+) of (\d+)", window)
+    if grown and "enlarg" in passage:
+        return [
+            (default, _radius_phrase(grown, 1, 2)),
+            (enlarged, _radius_phrase(grown, 3, 4)),
+        ], _count_spans(grown)
+    return [], []
+
+
+def radius_study_hits(audit: Audit) -> None:
+    """Each radius summary row whose size the TIP4P table names, checked against the SI.
+
+    The SI states every such row once. Each N of M count in the passage belongs to
+    a row. A repeated summary row is its own drift.
+    """
+    rows = derived_table(audit, RADIUS_SUMMARY, ",")
+    default, enlarged = _radius_codes(rows)
+    sizes = _radius_table_sizes(audit)
+    grouped: dict[tuple[str, str], list[str]] = defaultdict(list)
+    for row in rows:
+        grouped[(row["system"], row["code"])].append(f"{int(row['hits'])} of {int(row['n'])}")
+    expected: dict[tuple[str, str], str] = {}
+    duplicated: set[tuple[str, str]] = set()
+    for (system, code), phrases in grouped.items():
+        if len(phrases) > 1:
+            duplicated.add((system, code))
+            audit.record(
+                False, f"{RADIUS_SUMMARY} {system} {code}", "hits", "duplicated", f"{len(phrases)} rows",
+            )
+        named = re.fullmatch(r"tip4p(\d+)", system)
+        if named is None or int(named.group(1)) not in sizes or len(set(phrases)) != 1:
+            continue
+        expected[(system, code)] = phrases[0]
+    stated: dict[tuple[str, str], list[tuple[str, str]]] = defaultdict(list)
+    unparsed: set[str] = set()
+    passage = radius_study_passage(audit.text(SI))
+    if passage:
+        attributed: set[tuple[int, int]] = set()
+        found_sizes = list(_RADIUS_SIZE.finditer(passage))
+        for index, size in enumerate(found_sizes):
+            molecules = int(size.group(1) or size.group(2))
+            end = found_sizes[index + 1].start() if index + 1 < len(found_sizes) else len(passage)
+            counts, spans = radius_window_counts(passage, passage[size.start():end], default, enlarged)
+            for start, stop in spans:
+                attributed.add((size.start() + start, size.start() + stop))
+            system = f"tip4p{molecules}"
+            if not counts:
+                unparsed.add(system)
+                continue
+            for code, shown in counts:
+                stated[(system, code)].append((SI, shown))
+        for found in _OF_COUNT.finditer(passage):
+            if (found.start(), found.end()) in attributed:
+                continue
+            phrase = f"{int(found.group(1))} of {int(found.group(2))}"
+            audit.record(False, f"{SI} radius study", "unattributed", phrase, "unattributed")
+    for (system, code), phrase in expected.items():
+        got = stated.get((system, code), [])
+        where = f"{SI} {system} {code}"
+        if len(got) > 1:
+            audit.record(False, where, "hits", "duplicated", phrase)
+        elif len(got) == 1:
+            path, shown = got[0]
+            audit.cell(f"{path} {system} {code}", "hits", shown, phrase)
+        elif system in unparsed:
+            audit.record(False, where, "hits", "unparsed", phrase)
+        else:
+            audit.record(False, where, "hits", "absent", phrase)
+    for (system, code), got in stated.items():
+        if (system, code) in expected or (system, code) in duplicated:
+            continue
+        for path, shown in got:
+            audit.cell(f"{path} {system} {code}", "hits", shown, "absent")
+
+
 def manuscript_knockouts(audit: Audit) -> None:
     """tab:knockouts and tab:tip4p-gmin recomputed from the imported rows, the LJ75 rule, and their prose."""
     knock = load_script("knockout_tables_audit", "paper/jctc/scripts/knockout_tables.py")
@@ -2069,14 +2211,8 @@ def manuscript_knockouts(audit: Audit) -> None:
                  f"{extent} past {container}", f"{extent} {container}")
     audit.said(SI, f"The (H\\(_2\\)O)\\(_{{20}}\\) Wales--Hodges minimum extends {extent}~\\AA{{}} from\n"
                    f"its centroid and therefore does not fit inside the {container}~\\AA{{}} container.")
-    audit.said("bench/tip4p-h2h/README.md", "| (H₂O)₈ | | 1/6 | 6/6 |")
-    audit.said("bench/tip4p-h2h/README.md", "| (H₂O)₁₅ | 0/6 | 1/6 | 0/6 |")
-    audit.said("bench/tip4p-h2h/README.md", "| (H₂O)₂₀ | 0/6 | 0/6 | 0/6 |")
     audit.said("bench/tip4p-h2h/README.md", "With the start fixed, the radius still does not lift GMIN off 0/6 at 15 or 20.")
-    audit.said(SI, "In the committed radius study, enlarging the container raises GMIN's\n"
-                   "(H\\(_2\\)O)\\(_8\\) hits from 1 of 6 to 6 of 6. At 15 molecules the default\n"
-                   "container records 1 of 6 hits and the enlarged container records 0 of 6,\n"
-                   "and at 20 molecules both record 0 of 6 hits.")
+    radius_study_hits(audit)
     hosts = {r["machine_id"] for r in rows}
     cpus = {r["cpu_model"] for r in rows}
     logical = {r["logical_cpus"] for r in rows}
