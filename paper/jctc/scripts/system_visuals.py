@@ -51,6 +51,7 @@ import io
 import json
 import math
 import re
+from decimal import Decimal
 import shutil
 import subprocess
 import sys
@@ -208,6 +209,7 @@ class Structure:
     unit: str
     view: str
     range: float | None = None
+    header_energy: str | None = None
 
 
 @dataclass(frozen=True)
@@ -394,9 +396,11 @@ def _reference(data, digests, row: dict[str, str]) -> Structure:
     published = float(row["energy"])
     text = _read(data, digests, name)
     rho = None
+    header_energy = None
     if cls == "TIP4P water":
         header, symbols, coords = _xyz(text)
-        stated = float(re.search(r"Energy\s*=\s*(-?\d+\.\d+)", header)[1])
+        header_energy = re.search(r"Energy\s*=\s*(-?\d+\.\d+)", header)[1]
+        stated = float(header_energy)
         _rigid(name, symbols, coords)
         energy = tip4p_energy(symbols, coords)
         if len(symbols) != 3 * size or abs(stated - published) > 5e-6:
@@ -434,7 +438,10 @@ def _reference(data, digests, row: dict[str, str]) -> Structure:
             die(f"{name} is at {energy:.6f} epsilon, not the {row['energy']} of {REFERENCES}")
         symbols = ["X"] * size
         unit = "\N{GREEK SMALL LETTER EPSILON}"
-    return Structure(key, label, cls, tuple(symbols), tuple(coords), published, unit, VIEWS.get(key, "axis" if cls == "Lennard-Jones" else "tilt"), rho)
+    return Structure(
+        key, label, cls, tuple(symbols), tuple(coords), published, unit,
+        VIEWS.get(key, "axis" if cls == "Lennard-Jones" else "tilt"), rho, header_energy,
+    )
 
 
 def _hexamer_candidates(data, digests, engine: str):
@@ -792,8 +799,14 @@ def caption(structure: Structure) -> str:
     """The line under a structure: its name and, but for water at an electronic structure, its energy."""
     if structure.cls == "Water hexamer":
         return structure.label
-    energy = f"{structure.energy:.{ENERGY_DIGITS[structure.cls]}f}".replace("-", "\N{MINUS SIGN}")
-    return f"{structure.label}, {energy} {structure.unit}"
+    digits = ENERGY_DIGITS[structure.cls]
+    # Quantize the header decimal. A binary float of the truncated reference
+    # rounds (H2O)20 to -872.9887. The header quantizes to -872.9888.
+    if structure.header_energy is not None:
+        energy = format(Decimal(structure.header_energy).quantize(Decimal(1).scaleb(-digits)), "f")
+    else:
+        energy = f"{structure.energy:.{digits}f}"
+    return f"{structure.label}, {energy.replace('-', '\N{MINUS SIGN}')} {structure.unit}"
 
 
 def draw_fold(ax, fold: Fold, ylabel: bool = True) -> None:

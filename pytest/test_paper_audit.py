@@ -5542,3 +5542,95 @@ def test_a_main_text_equation_without_its_name_is_reported():
               if label == "a manuscript equation reference names the main text"]
     assert drifts
     assert all(where.startswith("paper/jctc/si.tex:") for where in drifts)
+
+
+TIP4P_PAIR_RUNS = (
+    "The runs use \\(C_6 = 2552.24\\) and \\(C_{12} = 2510400\\).\n"
+    "A rounded well depth and a rounded \\(\\sigma\\) give\n"
+    "\\(C_6 = 2551.8252\\) and \\(C_{12} = 2510336.2\\).\n"
+    "That rounded pair is the alternative the log records, and the potential\n"
+    "does not use it."
+)
+TIP4P_PAIR_ROUNDED = (
+    "A rounded well depth and a rounded \\(\\sigma\\) give the anneal pair\n"
+    "\\(C_6 = 2551.8252\\) and \\(C_{12} = 2510336.2\\).\n"
+    "These two coefficients are the TIP4P pair in the log."
+)
+TIP4P_HIT_CUT = (
+    "For TIP4P the same test is applied in kilojoules per mole:\n"
+    "\\begin{equation}\n"
+    "E \\le E_{\\mathrm{ref}} + 0.001~\\mathrm{kJ\\,mol^{-1}},\n"
+    "\\label{eq:tip4p-hit}\n"
+    "\\end{equation}\n"
+    "This is the cut the scorer used."
+)
+TIP4P_HIT_KCAL = (
+    "For TIP4P the same test is applied in kilojoules per mole, with the\n"
+    "thermochemical calorie \\(4.184\\)~kJ:\n"
+    "\\begin{equation}\n"
+    "E \\le E_{\\mathrm{ref}} + 0.004184~\\mathrm{kJ\\,mol^{-1}},\n"
+    "\\label{eq:tip4p-hit}\n"
+    "\\end{equation}\n"
+    "which is \\(0.001\\)~kcal/mol."
+)
+TIP4P_CALORIE = (
+    "The thermochemical calorie \\(4.184\\)~kJ: it converts Jorgensen's kcal\n"
+    "coefficients into this pair."
+)
+
+
+def test_the_tip4p_constants_sentence_names_the_caption_pair():
+    audit = audit_mod.Audit()
+    audit_mod.supporting_numbers(audit)
+    rows = [row for row in audit.results if row[2] == "the constants sentence and the water caption name one TIP4P pair"]
+    assert rows == [(
+        "OK", audit_mod.SI, "the constants sentence and the water caption name one TIP4P pair",
+        "2552.24 2510400", "2552.24 2510400",
+    )]
+
+
+def test_the_old_tip4p_pair_sentence_is_a_drift():
+    audit = audit_mod.Audit()
+    text = audit.text(audit_mod.SI)
+    assert TIP4P_PAIR_RUNS in text
+    audit.text_cache[audit_mod.SI] = text.replace(TIP4P_PAIR_RUNS, TIP4P_PAIR_ROUNDED, 1)
+    audit_mod.supporting_numbers(audit)
+    rows = [row for row in audit.drifts() if row[2] == "the constants sentence and the water caption name one TIP4P pair"]
+    assert rows == [(
+        "DRIFT", audit_mod.SI, "the constants sentence and the water caption name one TIP4P pair",
+        "absent", "2552.24 2510400",
+    )]
+    assert any(row[2] == "prose" and "The runs use" in row[3] for row in audit.drifts())
+
+
+def test_the_printed_tip4p_hit_cut_matches_the_runner():
+    audit = audit_mod.Audit()
+    audit_mod.printed_definitions(audit)
+    rows = [row for row in audit.results if row[2] == "the printed TIP4P hit cut is the runner cut"]
+    assert rows == [(
+        "OK", audit_mod.TEX, "the printed TIP4P hit cut is the runner cut", "0.001", "0.001",
+    )]
+    assert not any(row[0] != "OK" and "the cut the scorer used" in row[3] for row in audit.results)
+
+
+def test_the_old_tip4p_hit_equation_is_a_drift():
+    audit = audit_mod.Audit()
+    text = audit.text(audit_mod.TEX)
+    assert TIP4P_HIT_CUT in text
+    audit.text_cache[audit_mod.TEX] = text.replace(TIP4P_HIT_CUT, TIP4P_HIT_KCAL, 1)
+    audit_mod.printed_definitions(audit)
+    rows = [row for row in audit.drifts() if row[2] == "the printed TIP4P hit cut is the runner cut"]
+    assert rows == [(
+        "DRIFT", audit_mod.TEX, "the printed TIP4P hit cut is the runner cut", "0.004184", "0.001",
+    )]
+    assert any(row[2] == "prose" and row[3] == "This is the cut the scorer used." for row in audit.drifts())
+    assert any(row[2] == "prose" and "0.001" in row[3] and "kJ" in row[3] for row in audit.drifts())
+
+
+def test_the_thermochemical_calorie_sentence_sits_with_the_pair():
+    audit = audit_mod.Audit()
+    text = audit.text(audit_mod.SI)
+    assert TIP4P_CALORIE in text
+    audit.text_cache[audit_mod.SI] = text.replace(TIP4P_CALORIE, "The factor is left unnamed.")
+    audit_mod.printed_definitions(audit)
+    assert any(row[2] == "prose" and "thermochemical calorie" in row[3] for row in audit.drifts())
