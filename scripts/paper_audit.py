@@ -2055,10 +2055,13 @@ def manuscript_knockouts(audit: Audit) -> None:
     audit.said(SI, f"The (H\\(_2\\)O)\\(_{{20}}\\) Wales--Hodges minimum extends {extent}~\\AA{{}} from\n"
                    f"its centroid and therefore does not fit inside the {container}~\\AA{{}} container.")
     audit.said("bench/tip4p-h2h/README.md", "| (H₂O)₈ | | 1/6 | 6/6 |")
+    audit.said("bench/tip4p-h2h/README.md", "| (H₂O)₁₅ | 0/6 | 1/6 | 0/6 |")
+    audit.said("bench/tip4p-h2h/README.md", "| (H₂O)₂₀ | 0/6 | 0/6 | 0/6 |")
     audit.said("bench/tip4p-h2h/README.md", "With the start fixed, the radius still does not lift GMIN off 0/6 at 15 or 20.")
     audit.said(SI, "In the committed radius study, enlarging the container raises GMIN's\n"
-                   "(H\\(_2\\)O)\\(_8\\) hits from 1 of 6 to 6 of 6 and does not raise its 0 of 6\n"
-                   "hits at 15 or 20 molecules.")
+                   "(H\\(_2\\)O)\\(_8\\) hits from 1 of 6 to 6 of 6. At 15 molecules the default\n"
+                   "container records 1 of 6 hits and the enlarged container records 0 of 6,\n"
+                   "and at 20 molecules both record 0 of 6 hits.")
     hosts = {r["machine_id"] for r in rows}
     cpus = {r["cpu_model"] for r in rows}
     logical = {r["logical_cpus"] for r in rows}
