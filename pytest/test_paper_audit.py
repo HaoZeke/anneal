@@ -5606,3 +5606,41 @@ def test_the_old_trail_displacement_sentence_is_reported():
     )
     drifts = _prose_after_swap(audit_mod.TEX, current, previous)
     assert any("0.125" in shown for shown in drifts)
+
+
+def _source_drifts_after_edit(path, current, edited):
+    """Drift labels printed_definitions reports after one source line is edited."""
+    audit = audit_mod.Audit()
+    text = audit.text(path)
+    assert text.count(current) == 1
+    audit.text_cache[path] = text.replace(current, edited, 1)
+    audit_mod.printed_definitions(audit)
+    return [label for _, _, label, _, _ in audit.drifts()]
+
+
+def test_a_changed_trail_coefficient_is_reported():
+    current = "*value += cfg.escape_amplitude * (0.5 * along + rng.random::<f64>() - 0.5);"
+    edited = "*value += cfg.escape_amplitude * (0.75 * along + rng.random::<f64>() - 0.5);"
+    labels = _source_drifts_after_edit("src/methods/cluster_hopping.rs", current, edited)
+    assert "prose" in labels
+
+
+def test_a_changed_stall_order_list_is_reported():
+    current = "for order in [2usize, 3, 4, 5, 6] {"
+    edited = "for order in [2usize, 3, 4, 5] {"
+    labels = _source_drifts_after_edit("src/methods/cluster_hopping.rs", current, edited)
+    assert "prose" in labels
+
+
+def test_a_stall_symmetrisation_kept_at_any_energy_is_reported():
+    current = "if es < e && quench_is_sane(cfg, es, xs.view()) {"
+    edited = "if quench_is_sane(cfg, es, xs.view()) {"
+    labels = _source_drifts_after_edit("src/methods/cluster_hopping.rs", current, edited)
+    assert "the stall symmetrisation is kept only when its quench is lower" in labels
+
+
+def test_an_ungated_continuous_symmetry_projection_is_reported():
+    current = "if !new_incumbent {"
+    edited = "if false {"
+    labels = _source_drifts_after_edit("src/methods/cluster_hopping.rs", current, edited)
+    assert "the continuous-symmetry projection waits for its quench index and a new lowest" in labels
