@@ -4846,7 +4846,7 @@ def test_a_missing_octamer_phrase_does_not_raise():
 def test_a_drifted_newcombe_interval_is_reported():
     audit = audit_mod.Audit()
     tex = audit.text(audit_mod.TEX)
-    old = "& 12/12 & 4/12 & 8 & 0 & \\(7.8\\times 10^{-3}\\) & 0.30 to 0.86 \\\\"
+    old = "& 12/12 & 4/12 & 8 & 0 & \\(7.8\\times 10^{-3}\\) & 0.031 & 0.30 to 0.86 \\\\"
     assert old in tex
     audit.text_cache[audit_mod.TEX] = tex.replace(old, old.replace("0.86", "0.87"))
     audit_mod.manuscript_knockouts(audit)

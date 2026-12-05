@@ -9,6 +9,8 @@ tab:gmin, read and checked by gmin_table.py. Both sessions run each seed from th
 start the driver writes for it. Au55, whose GMIN build changed between
 the sessions, is left out. The paired tests are
 those of scripts/paired_stats.py, for the later revision less c2de652d.
+Each block is one Holm family. The table prints the raw McNemar p and the
+Holm-adjusted p. The Wilcoxon p on calls stays out of that family.
 
     python3 paper/jctc/scripts/template_era_table.py            # rewrite the block
     python3 paper/jctc/scripts/template_era_table.py --check    # exit 1 if it is stale
@@ -79,6 +81,9 @@ def compared() -> list[tuple[str, list[dict[str, object]]]]:
                           "mcnemar_p": STATS.mcnemar_exact(table[1], table[2]),
                           "newcombe": STATS.newcombe_paired(*table),
                           "wilcoxon_calls": STATS.wilcoxon_exact(calls)[2]})
+        adjusted = STATS.holm([(line["system"], line["mcnemar_p"]) for line in lines])
+        for line in lines:
+            line["holm_p"] = adjusted[line["system"]]
         out.append((revision, lines))
     return out
 
@@ -104,6 +109,7 @@ def line_cells(line: dict[str, object]) -> list[list[str]]:
             PANEL.show_calls(calls(group, 0.5)),
             PANEL.show_calls(calls(group, 0.75) - calls(group, 0.25)),
             "" if first else PANEL.show_exact_p(line["mcnemar_p"], True),
+            "" if first else PANEL.show_exact_p(line["holm_p"], True),
             "" if first else PANEL.show_interval(*line["newcombe"]),
             "" if first else PANEL.show_p(line["wilcoxon_calls"], True),
         ])
@@ -115,7 +121,7 @@ def table() -> str:
     for index, (revision, lines) in enumerate(compared()):
         if index:
             body.append("\\midrule")
-        body.append(f"\\multicolumn{{12}}{{@{{}}l}}{{\\emph{{\\texttt{{c2de652d}} against "
+        body.append(f"\\multicolumn{{13}}{{@{{}}l}}{{\\emph{{\\texttt{{c2de652d}} against "
                     f"\\texttt{{{revision[:8]}}}}}}} \\\\")
         body += [" & ".join(cells) + " \\\\" for line in lines for cells in line_cells(line)]
     return "\n".join(
@@ -132,8 +138,10 @@ def table() -> str:
             "Only counts the seeds that revision alone hits; Calls and IQR are the median and",
             "interquartile range of its combined energy-and-gradient passes to the minimum,",
             "with a miss charged at the budget.",
-            "\\(p_\\mathrm{M}\\), \\(\\Delta\\) and \\(p_\\mathrm{calls}\\) compare the later revision",
-            "less \\texttt{c2de652d}, using the tests defined in the main text.",
+            "\\(p_\\mathrm{M}\\) is the raw two-sided exact McNemar \\(p\\), \\(p_\\mathrm{H}\\) the Holm-adjusted \\(p\\) of that block,",
+            "and \\(p_\\mathrm{calls}\\) the raw exact Wilcoxon \\(p\\) on calls, which is not a hit-rate test.",
+            "\\(\\Delta\\) is the 95\\% interval for the later revision less \\texttt{c2de652d}.",
+            "The block is one family.",
             "The comparison spans every change between the revisions.",
             "The rows of \\texttt{c2de652d} are \\texttt{paper/jctc/data/template\\_era/rows.csv}.}",
             "\\label{tab:si-template-era}",
@@ -141,10 +149,10 @@ def table() -> str:
             "\\scriptsize",
             "\\setlength{\\tabcolsep}{3pt}",
             "\\resizebox{\\textwidth}{!}{%",
-            "\\begin{tabular}{@{}lrlrrrrrrrcr@{}}",
+            "\\begin{tabular}{@{}lrlrrrrrrrrcr@{}}",
             "\\toprule",
             "Cluster & Budget & Revision & Hits & Only & Both & Neither & Calls & IQR & "
-            "\\(p_\\mathrm{M}\\) & \\(\\Delta\\), 95\\% & \\(p_\\mathrm{calls}\\) \\\\",
+            "\\(p_\\mathrm{M}\\) & \\(p_\\mathrm{H}\\) & \\(\\Delta\\), 95\\% & \\(p_\\mathrm{calls}\\) \\\\",
             "\\midrule",
             *body,
             "\\bottomrule",
