@@ -123,8 +123,13 @@ def needed_libraries(executable: str) -> list[str] | None:
         if shutil.which(command[0]) is None:
             continue
         proc = subprocess.run(command, capture_output=True, text=True, check=False)
-        if proc.returncode == 0:
-            return re.findall(pattern, proc.stdout, re.MULTILINE)
+        if proc.returncode != 0:
+            continue
+        # A zero status with no shared-library record did not read a
+        # dynamic section. macOS otool exits 0 for a shell script.
+        found = re.findall(pattern, proc.stdout, re.MULTILINE)
+        if found:
+            return found
     return None
 
 
