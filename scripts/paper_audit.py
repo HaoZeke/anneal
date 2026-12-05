@@ -1472,10 +1472,10 @@ def gmin_develop_data(audit: Audit, panel: object) -> None:
                    "\\(A=0.2061\\)~eV, \\(p=10.229\\), \\(q=4.036\\), \\(\\xi=1.79\\)~eV, and \\(r_0=2.884\\)~\\AA, at "
                    "\\(T=0.1\\)~eV, with step 0.40 and taboo radius 4.0 multiplied by \\(r_0/2^{1/6}\\), GMIN's "
                    "container radius, \\texttt{NEWRESTART 40}, and an energy difference of 0.003.")
-    audit.said(TEX, "On Au\\(_{55}\\) GMIN runs the Gupta potential with the gold parameters of Darby et al.\\ "
-                    "\\cite{darbyCuAu2002} at \\(T=0.1\\)~eV, with the step and the taboo radius scaled by "
-                    "\\(r_0/2^{1/6}\\) and GMIN's container radius, and the gold driver of this code applies the basin "
-                    "bias of equation~\\ref{eq:delta} on a stride of 8.")
+    audit.said(TEX, "On Au\\(_{55}\\) GMIN runs the Gupta potential with Darby et al.\\ gold parameters "
+                    "\\cite{darbyCuAu2002} at \\(T=0.1\\)~eV. "
+                    "The step and the taboo radius scale by \\(r_0/2^{1/6}\\) and by GMIN's container radius. "
+                    "This code's gold driver applies the basin bias of equation~\\ref{eq:delta} on a stride of 8.")
     audit.record("H2H_" not in audit.text(TEX) and "h2h\\_" not in audit.text(TEX),
                  TEX, "driver switches stay in the Supporting Information", "absent",
                  "absent" if "H2H_" not in audit.text(TEX) and "h2h\\_" not in audit.text(TEX) else "present")
@@ -1602,13 +1602,13 @@ def gmin_rerun(audit: Audit) -> None:
     def walls(system: str, arm: str) -> float:
         return median([float(r["wall_s"]) for r in groups[(system, arm)]])
 
-    audit.said(TEX, f"At this code's ceiling the hit counts of the template-free predecessor revision are "
-                    f"{hits('lj98', 'anneal')} of 12 on LJ\\(_{{98}}\\).")
-    audit.said(TEX, f"On LJ\\(_{{75}}\\) those hit counts are {hits('lj75', 'anneal')} of 12.")
-    audit.said(TEX, f"At GMIN's ceiling on those two clusters the hit counts are "
-                    f"{hits('lj98', 'gmin')} of 12 and {hits('lj75', 'gmin')} of 12.")
-    audit.said(TEX, f"On LJ\\(_{{38}}\\) the hit count is {hits('lj38', 'anneal')} of 12 at this code's ceiling "
-                    f"and {hits('lj38', 'gmin')} of 12 at GMIN's ceiling.")
+    audit.said(TEX, f"The template-free predecessor hits {hits('lj98', 'anneal')} of 12 on LJ\\(_{{98}}\\) "
+                    "at this code's ceiling.")
+    audit.said(TEX, f"It hits {hits('lj75', 'anneal')} of 12 on LJ\\(_{{75}}\\).")
+    audit.said(TEX, f"At GMIN's ceiling those hit counts are {hits('lj98', 'gmin')} of 12 and "
+                    f"{hits('lj75', 'gmin')} of 12.")
+    audit.said(TEX, f"LJ\\(_{{38}}\\) hits are {hits('lj38', 'anneal')} of 12 at this code's ceiling and "
+                    f"{hits('lj38', 'gmin')} of 12 at GMIN's ceiling.")
     big = ("lj102", "lj103", "lj104", "lj150")
 
     def listed(values: list[int]) -> str:
@@ -1951,9 +1951,7 @@ def knockout_move_a(audit: Audit, cells: dict[str, dict]) -> None:
     audit.said(TEX, f"Pooled over the eight clusters, the preset hits {pooled[0] + pooled[1]} of {n} seeds and the "
                     f"uniform draw {pooled[0] + pooled[2]} (pooled McNemar \\(p={pp(pooled_p)}\\), interval "
                     f"{show_signed(low)} to {show_signed(high)}).")
-    audit.said(TEX, "At twelve seeds, neither rescaling the preset lengths nor replacing adaptive\n"
-                    "move choice by a uniform draw produces a detectable hit-rate change in the\n"
-                    "tested panels.")
+    audit.said(TEX, "At twelve seeds the two adaptations show no hit-rate change in the tested panels.")
     audit.said(COVER, "Neither rescaling the preset lengths nor replacing adaptive move choice by a\n"
                       "uniform draw produces a detectable hit-rate change.")
     audit.said(SI, "\\texttt{\\seqsplit{50c532253f3ad11e6457a119bb603f05b4f0be79}} of \\path{refs/audit/record/knockout-move-a}, on "
@@ -3208,14 +3206,13 @@ def manuscript_ase(audit: Audit) -> None:
                     "the slowest wall of the cluster preset of this code on that cluster.")
     mh_all = all(r["stop"] == "wall" for s in (*ASE_PANEL, *MORSE_PANEL) for r in groups[(s, "ase_mh")])
     audit.record(mh_all, TEX, "every ASE minima-hopping run ended at the cap", "every", "every" if mh_all else "not")
-    audit.said(TEX, "ASE minima hopping is wall-capped: every one of its runs in both tables\n"
-                    "ended at the cap with the call count still under the budget.")
+    audit.said(TEX, "ASE minima hopping is wall-capped: every run in both tables ended at the cap under the budget.")
     bh_lj = sum(stops(s, "ase_bh") for s in ASE_PANEL)
     runs_lj = sum(len(groups[(s, "ase_bh")]) for s in ASE_PANEL)
     bh_morse = all(r["stop"] == "wall" for s in MORSE_PANEL for r in groups[(s, "ase_bh")])
     audit.record(bh_morse, TEX, "basin hopping reached the cap on every Morse run", "every", "every" if bh_morse else "not")
-    audit.said(TEX, f"Basin hopping reached the cap on {bh_lj} of the {runs_lj} runs of Table~\\ref{{tab:ase}} and on "
-                    "every run of Table~\\ref{tab:ase-morse}, and no run of this code reached it.")
+    audit.said(TEX, f"Basin hopping reached the cap on {bh_lj} of {runs_lj} runs in Table~\\ref{{tab:ase}}. "
+                    "It reached the cap on every Morse run, and this code reached none.")
     r = {s: hits(s, "recommended") for s in (*ASE_PANEL, *MORSE_PANEL)}
     audit.said(TEX, f"This code's hit counts are {r['lj38']} of 12 on LJ\\(_{{38}}\\) and LJ\\(_{{55}}\\),\n"
                     f"{r['lj98']} of 12 on LJ\\(_{{98}}\\), and {r['lj104']} of 12 on LJ\\(_{{104}}\\).")

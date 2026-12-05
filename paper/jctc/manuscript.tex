@@ -455,10 +455,8 @@ with xtb 6.7.1 (\texttt{-{}-gfn 2 -{}-opt vtight}).}
 \label{sec:results}
 Table~\ref{tab:knockouts} gives three paired on/off tests: the former
 structure templates, the preset length unit, and adaptive move choice.
-Each pair uses the same seeds and starts, and changes the named component
-while retaining the rest of the search at the revision of that test.
-The Supporting Information gives the revisions, drivers, switches, and row
-records.
+Each pair uses the same seeds and starts and changes only the named component.
+The Supporting Information gives the revisions, drivers, switches, and row records.
 
 % knockout table: start
 \begin{table*}
@@ -524,12 +522,10 @@ On LJ\(_{38}\), both revisions hit every seed, but their median call costs
 are 10615.5 and 127839.5 combined energy-and-gradient passes
 \((p=4.9\times 10^{-4})\).
 That comparison spans every code change between the two revisions.
-The complete panel is in the Supporting Information.
+Section~\siref{sec:si-template-era} lists the full panel.
 
 \subsection{No detected effect from two adaptations}
-At twelve seeds, neither rescaling the preset lengths nor replacing adaptive
-move choice by a uniform draw produces a detectable hit-rate change in the
-tested panels.
+At twelve seeds the two adaptations show no hit-rate change in the tested panels.
 Rescaling the preset lengths to the Morse pair minimum changes the hits on no
 cluster at \(p<0.05\).
 Both arms hit M\(_{55}\) and M\(_{80}\) at \(\rho=6\) on every seed.
@@ -546,8 +542,8 @@ draw 75 (pooled McNemar \(p=0.85\), interval \(-\)0.13 to 0.09).
 \subsection{The template-free search reaches trapped minima}
 \label{sec:protocol}
 \label{sec:gmin}
-GMIN is the Wales-group basin-hopping program and provides a reference walk
-on these landscapes \cite{wales1997,oakley2013,walesGmin}.
+GMIN is the Wales-group basin-hopping program used as the reference walk
+\cite{wales1997,oakley2013,walesGmin}.
 Table~\ref{tab:gmin} reports this code and GMIN, each at its own numeric
 ceiling, on Lennard-Jones, Morse, and Gupta clusters.
 Each block runs both arms of each cluster on seeds 2000--2011 in
@@ -558,23 +554,19 @@ LJ\(_{38}\) introduction file: \(T=1.0\), step \(0.40\), a taboo list of the
 last \(20\) minima within \(4.0\), and a restart after \(40\) steps without a
 new lowest minimum; the Morse rows add GMIN's native \texttt{MORSE} keyword
 and \(\rho\).
-On Au\(_{55}\) GMIN runs the Gupta potential with the gold parameters of
-Darby et al.\ \cite{darbyCuAu2002} at \(T=0.1\)~eV, with the step and the
-taboo radius scaled by \(r_0/2^{1/6}\) and GMIN's container radius, and the
-gold driver of this code applies the basin bias of
-equation~\ref{eq:delta} on a stride of 8.
-The Supporting Information gives the inputs, source pin, revisions, hosts,
-records, and commands.
+On Au\(_{55}\) GMIN runs the Gupta potential with Darby et al.\ gold parameters \cite{darbyCuAu2002} at \(T=0.1\)~eV.
+The step and the taboo radius scale by \(r_0/2^{1/6}\) and by GMIN's container radius.
+This code's gold driver applies the basin bias of equation~\ref{eq:delta} on a stride of 8.
+Section~\siref{sec:si-gmin} and Section~\siref{sec:host} give the inputs, source pin, revisions, hosts, records, and commands.
 
 The numeric ceilings in Table~\ref{tab:gmin} use different units: one
 combined energy-and-gradient pass for this code and one
 \texttt{POTENTIAL} entry for GMIN, including entries with
 \texttt{GRADT=false}. The committed GMIN rows do not separate entries by
 gradient request.
-At this code's ceiling the hit counts of the template-free predecessor revision are 7 of 12 on
-LJ\(_{98}\).
-On LJ\(_{75}\) those hit counts are 5 of 12.
-At GMIN's ceiling on those two clusters the hit counts are 0 of 12 and 0 of 12.
+The template-free predecessor hits 7 of 12 on LJ\(_{98}\) at this code's ceiling.
+It hits 5 of 12 on LJ\(_{75}\).
+At GMIN's ceiling those hit counts are 0 of 12 and 0 of 12.
 This code's seven misses on LJ\(_{75}\) end on one shelf at \(-396.282249\).
 This code's five misses on LJ\(_{98}\) end on one shelf at \(-543.642957\).
 The gaps above the Cambridge reference are \(1.210\) on LJ\(_{75}\) and \(0.022404\) on LJ\(_{98}\).
@@ -582,7 +574,7 @@ The twelve GMIN runs on LJ\(_{75}\) end on the LJ\(_{75}\) shelf, within
 \(0.000009\) of \(-396.282249\), from \(-396.282243\) to \(-396.282240\).
 Eleven GMIN runs on LJ\(_{98}\) end on the LJ\(_{98}\) shelf, within \(0.000010\) of
 \(-543.642957\), and seed 2004 ends at \(-540.745\).
-On LJ\(_{38}\) the hit count is 12 of 12 at this code's ceiling and 7 of 12 at GMIN's ceiling.
+LJ\(_{38}\) hits are 12 of 12 at this code's ceiling and 7 of 12 at GMIN's ceiling.
 On LJ\(_{102}\), LJ\(_{103}\), LJ\(_{104}\), and LJ\(_{150}\), this code's hit
 counts are 6, 6, 5, and 8 of 12.
 GMIN's hit counts on those four clusters are 5, 3, 6, and 9 of 12.
@@ -599,7 +591,7 @@ Each arm has its own stopping rule, so no test is printed.
 Both arms hit M\(_{55}\) and M\(_{80}\) at \(\rho=6\) on every seed, and on
 M\(_{80}\) at \(\rho=6\) this code takes the same median of 62677 combined
 energy-and-gradient passes at both revisions.
-With GMIN inputs tuned per cluster by one procedure, at the same ceilings,
+One per-cluster GMIN tuning procedure uses the same ceilings.
 GMIN hits LJ\(_{98}\) on 1 of 12 seeds and LJ\(_{104}\) on 10 of 12,
 against 7 and 5 for an ancestor of the submitted revision in the same
 session.
@@ -691,12 +683,8 @@ GMIN runs its rigid TIP4P potential at a fixed temperature of 2~kJ/mol and
 fixed steps of 0.40 and 0.51.
 The budget counts combined energy-and-gradient passes for this code and
 \texttt{POTENTIAL} entries for GMIN.
-(H\(_2\)O)\(_{25}\) is outside the Wales and Hodges TIP4P set used as the
-reference here, which stops at \(n \le 21\), and it is not scored
-\cite{walesGlobalMinimaWater1998}.
-Takeuchi applied a geometry optimization method to TIP3P and TIP4P
-clusters for \(n \le 30\) and reports new TIP4P global minima at
-\(n = 25\), 28, 29, and 30 \cite{takeuchiWaterClusters2008}.
+Takeuchi optimized TIP3P and TIP4P clusters for \(n \le 30\)
+\cite{takeuchiWaterClusters2008}.
 At this code's ceiling the lowest energy there is \(-1113.035\)~kJ/mol.
 At GMIN's ceiling the lowest energy there is \(-1087.334\)~kJ/mol.
 On (H\(_2\)O)\(_{21}\) each arm records 0 of 12.
@@ -749,21 +737,18 @@ Cluster & Arm & Result \\
 \subsection{Independent starts under recorded stops}
 \label{sec:ase}
 Each arm stops at a hit, at the budget, or at the wall cap recorded for that run.
-The Atomic Simulation Environment provides a basin-hopping optimizer and a
-minima-hopping optimizer \cite{larsenAse2017,goedecker2004}.
-At its constructor defaults ASE basin hopping displaces every atom at random,
-and minima hopping escapes by short molecular dynamics.
+ASE provides a basin-hopping optimizer and a minima-hopping optimizer \cite{larsenAse2017,goedecker2004}.
+At constructor defaults, basin hopping displaces every atom at random.
+Minima hopping escapes by short molecular dynamics.
 These runs do not share a start with this code.
 Every run stopped at a hit, at the budget, or at the recorded wall cap shown
 in the table.
 Table~\ref{tab:ase} runs the submitted revision on four Lennard-Jones
 clusters and Au\(_{55}\), and Table~\ref{tab:ase-morse} runs an ancestor of
 that revision on four Morse clusters.
-ASE minima hopping is wall-capped: every one of its runs in both tables
-ended at the cap with the call count still under the budget.
-Basin hopping reached the cap on 35 of the 60 runs of Table~\ref{tab:ase}
-and on every run of Table~\ref{tab:ase-morse}, and no run of this code
-reached it.
+ASE minima hopping is wall-capped: every run in both tables ended at the cap under the budget.
+Basin hopping reached the cap on 35 of 60 runs in Table~\ref{tab:ase}.
+It reached the cap on every Morse run, and this code reached none.
 This code's hit counts are 12 of 12 on LJ\(_{38}\) and LJ\(_{55}\),
 7 of 12 on LJ\(_{98}\), and 5 of 12 on LJ\(_{104}\).
 ASE basin hopping's hit count is 1 of 12 on LJ\(_{55}\) and 0 of 12 on each other atomic cluster in the table.
@@ -870,10 +855,8 @@ M\(_{55}\), \(\rho=14\) & \(1\times 10^{6}\) & 47.552 & This code & 8/4/0 & 8/12
 % Rohit: CREST hit counts. The octamer cell stays as the table prints it.
 \subsection{Tight-binding clusters against CREST}
 \label{sec:crest}
-CREST searches conformer and cluster space by metadynamics on GFN
-tight-binding Hamiltonians \cite{prachtCrestProgramExploration2024}.
-Table~\ref{tab:crest} reports anneal and CREST 3.0.2 on the GFN2-xTB
-water octamer
+CREST searches conformers and clusters by metadynamics on GFN tight-binding Hamiltonians \cite{prachtCrestProgramExploration2024}.
+Table~\ref{tab:crest} reports anneal and CREST 3.0.2 on the GFN2-xTB water octamer
 \cite{bannwarthGfn2xtbanAccurateBroadly2019}.
 CREST takes no seed.
 On (H\(_2\)O)\(_8\), seeds 2000--2011 are the anneal rows and seeds 17000--17011
@@ -892,8 +875,7 @@ seeds 2008--2011 never started, and the 8 finished seeds sit at one best energy,
 The ammonia, carbon, and silicon arms are in the Supporting Information,
 each at the stop recorded for that arm.
 On C\(_{10}\) the target is the lowest energy any run reached.
-The Supporting Information gives the settings, revisions, and records, and
-the CREST arms that the budget rule removes.
+Section~\siref{sec:si-crest} gives the settings, revisions, records, and the CREST arms that the budget rule removes.
 
 % crest table: start
 \begin{table}
