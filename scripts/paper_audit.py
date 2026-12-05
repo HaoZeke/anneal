@@ -5119,6 +5119,106 @@ def covalent_protocol(audit: Audit, rows: list[dict[str, str]]) -> None:
     audit.said(SI, "\\texttt{" + " ".join(flag.replace("--", "-{}-") for flag in flags) + "}")
 
 
+def covalent_si_counts(audit: Audit) -> None:
+    """The SI states the C10, Si10, and C20 counts from the covalent rows.
+
+    Each pair of arms stops differently. A hit-rate test enters the Holm
+    family only when the two arms share one stopping rule, so these
+    sentences state the counts.
+    """
+    seeds_path = "bench/covalent-h2h/gfn2/seeds.csv"
+    rows_path = "bench/covalent-h2h/gfn2/rows.csv"
+    false_path = "bench/covalent-h2h/gfn2/false-hits.csv"
+    driver_path = "scripts/covalent_h2h/gfn2_crest.py"
+    seeds = audit.rows(seeds_path)
+    rows = audit.rows(rows_path)
+    false_rows = audit.rows(false_path)
+    driver = audit.text(driver_path)
+    c10_anneal = pick(seeds, system="c10", code="anneal-general")
+    c10_crest = pick(seeds, system="c10", code="crest")
+    ring = min(float(r["best"]) for r in c10_anneal + c10_crest)
+    gap = median([float(r["best"]) for r in c10_crest]) - ring
+    ring_text = f"{ring:.8f}"
+    gap_text = f"{gap:.3f}"
+    reference = float(re.search(r'"c10": (-?[0-9.]+)', driver).group(1))
+    audit.record(abs(ring - reference) <= 1e-12, seeds_path,
+                 "the lowest C10 energy is the driver ring reference", ring_text, f"{reference:.8f}")
+    audit.said(driver_path, "the C10 minimum is the cumulenic ring")
+    audit.cell(seeds_path, "C10 anneal hits", f"{hits_of(c10_anneal)}/{len(c10_anneal)}", frac(c10_anneal))
+    audit.cell(seeds_path, "C10 CREST hits", f"{hits_of(c10_crest)}/{len(c10_crest)}", frac(c10_crest))
+    audit.cell(seeds_path, "C10 ring energy", ring_text, ring)
+    audit.cell(seeds_path, "C10 median CREST gap", gap_text, gap)
+    c10 = (
+        f"anneal hits {hits_of(c10_anneal)} of {len(c10_anneal)} of those rows and "
+        f"CREST hits {hits_of(c10_crest)} of {len(c10_crest)}. "
+        f"The cumulenic ring is at \\({ring_text}\\)~eV. "
+        f"The median of the {len(c10_crest)} CREST energies lies \\({gap_text}\\)~eV above that ring. "
+        "The stops differ, and there is no paired test."
+    )
+    audit.record("fisher" not in c10.casefold(), SI, "the C10 count sentence carries no Fisher value",
+                 "absent", "absent" if "fisher" not in c10.casefold() else "present")
+    audit.said(SI, c10)
+
+    audit.record(len(false_rows) == 1, false_path, "one Si10 false-hit row", "1", str(len(false_rows)))
+    if len(false_rows) != 1:
+        return
+    named = false_rows[0]
+    si_raw = [r for r in pick(rows, system="si10", code="anneal-general")
+              if r["code_revision"] == named["code_revision"]]
+    key = (named["system"], named["code"], named["code_revision"], named["seed"])
+    si_anneal = [
+        dict(r, hit="false") if (r["system"], r["code"], r["code_revision"], r["seed"]) == key else r
+        for r in si_raw
+    ]
+    si_crest = [r for r in pick(seeds, system="si10", code="crest") + pick(rows, system="si10", code="crest")
+                if float(r["charged"]) > 0]
+    recorded = [r for r in si_raw if r["seed"] == named["seed"]]
+    audit.record(len(recorded) == 1 and hits_of(recorded) == 1 and hits_of(si_anneal) == len(si_anneal) - 1,
+                 false_path, "the false-hit row is a miss in the Si10 count",
+                 f"{hits_of(si_anneal)}/{len(si_anneal)}", frac(si_anneal))
+    audit.cell(rows_path, "Si10 corrected anneal hits", f"{hits_of(si_anneal)}/{len(si_anneal)}", frac(si_anneal))
+    audit.cell(rows_path, "Si10 CREST hits", f"{hits_of(si_crest)}/{len(si_crest)}", frac(si_crest))
+    si10 = (
+        "With the row \\path{false-hits.csv} names counted as a miss, "
+        f"anneal hits {hits_of(si_anneal)} of {len(si_anneal)}. "
+        f"CREST hits {hits_of(si_crest)} of {len(si_crest)} runs that made a call."
+    )
+    audit.said(SI, si10)
+
+    c20_rev = next(revision for system, revision, _sentence in GFN2_REVISION_TESTS if system == "C20")
+    c20_anneal = [r for r in pick(rows, system="c20", code="anneal-general")
+                  if r["code_revision"].startswith(c20_rev)]
+    c20_crest = [r for r in pick(rows, system="c20", code="crest") if r["code_revision"].startswith(c20_rev)]
+    cage = float(re.search(r'"c20": (-?[0-9.]+)', driver).group(1))
+    tol = float(re.search(r"DEFAULT_HIT_TOL: float = ([0-9.eE+-]+)", audit.text("scripts/target_tol.py")).group(1))
+    above = all(float(r["best"]) > cage + tol for r in c20_anneal + c20_crest)
+    audit.record(above and hits_of(c20_anneal) == hits_of(c20_crest) == 0 and len(c20_anneal) == len(c20_crest),
+                 rows_path, "C20 both arms miss the cage",
+                 f"0/{len(c20_anneal)}", f"{hits_of(c20_anneal)}/{len(c20_anneal)} {hits_of(c20_crest)}/{len(c20_crest)}")
+    below = sum(float(x["best"]) < float(y["best"]) for x in c20_anneal for y in c20_crest)
+    pairs = len(c20_anneal) * len(c20_crest)
+    audit.cell(rows_path, "C20 anneal lower pairs", str(below), float(below))
+    audit.cell(rows_path, "C20 pair count", str(pairs), float(pairs))
+    c20 = (
+        f"Both arms hit {hits_of(c20_anneal)} of {len(c20_anneal)}. "
+        f"The anneal energy is lower on {below} of the {pairs} pairs of one anneal row with one CREST row. "
+        "The stops differ, and there is no paired test."
+    )
+    audit.record("fisher" not in c20.casefold(), SI, "the C20 count sentence carries no Fisher value",
+                 "absent", "absent" if "fisher" not in c20.casefold() else "present")
+    audit.said(SI, c20)
+    paragraph = tex_without_comments(audit.text(SI))
+    start = paragraph.index("\\emph{Carbon and silicon clusters.}")
+    end = paragraph.index("\\emph{Arms that the budget rule removes.}")
+    carbon = paragraph[start:end]
+    audit.record("fisher" not in carbon.casefold(), SI,
+                 "the carbon and silicon paragraph carries no Fisher value", "absent",
+                 "absent" if "fisher" not in carbon.casefold() else "present")
+    manuscript = collapse(tex_without_comments(audit.text(TEX)))
+    audit.record("cumulenic ring" not in manuscript, TEX, "the C10 ring energy stays in the SI", "absent",
+                 "absent" if "cumulenic ring" not in manuscript else "present")
+
+
 COVALENT_SYSTEMS = {"Si10": "sw10", "Si13": "sw13", "Si20": "sw20", "C10": "tc10", "C20": "tc20"}
 COVALENT_CODES = {
     "anneal R": "anneal", "anneal P": "anneal-nopriors", "anneal G": "anneal-general",
@@ -10401,7 +10501,7 @@ def run(report: bool = False, write_map: bool = False, pre_submission: bool = Fa
         paired_statistics, manuscript_gmin, withdrawn_benchmarks,
         supporting_information, release, paper_0120,
         gad_published, openconf, conf_miss4, head_to_head, sc96_78_howto, stale_claims,
-        tip4p_panel, covalent_panels, covalent_gfn2, printed_harnesses, record_citation_checks,
+        tip4p_panel, covalent_panels, covalent_gfn2, covalent_si_counts, printed_harnesses, record_citation_checks,
         bench_citation_checks, cited_ref_ancestry_checks, catalog_blob_checks,
         head_only_record_checks, bench_pin_checks, ase_gofee,
         lj_large, bench_prose, manuscript_ase, manuscript_knockouts,

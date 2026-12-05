@@ -802,14 +802,25 @@ A hit is within \(10^{-3}\)~eV of the lowest minimum any run reached.
 On C\(_{10}\) the target is the lowest energy any run reached.
 On C\(_{10}\) both arms are the rows of \path{seeds.csv}, which name no
 revision.
+anneal hits 11 of 12 of those rows and CREST hits 4 of 12.
+The cumulenic ring is at \(-571.32273783\)~eV.
+The median of the 12 CREST energies lies \(4.446\)~eV above that ring.
+The stops differ, and there is no paired test.
 On Si\(_{10}\) the rows of this code are those of \path{rows.csv} at
 revision \texttt{f3d6a050}, run again beside the CREST runs, and the row
 that \path{false-hits.csv} names is a miss.
 The CREST rows are those of \path{seeds.csv} and of \path{rows.csv} at
 \texttt{e71e5de9}; on seed 2009 xtb's SCC did not converge on the start, so
 that CREST run made no call and is dropped.
+With the row \path{false-hits.csv} names counted as a miss, anneal hits
+11 of 12.
+CREST hits 11 of 11 runs that made a call.
 On C\(_{20}\) both arms are the rows of \path{rows.csv} at
 \texttt{5351f272}.
+Both arms hit 0 of 12.
+The anneal energy is lower on 134 of the 144 pairs of one anneal row
+with one CREST row.
+The stops differ, and there is no paired test.
 
 \emph{Arms that the budget rule removes.}
 The directories are \path{bench/h2o-octamer/},

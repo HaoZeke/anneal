@@ -50,6 +50,7 @@ CHECKS = (
     audit_mod.reproduction_records,
     audit_mod.covalent_panels,
     audit_mod.covalent_gfn2,
+    audit_mod.covalent_si_counts,
     audit_mod.ase_gofee,
     audit_mod.lj_large,
     audit_mod.bench_prose,
@@ -1824,6 +1825,21 @@ def test_voided_si13_rows_are_not_audited_as_valid_results():
     assert "Si13" not in audit_mod.GFN2_SYSTEMS
     assert all(test[0] != "Si13" for test in audit_mod.GFN2_REVISION_TESTS)
     assert not audit.drifts()
+
+
+def test_reverted_covalent_si_counts_are_reported():
+    fragments = (
+        "The cumulenic ring is at",
+        "counted as a miss, anneal hits",
+        "The anneal energy is lower on 134",
+    )
+    for fragment in fragments:
+        audit = audit_mod.Audit()
+        si = audit.text(audit_mod.SI)
+        assert si.count(fragment) == 1
+        audit.text_cache[audit_mod.SI] = si.replace(fragment, "omitted", 1)
+        audit_mod.covalent_si_counts(audit)
+        assert "prose" in [r[2] for r in audit.drifts()]
 
 
 def test_an_unnamed_gfn2_false_hit_is_reported():
