@@ -37,8 +37,9 @@ pub const Q_M: f64 = -1.04;
 /// Jorgensen et al. give the oxygen pair as `A = 600e3` kcal/mol Å^12 and
 /// `C = 610` kcal/mol Å^6. The kcal-to-kJ factor converts them to GMIN's
 /// `C12` and `C6`.
-/// The well depth is `C6² / 4 C12`; the rounded 0.6485 leaves every cluster
-/// minimum about 1.3e-3 kJ/mol per molecule above the database energies.
+/// The well depth is `C6² / 4 C12`. A rounded 0.6485 would leave every
+/// cluster minimum about 1.3e-3 kJ/mol per molecule above the database
+/// energies.
 pub const EPSILON: f64 =
     super::gmin_tip4p::C6 * super::gmin_tip4p::C6 / (4.0 * super::gmin_tip4p::C12);
 /// Oxygen Lennard-Jones diameter, `(C12 / C6)^(1/6)`, angstrom.
