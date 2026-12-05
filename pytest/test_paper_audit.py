@@ -861,6 +861,43 @@ def test_a_claim_that_the_template_era_rows_hold_is_reported():
         (audit_mod.SI, "no sentence says the later code matches the template-assisted rows")]
 
 
+def test_a_drifted_template_era_gain_in_the_text_is_reported():
+    for old, new in (("The same span raises M\\(_{80}\\) at \\(\\rho=6\\) from 2 of 12 to 12 of 12",
+                      "The same span raises M\\(_{80}\\) at \\(\\rho=6\\) from 3 of 12 to 12 of 12"),
+                     ("The same span lifts M\\(_{80}\\) at \\(\\rho=6\\) from 2 of 12 to 12 of 12.",
+                      "The same span lifts M\\(_{80}\\) at \\(\\rho=6\\) from 2 of 12 to 11 of 12."),
+                     ("rises from 563 to 22596 calls\n(", "rises from 563 to 22597 calls\n("),
+                     ("From the template-assisted revision to the submitted revision, the\n"
+                      "M\\(_{55}\\) median at \\(\\rho=6\\) rises from 563 to 22596 calls.",
+                      "From the template-assisted revision to the later revision, the\n"
+                      "M\\(_{55}\\) median at \\(\\rho=6\\) rises from 563 to 22596 calls.")):
+        audit = audit_mod.Audit()
+        tex = audit.text(audit_mod.TEX)
+        assert tex.count(old) == 1
+        audit.text_cache[audit_mod.TEX] = tex.replace(old, new)
+        audit_mod.template_era(audit)
+        assert [(r[1], r[2]) for r in audit.drifts()] == [(audit_mod.TEX, "prose")]
+
+
+def test_m55_calls_compared_at_the_later_revision_are_reported(monkeypatch):
+    era = audit_mod.load_script("template_era_table_audit", "paper/jctc/scripts/template_era_table.py")
+    compared = era.compared()
+    m55 = next(line for _, block in compared for line in block if line["system"] == "m55r6")
+    moved = [(revision, [*block, m55] if revision == era.TABLE.REVISION else block) for revision, block in compared]
+    real = audit_mod.load_script
+
+    def loaded(name, path):
+        module = real(name, path)
+        if path.endswith("template_era_table.py"):
+            monkeypatch.setattr(module, "compared", lambda: moved)
+        return module
+
+    monkeypatch.setattr(audit_mod, "load_script", loaded)
+    audit = audit_mod.Audit()
+    audit_mod.template_era(audit)
+    assert [r[2] for r in audit.drifts()] == ["the M55 rho=6 calls are compared at the submitted revision only"]
+
+
 def test_a_drifted_template_era_cell_is_reported():
     audit = audit_mod.Audit()
     si = audit.text(audit_mod.SI)

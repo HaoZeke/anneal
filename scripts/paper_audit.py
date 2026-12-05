@@ -2450,6 +2450,35 @@ def template_era(audit: Audit) -> None:
     audit.said(TEX, f"LJ\\(_{{75}}\\) hits fall from {lj75_before} of 12 to {lj75_after}, and the LJ\\(_{{38}}\\) "
                     f"median call\ncost rises from {calls_text(lj38_before)} to {calls_text(lj38_after)}.")
     audit.said(TEX, "That comparison spans every code change between the two revisions.")
+    blocks = {revision: {line["system"]: line for line in block} for revision, block in era.compared()}
+    later, submitted = blocks.get(era.TABLE.REVISION, {}), blocks.get(era.TABLE.SUBMITTED, {})
+    audit.record("m80r6" in later, path, "the M80 rho=6 gain is in the span of the LJ75 and LJ38 losses",
+                 "present", "present" if "m80r6" in later else "absent")
+    audit.record("m55r6" not in later and "m55r6" in submitted, path,
+                 "the M55 rho=6 calls are compared at the submitted revision only", "submitted only",
+                 "submitted only" if "m55r6" not in later and "m55r6" in submitted else
+                 " ".join(sorted(revision[:8] for revision, block in blocks.items() if "m55r6" in block)) or "absent")
+    if "m80r6" in later and "m55r6" in submitted:
+        m80, m55 = later["m80r6"], submitted["m55r6"]
+        m80_hits = [sum(r["hit"] == "1" for r in m80[side]) for side in ("before", "after")]
+        m55_hits = [sum(r["hit"] == "1" for r in m55[side]) for side in ("before", "after")]
+        m80_calls = [calls_text(era.calls(m80[side], 0.5)) for side in ("before", "after")]
+        m55_calls = [calls_text(era.calls(m55[side], 0.5)) for side in ("before", "after")]
+        audit.record(m55_hits == [12, 12], path, "M55 rho=6 hits stay 12 of 12", "12 12",
+                     " ".join(map(str, m55_hits)))
+        audit.said(TEX, "That comparison spans every code change between the two revisions.\n"
+                        f"The same span raises M\\(_{{80}}\\) at \\(\\rho=6\\) from {m80_hits[0]} of 12 to "
+                        f"{m80_hits[1]} of 12\n(\\(p={era.PANEL.show_exact_p(m80['mcnemar_p'], True)[2:-2]}\\), "
+                        f"interval {era.PANEL.show_interval(*m80['newcombe'])}, median calls from\n"
+                        f"{m80_calls[0]} to {m80_calls[1]}).")
+        audit.said(TEX, "From the template-assisted revision to the submitted revision, the\n"
+                        f"M\\(_{{55}}\\) median at \\(\\rho=6\\) rises from {m55_calls[0]} to {m55_calls[1]} calls\n"
+                        f"(\\(p={era.PANEL.show_p(m55['wilcoxon_calls'], True)[2:-2]}\\)) with hits staying "
+                        f"{m55_hits[1]} of 12.")
+        audit.said(TEX, f"cost rises from {calls_text(lj38_before)} to {calls_text(lj38_after)}.\n"
+                        f"The same span lifts M\\(_{{80}}\\) at \\(\\rho=6\\) from {m80_hits[0]} of 12 to "
+                        f"{m80_hits[1]} of 12.\nFrom the template-assisted revision to the submitted revision, the\n"
+                        f"M\\(_{{55}}\\) median at \\(\\rho=6\\) rises from {m55_calls[0]} to {m55_calls[1]} calls.")
     for path_ in (TEX, SI, COVER):
         sentences = re.split(r"(?<=[.;])\s+", collapse(audit.text(path_)))
         claims = [s[:80] for s in sentences if re.search(r"templat", s, re.I) and MATCH_CLAIM.search(s)
