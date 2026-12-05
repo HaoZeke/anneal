@@ -6249,10 +6249,8 @@ def science_claims(audit: Audit) -> None:
             found = re.search(rf"\b{word}", audit.text(path), re.IGNORECASE)
             audit.record(found is None, path, f"the text does not say {word}", "absent",
                          "absent" if found is None else "present")
-    audit.said(TEX, "Three parts of the search have a run with and without them, and Section~\\ref{sec:knockouts} "
-                    "reports all three: the structure templates (Section~\\siref{sec:priors}), at two revisions in the "
-                    "history of the submitted revision, and the length unit and the choice among the moves, on the "
-                    "search source of the submitted revision.")
+    audit.said(TEX, "Section~\\ref{sec:knockouts} reports the three on/off runs, and "
+                    "Section~\\siref{sec:priors} defines the structure templates.")
     audit.said(TEX, "\\subsection{Mechanism and design rationale}")
     audit.said(TEX, "Together these mechanisms address the two funnel difficulties of\n"
                     "Section~\\ref{sec:intro}: proposing a crossing and not spending the remaining\n"
