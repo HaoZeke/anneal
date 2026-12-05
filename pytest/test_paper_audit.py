@@ -4773,6 +4773,117 @@ def test_a_wall_cap_span_in_the_following_sentence_is_reported():
         ("DRIFT", audit_mod.TEX, "the following sentence names no wall-cap span", "absent", "present")]
 
 
+def test_a_reverted_ase_wall_budget_sentence_is_reported():
+    """The charged-call sentences are required, and the old cap sentence is rejected."""
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    charged = "The minima-hopping runs that stopped at the wall were charged 3933 to 86949 calls."
+    uncapped = "Uncapped ASE 3.29.0 minima hopping hits 6 of 6 seeds on LJ\\(_{55}\\)"
+    assert charged in tex
+    assert uncapped in tex
+    assert "Config::for\\_cluster" in tex
+    reverted = tex.replace(charged, "The minima-hopping runs that stopped at the wall were charged some calls.")
+    audit.text_cache[audit_mod.TEX] = reverted
+    audit_mod.manuscript_ase(audit)
+    assert any(row[2] == "prose" and "3933 to 86949" in row[3] for row in audit.drifts())
+
+
+def test_a_blanket_tabulated_wall_stop_is_reported():
+    """The stop sentence is the stop column, and the blanket wall claim is rejected."""
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    false = "Those runs stop at a hit and the tabulated runs stop at the wall."
+    rows = []
+    for path in (ROOT / "paper/jctc/data/ase_panel").glob("*/rows.csv"):
+        rows.extend(csv.DictReader(path.open()))
+    systems = (*audit_mod.ASE_PANEL, *audit_mod.MORSE_PANEL)
+
+    def family(arm):
+        return [row for system in systems for row in rows if row["system"] == system and row["arm"] == arm]
+
+    tally = audit_mod.ase_stop_tally((
+        ("minima hopping", family("ase_mh")),
+        ("basin hopping", family("ase_bh")),
+        (audit_mod.RECOMMENDED_STOP_ARM, family("recommended")),
+    ))
+    assert false not in tex
+    assert tally in tex
+    start = tex.index(tally)
+    audit.text_cache[audit_mod.TEX] = tex[:start] + false + tex[start + len(tally):]
+    audit_mod.manuscript_ase(audit)
+    labels = [row[2] for row in audit.drifts()]
+    assert "prose" in labels
+    assert "the tabulated runs do not share one wall stop" in labels
+
+
+def _ase_arm_rows(arm):
+    rows = []
+    for path in (ROOT / "paper/jctc/data/ase_panel").glob("*/rows.csv"):
+        rows.extend(csv.DictReader(path.open()))
+    return [row for row in rows if row["arm"] == arm]
+
+
+def test_a_recommended_stop_arm_stays_on_its_own_rows():
+    """Dropping the arm name, or swapping or merging it with anneal, is a drift."""
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    recommended = audit_mod.ase_stop_triple(_ase_arm_rows("recommended"))
+    anneal = audit_mod.ase_stop_triple(_ase_arm_rows("anneal"))
+    rec_counts = audit_mod.ase_stop_counts(_ase_arm_rows("recommended"))
+    ann_counts = audit_mod.ase_stop_counts(_ase_arm_rows("anneal"))
+    merged = "/".join(str(rec_counts[name] + ann_counts[name]) for name in audit_mod._STOP_ORDER)
+    label = audit_mod.RECOMMENDED_STOP_ARM
+    named = f"{label} {recommended}"
+    assert named in tex
+    assert anneal != recommended
+    assert f"{label} {anneal}" not in tex
+    assert f"{label} {merged}" not in tex
+
+    def expect_prose(changed):
+        probe = audit_mod.Audit()
+        probe.text_cache[audit_mod.TEX] = changed
+        audit_mod.manuscript_ase(probe)
+        assert any(row[2] == "prose" and "Config::recommended" in row[3] for row in probe.drifts())
+
+    expect_prose(tex.replace(named, f"this code {recommended}", 1))
+    expect_prose(tex.replace(named, f"{label} {anneal}", 1))
+    expect_prose(tex.replace(named, f"{label} {merged}", 1))
+
+
+def test_a_reverted_si_cap_phrase_is_reported():
+    """The old cap phrase in the Supporting Information fails the arm check."""
+    audit = audit_mod.Audit()
+    si = audit.text(audit_mod.SI)
+    old = "the slowest wall of the cluster preset of this code"
+    assert old not in si
+    current = "That arm is not a configuration of the main-text tables."
+    assert current in si
+    audit.text_cache[audit_mod.SI] = si.replace(
+        current,
+        "after the slowest wall of the cluster preset of this code. " + current,
+        1,
+    )
+    audit_mod.manuscript_ase(audit)
+    assert ("DRIFT", audit_mod.SI, "the cap sentence names the arm that sets it", "absent", "present") in audit.drifts()
+
+
+def test_a_reverted_ase_cap_arm_sentence_is_reported():
+    """Restoring the old cap attribution fails the arm check."""
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    current = (
+        "the slowest wall of \\texttt{Config::for\\_cluster} on a Lennard-Jones cluster and of\n"
+        "\\texttt{Config::for\\_cluster\\_with\\_scales} on Au\\(_{55}\\)."
+    )
+    former = "the slowest wall of the cluster preset of this code on that cluster."
+    assert current in tex
+    audit.text_cache[audit_mod.TEX] = tex.replace(current, former, 1)
+    audit_mod.manuscript_ase(audit)
+    labels = [row[2] for row in audit.drifts()]
+    assert "prose" in labels
+    assert "the cap sentence names the arm that sets it" in labels
+
+
 def _claim_hits(extra, path, token):
     audit = audit_mod.Audit()
     audit.text_cache[path] = audit.text(path) + "\nDone. " + extra + "\n"

@@ -818,8 +818,6 @@ minima-hopping optimizer \cite{larsenAse2017,goedecker2004}.
 At its constructor defaults ASE basin hopping displaces every atom at random,
 and minima hopping escapes by short molecular dynamics.
 These runs do not share a start with this code.
-Every run stopped at a hit, at the budget, or at the recorded wall cap shown
-in the table.
 Table~\ref{tab:ase} runs the submitted revision on four Lennard-Jones
 clusters and Au\(_{55}\), and Table~\ref{tab:ase-morse} runs an ancestor of
 that revision on four Morse clusters.
@@ -837,8 +835,17 @@ On the Morse clusters this code's hit counts are 12 of 12 on M\(_{38}\) and M\(_
 \(\rho=6\), and 9 and 8 of 12 at \(\rho=14\).
 ASE basin hopping's hit count is 0 of 12 on each Morse cluster.
 ASE minima hopping's hit count is 0 of 12 on each Morse cluster.
-Every Morse basin-hopping run and every minima-hopping run stopped at the wall cap.
-The cap is three times the slowest wall of this code on that cluster.
+The cap is three times the slowest wall of \texttt{Config::for\_cluster} on each
+Lennard-Jones cluster, of \texttt{Config::for\_cluster\_with\_scales} on
+Au\(_{55}\), and of \texttt{Config::with\_scales} at the Morse length with the
+Bayes screen of \texttt{Config::for\_cluster} on each Morse cluster.
+The minima-hopping runs that stopped at the wall were charged 3933 to 86949 calls.
+The basin-hopping runs that stopped at the wall were charged 6256 to 590386 calls.
+On LJ\(_{55}\) the wall-capped minima-hopping runs were charged 18558 to 24077 calls.
+Uncapped ASE 3.29.0 minima hopping hits 6 of 6 seeds on LJ\(_{55}\), seeds 2000 to 2005,
+at 41285 to 381691 calls.
+Summed over both tables, the Stop column gives minima hopping 0/0/108, basin hopping 1/24/83, and \texttt{Config::recommended} 77/31/0.
+The stops differ, and there is no paired test.
 
 % ase-panel table: start
 \begin{table}
@@ -850,7 +857,8 @@ on Au\(_{55}\), with no species labels, which is not the Au\(_{55}\) preset of T
 Seeds 2000--2011.
 The budget of this code counts one call per combined energy and gradient pass.
 Cap is the wall in seconds after which a run stops at its next check, three times
-the slowest wall of the cluster preset of this code on that cluster.
+the slowest wall of \texttt{Config::for\_cluster} on a Lennard-Jones cluster and of
+\texttt{Config::for\_cluster\_with\_scales} on Au\(_{55}\).
 Stop counts the runs that ended at a hit, at the budget, and at the wall cap, in that order.
 A wall count is a miss still under the budget. A budget count used the full call budget and missed.
 No run of this code ended at the wall cap.
@@ -896,7 +904,8 @@ of the Morse pair at an ancestor of the submitted revision, against the basin ho
 Seeds 2000--2011.
 The budget of this code counts one call per combined energy and gradient pass.
 Cap is the wall in seconds after which a run stops at its next check, three times
-the slowest wall of the cluster preset of this code on that cluster.
+the slowest wall of \texttt{Config::with\_scales} at the Morse length with the Bayes
+screen of \texttt{Config::for\_cluster} on that cluster.
 Stop counts the runs that ended at a hit, at the budget, and at the wall cap, in that order.
 A wall count is a miss still under the budget. A budget count used the full call budget and missed.
 No run of this code ended at the wall cap.
