@@ -183,7 +183,7 @@ def table(caption: list[str], label: str, rows: list[str]) -> str:
         "\\centering",
         "\\scriptsize",
         "\\setlength{\\tabcolsep}{3pt}",
-        "\\setlength{\\arraystretch}{0.92}",
+        "\\renewcommand{\\arraystretch}{0.92}",
         "\\begin{tabular}{@{}llrllll@{}}",
         "\\toprule",
         "Cluster & Budget & Cap & Arm & Stop & Hits & Wall (s) \\\\",

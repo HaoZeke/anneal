@@ -59,6 +59,7 @@ CHECKS = (
     audit_mod.manuscript_priors,
     audit_mod.panel_references,
     audit_mod.generated_tables,
+    audit_mod.arraystretch_form,
     audit_mod.sutton_chen,
     audit_mod.supporting_numbers,
     audit_mod.crest_equal,
@@ -5703,3 +5704,101 @@ def test_a_rounded_tip4p_well_depth_is_a_drift():
     audit.text_cache["src/potentials/tip4p.rs"] = text.replace(TIP4P_EPSILON, "0.6485", 1)
     audit_mod.supporting_numbers(audit)
     assert any(row[2] == "the well depth is GMIN's C6 and C12" for row in audit.drifts())
+
+
+ARRAYSTRETCH_LABEL = "arraystretch is a renewcommand with braces"
+
+
+def test_arraystretch_uses_renewcommand_with_braces():
+    audit = audit_mod.Audit()
+    audit_mod.arraystretch_form(audit)
+    rows = [row for row in audit.results if row[2] == ARRAYSTRETCH_LABEL]
+    assert rows
+    assert [row for row in rows if row[0] != "OK"] == []
+    assert sum(row[1].startswith("paper/jctc/manuscript.tex") for row in rows) == 3
+
+
+def test_a_setlength_arraystretch_is_reported():
+    audit = audit_mod.Audit()
+    text = audit.text(audit_mod.TEX)
+    old = r"\renewcommand{\arraystretch}{0.92}"
+    bad = r"\setlength{\arraystretch}{0.92}"
+    assert text.count(old) == 2
+    audit.text_cache[audit_mod.TEX] = text.replace(old, bad, 1)
+    audit_mod.arraystretch_form(audit)
+    drifts = [row for row in audit.drifts() if row[2] == ARRAYSTRETCH_LABEL]
+    assert len(drifts) == 1
+    assert bad in drifts[0][3]
+    assert drifts[0][1].startswith("paper/jctc/manuscript.tex:")
+
+
+def test_an_unbraced_arraystretch_renewcommand_is_reported():
+    audit = audit_mod.Audit()
+    text = audit.text(audit_mod.TEX)
+    old = r"\renewcommand{\arraystretch}{0.88}"
+    bad = r"\renewcommand\arraystretch{0.88}"
+    assert text.count(old) == 1
+    audit.text_cache[audit_mod.TEX] = text.replace(old, bad, 1)
+    audit_mod.arraystretch_form(audit)
+    drifts = [row for row in audit.drifts() if row[2] == ARRAYSTRETCH_LABEL]
+    assert len(drifts) == 1
+    assert bad in drifts[0][3]
+
+
+def test_a_setlength_arraystretch_in_a_generator_is_reported():
+    audit = audit_mod.Audit()
+    path = "paper/jctc/scripts/gmin_table.py"
+    text = audit.text(path)
+    old = r'"\\renewcommand{\\arraystretch}{0.88}"'
+    bad = r'"\\setlength{\\arraystretch}{0.88}"'
+    assert old in text
+    audit.text_cache[path] = text.replace(old, bad, 1)
+    audit_mod.arraystretch_form(audit)
+    drifts = [row for row in audit.drifts() if row[2] == ARRAYSTRETCH_LABEL]
+    assert len(drifts) == 1
+    assert r"\\setlength{\\arraystretch}{0.88}" in drifts[0][3]
+
+
+def arraystretch_drifts(text):
+    audit = audit_mod.Audit()
+    audit.text_cache[audit_mod.TEX] = text
+    audit_mod.arraystretch_form(audit)
+    return [row for row in audit.drifts()
+            if row[2] == ARRAYSTRETCH_LABEL and row[1].startswith(f"{audit_mod.TEX}:")]
+
+
+@pytest.mark.parametrize("text", [
+    r"\renewcommand{\arraystretch}{0.88}",
+    r"\setlength{\tabcolsep}{3pt}",
+    "% \\setlength{\\arraystretch}{0.9}\n\\renewcommand{\\arraystretch}{0.9}",
+])
+def test_arraystretch_accepts_a_braced_renewcommand(text):
+    assert arraystretch_drifts(text) == []
+
+
+@pytest.mark.parametrize("text", [
+    r"\setlength\arraystretch{0.92}",
+    r"\setlength { \arraystretch }{0.92}",
+    r"\addtolength{\arraystretch}{0.1}",
+    r"\def\arraystretch{0.9}",
+    r"\arraystretch=0.9",
+    r"\arraystretch 0.9",
+    r"\renewcommand*{\arraystretch}{0.9}",
+    "\\setlength\n{\\arraystretch}{0.9}",
+])
+def test_arraystretch_rejects_other_forms(text):
+    assert len(arraystretch_drifts(text)) == 1
+
+
+def test_arraystretch_reports_the_file_line():
+    text = "first\n% a comment line\n\\setlength{\\arraystretch}{0.9}\n"
+    assert [row[1] for row in arraystretch_drifts(text)] == [f"{audit_mod.TEX}:3"]
+
+
+def test_arraystretch_reads_only_tracked_files():
+    scratch = ROOT / "paper" / "jctc" / "untracked-arraystretch-scratch.tex"
+    scratch.write_text("\\setlength{\\arraystretch}{0.9}\n")
+    try:
+        assert scratch.relative_to(ROOT).as_posix() not in audit_mod.arraystretch_paths()
+    finally:
+        scratch.unlink()

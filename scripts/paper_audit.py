@@ -10157,6 +10157,43 @@ def own_references(audit: Audit) -> None:
                      " ".join(loose) or "all defined")
 
 
+_ARRAYSTRETCH_TEX = re.compile(r"\\renewcommand\{\\arraystretch\}\{[^{}]*\}")
+_ARRAYSTRETCH_PY = re.compile(r"\\\\renewcommand\{\\\\arraystretch\}\{[^{}]*\}")
+
+
+def arraystretch_paths() -> list[str]:
+    """Tracked paper TeX, plus the tracked Python that writes it."""
+    return sorted(name for name in git("ls-files", "paper").stdout.splitlines() if name.endswith((".tex", ".py")))
+
+
+def arraystretch_form(audit: Audit) -> None:
+    """\\arraystretch is a macro defined as 1.
+
+    \\setlength{\\arraystretch}{factor} expands the macro and then writes the
+    factor, so the page shows 1 and the factor. The accepted spelling is
+    \\renewcommand{\\arraystretch}{factor}, with braces around the command
+    and around the factor. A Python generator stores that spelling with
+    escaped backslashes.
+    """
+    for path in arraystretch_paths():
+        tex = path.endswith(".tex")
+        # Comments are stripped line by line so a reported line number is the file's.
+        for number, line in enumerate(audit.text(path).splitlines(), 1):
+            if tex:
+                line = tex_without_comments(line)
+            if "\\arraystretch" not in line:
+                continue
+            rest = _ARRAYSTRETCH_PY.sub("", _ARRAYSTRETCH_TEX.sub("", line))
+            ok = "\\arraystretch" not in rest
+            audit.record(
+                ok,
+                f"{path}:{number}",
+                "arraystretch is a renewcommand with braces",
+                line.strip(),
+                r"\renewcommand{\arraystretch}{...}",
+            )
+
+
 def build_receipts(audit: Audit) -> None:
     """The cross-document label files and the pdf-length receipt match the sources they were written from."""
     labels = load_script("cross_labels", "paper/jctc/scripts/cross_labels.py")
@@ -10514,7 +10551,7 @@ def run(report: bool = False, write_map: bool = False, pre_submission: bool = Fa
         bench_citation_checks, cited_ref_ancestry_checks, catalog_blob_checks,
         head_only_record_checks, bench_pin_checks, ase_gofee,
         lj_large, bench_prose, manuscript_ase, manuscript_knockouts,
-        manuscript_priors, panel_references, generated_tables,
+        manuscript_priors, panel_references, generated_tables, arraystretch_form,
         supporting_numbers, manuscript_new, manuscript_followups, cover_letter,
         science_claims, rigid_stall, presets_and_templates, no_anneal_restart,
         hexamer_provenance, template_era, outside_session, morse_g1, gmin_sources,

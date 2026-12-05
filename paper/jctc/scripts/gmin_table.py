@@ -203,7 +203,7 @@ def table() -> str:
             "\\centering",
             "\\scriptsize",
             "\\setlength{\\tabcolsep}{2pt}",
-            "\\setlength{\\arraystretch}{0.88}",
+            "\\renewcommand{\\arraystretch}{0.88}",
             one_arm(
                 "This code, energy-and-gradient passes",
                 "Passes",
