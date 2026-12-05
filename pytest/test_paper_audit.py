@@ -81,6 +81,7 @@ CHECKS = (
     audit_mod.citation_metadata,
     audit_mod.figure_source_scripts,
     audit_mod.bibliography_keys,
+    audit_mod.intro_cites,
     audit_mod.conversion_literals,
     audit_mod.own_references,
     audit_mod.build_receipts,
@@ -5802,3 +5803,42 @@ def test_arraystretch_reads_only_tracked_files():
         assert scratch.relative_to(ROOT).as_posix() not in audit_mod.arraystretch_paths()
     finally:
         scratch.unlink()
+
+
+def test_reverted_intro_cites_are_reported():
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    si = audit.text(audit_mod.SI)
+    decahedron = (
+        "a Marks decahedron, a decahedral\n"
+        "exception Wales and Doye report\n"
+        "\\cite{wales1997,marksSurfaceStructureEnergetics1984,walesCambridgeClusterDatabase}."
+    )
+    tetra = "a tetrahedral structure of energy\n\\(-543.665361\\)\n\\cite{leary1999}"
+    program = "and the ABCluster program\n\\cite{zhang2015}."
+    what = (
+        "ABCluster is the artificial bee colony algorithm for cluster global\n"
+        "optimization.\n"
+        "\\cite{zhang2015}"
+    )
+    counts = (
+        "the rows recorded for this comparison show that\n"
+        "ABCluster 3.4 hits 0 of 12 seeds and the recommended\n"
+        "preset hits 4 of 12, the stops differ"
+    )
+    assert decahedron in tex
+    assert tetra in tex
+    assert program in tex
+    assert what in si
+    assert counts in si
+    counts_block = si.split("the rows recorded for this comparison", 1)[1].split("\\section{Structure plates}", 1)[0]
+    assert "zhang2015" not in counts_block
+    audit.text_cache[audit_mod.TEX] = tex.replace(
+        decahedron,
+        "a Marks decahedron\n\\cite{wales1997}, at sizes where most low minima are icosahedral\n\\cite{wales1997}.",
+        1,
+    ).replace(tetra, "a tetrahedral structure\n\\cite{wales1997}", 1).replace(program, ".\n", 1)
+    audit.text_cache[audit_mod.SI] = si.replace(what, "ABCluster is listed among other searches", 1).replace(
+        counts, "ABCluster is listed among other searches", 1)
+    audit_mod.intro_cites(audit)
+    assert audit.drifts()
