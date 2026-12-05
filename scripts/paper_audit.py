@@ -1785,8 +1785,8 @@ def knockout_move_a(audit: Audit, cells: dict[str, dict]) -> None:
     pooled = [0, 0, 0, 0]
     for c in cells.values():
         pooled = [a + b for a, b in zip(pooled, c["table"])]
-    pooled_p = holm([("pooled", mcnemar(pooled[1], pooled[2]))])["pooled"]
-    adjusted = holm([(s, c["p"]) for s, c in cells.items()])
+    pooled_p = paired_stats_module().holm([("pooled", mcnemar(pooled[1], pooled[2]))])["pooled"]
+    adjusted = paired_stats_module().holm([(s, c["p"]) for s, c in cells.items()])
     low, high = newcombe_paired_interval(*pooled)
     n = sum(c["n"] for c in cells.values())
     audit.cell(TEX, "move choice: clusters", "8", float(len(cells)))
@@ -1848,8 +1848,8 @@ def knockout_pairscale(audit: Audit, cells: dict[str, dict]) -> None:
     pooled = [0, 0, 0, 0]
     for c in cells.values():
         pooled = [a + b for a, b in zip(pooled, c["table"])]
-    pooled_p = holm([("pooled", mcnemar(pooled[1], pooled[2]))])["pooled"]
-    adjusted = holm([(s, c["p"]) for s, c in cells.items()])
+    pooled_p = paired_stats_module().holm([("pooled", mcnemar(pooled[1], pooled[2]))])["pooled"]
+    adjusted = paired_stats_module().holm([(s, c["p"]) for s, c in cells.items()])
     low, high = newcombe_paired_interval(*pooled)
     n = sum(c["n"] for c in cells.values())
     below = [s for s, p in adjusted.items() if p < 0.05]
@@ -1907,7 +1907,7 @@ def manuscript_knockouts(audit: Audit) -> None:
             audit.cell(where, "only without", line[6], float(only_without))
             audit.cell(where, "exact McNemar p", line[7], c["p"])
             family = [(name, cells[name]["p"]) for name in knockout.systems if name in cells]
-            audit.cell(where, "Holm-adjusted p", line[8], holm(family)[system])
+            audit.cell(where, "Holm-adjusted p", line[8], paired_stats_module().holm(family)[system])
             low, high = interval_of(line[9])
             audit.cell(where, "Newcombe lower", low, c["interval"][0])
             audit.cell(where, "Newcombe upper", high, c["interval"][1])
@@ -1944,7 +1944,7 @@ def manuscript_knockouts(audit: Audit) -> None:
 
     m38 = tem["m38r14"]
     lo, hi = m38["interval"]
-    adjusted = holm([(s, c["p"]) for s, c in tem.items()])
+    adjusted = paired_stats_module().holm([(s, c["p"]) for s, c in tem.items()])
     audit.said(TEX, f"the hits on M\\(_{{38}}\\) at \\(\\rho=14\\) fall from {fall(m38)[0]} to {fall(m38)[1]} of 12 "
                     f"(McNemar \\(p={pp(m38['p'])}\\), Holm-adjusted \\(p={pp(adjusted['m38r14'])}\\), "
                     f"interval {lo:.2f} to {hi:.2f}), and on the Sutton-Chen 10-8 cluster of "
@@ -2408,7 +2408,7 @@ def template_era(audit: Audit) -> None:
     lines = {}
     families = {}
     for revision, block in era.compared():
-        adjusted = holm([(line["system"], line["mcnemar_p"]) for line in block])
+        adjusted = paired_stats_module().holm([(line["system"], line["mcnemar_p"]) for line in block])
         families[revision[:8]] = adjusted
         for line in block:
             audit.cell(path, f"{revision[:8]} {line['system']} Holm-adjusted p",
@@ -7586,11 +7586,6 @@ def removed_crest_arms(audit: Audit) -> None:
     audit.record("si13" not in reference, "scripts/covalent_h2h/gfn2_crest.py", "Si13 has no reference entry",
                  "absent", "absent" if "si13" not in reference else "present")
     audit.said(SI, "the Si\\(_{13}\\) record has no valid reference.")
-
-
-def holm(named: list[tuple[str, float]]) -> dict[str, float]:
-    """Step-down Holm adjustment from scripts/paired_stats.py."""
-    return paired_stats_module().holm(named)
 
 
 def _normalise_claim(text: str) -> str:
