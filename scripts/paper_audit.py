@@ -1471,7 +1471,7 @@ def gmin_develop_data(audit: Audit, panel: object) -> None:
     audit.said(SI, "The Au\\(_{55}\\) row runs GMIN's Gupta potential with the gold row of Darby et al., "
                    "\\(A=0.2061\\)~eV, \\(p=10.229\\), \\(q=4.036\\), \\(\\xi=1.79\\)~eV, and \\(r_0=2.884\\)~\\AA, at "
                    "\\(T=0.1\\)~eV, with step 0.40 and taboo radius 4.0 multiplied by \\(r_0/2^{1/6}\\), GMIN's "
-                   "container radius, \\texttt{NEWRESTART 40}, and an energy difference of 0.003.")
+                   "container radius, \\texttt{NEWRESTART 40}, and an energy difference of 0.003~\\cite{darbyCuAu2002}.")
     audit.said(TEX, "On Au\\(_{55}\\) GMIN runs the Gupta potential with the gold parameters of Darby et al.\\ "
                     "\\cite{darbyCuAu2002} at \\(T=0.1\\)~eV, with the step and the taboo radius scaled by "
                     "\\(r_0/2^{1/6}\\) and GMIN's container radius, and the gold driver of this code applies the basin "
@@ -1484,7 +1484,7 @@ def gmin_develop_data(audit: Audit, panel: object) -> None:
                    f"\\({refs['lj150']:.6f}\\) at LJ\\(_{{150}}\\), ")
     audit.said(SI, f"\\({refs['au55']:.8f}\\)~eV at Au\\(_{{55}}\\), \\({refs['m55r6']:.6f}\\) and "
                    f"\\({refs['m55r14']:.6f}\\) at M\\(_{{55}}\\) (\\(\\rho=6\\) and 14), and \\({refs['m80r6']:.6f}\\) and "
-                   f"\\({refs['m80r14']:.6f}\\) at M\\(_{{80}}\\) (\\(\\rho=6\\) and 14).")
+                   f"\\({refs['m80r14']:.6f}\\) at M\\(_{{80}}\\) (\\(\\rho=6\\) and 14)~\\cite{{walesCambridgeClusterDatabase}}.")
     audit.said(SI, f"and every cluster of the second block on\n\\texttt{{\\seqsplit{{{GMIN_DEVELOP_HOST}}}}},\nwhose rows "
                    "name an Intel Xeon processor and no memory or kernel.")
     audit.said(SI, "and for the second by the same script at the record commit \\texttt{f009acc9} on the submitted "
@@ -3189,7 +3189,7 @@ def panel_references(audit: Audit) -> None:
                     f"{f6('lj103')} at 103, and {f6('lj150')} at 150, \\({ref['au55']:.8f}\\)~eV for gold at 55 atoms "
                     f"in the copper--gold Gupta archive, and from the Morse table {f6('m38r6')} and {f6('m38r14')} for "
                     f"M\\(_{{38}}\\) at \\(\\rho=6\\) and \\(14\\), {f6('m55r6')} and {f6('m55r14')} for M\\(_{{55}}\\), "
-                    f"and {f6('m80r6')} and {f6('m80r14')} for M\\(_{{80}}\\).")
+                    f"and {f6('m80r6')} and {f6('m80r14')} for M\\(_{{80}}\\)~\\cite{{walesCambridgeClusterDatabase,cleriRosato1993,darbyCuAu2002,doyeWalesMorse1997}}.")
     for system, text in (("lj38", "\\(-173.928427\\) at 38"), ("lj55", "\\(-279.248470\\) at 55"),
                          ("lj75", "\\(-397.492331\\) at 75"), ("lj98", "\\(-543.665361\\) at"),
                          ("lj104", "\\(-582.086642\\) at 104")):
@@ -3499,7 +3499,7 @@ def supporting_numbers(audit: Audit) -> None:
     audit.cell(SI, "temperature at preset.rs:8", "0.8",
                float(re.fullmatch(r"\s*pub\(super\) const TEMPERATURE: f64 = ([\d.]+);", line_of(audit, preset, 8)).group(1)))
     audit.said(SI, "The temperature is \\(0.8\\), the value Wales and Doye used for Lennard-Jones basin hopping and the "
-                   "value stored at \\path{src/methods/cluster_hopping/preset.rs}, line 8.")
+                   "value stored at \\path{src/methods/cluster_hopping/preset.rs}, line 8~\\cite{wales1997}.")
     audit.said("examples/lj_cluster_search.rs", "random_cluster(n, 0.7, cfg.min_separation, &mut rng)")
     audit.said(SI, "The start density passed to \\texttt{random\\_cluster} is \\(0.7\\).")
     audit.said("src/methods/cluster_hopping.rs", "/// Seeds a non-overlapping configuration at liquid-like density.")
@@ -3523,7 +3523,7 @@ def supporting_numbers(audit: Audit) -> None:
     audit.cell(SI, "successful runs equal runs", csm["runs"], float(csm["hits"]))
     audit.cell(SI, "cost unit", "energy/gradient evaluations", csm["cost_unit"])
     ga = sorted(r["N"] for r in lit if r["method"].endswith(" GA") and r["citation"].startswith("Oakley"))
-    audit.said(SI, "quotes Oakley, Johnston and Wales, Table 1.")
+    audit.said(SI, "quotes Oakley, Johnston and Wales, Table 1~\\cite{oakley2013}.")
     audit.cell(SI, "genetic-algorithm rows of Table 2", "75 98", " ".join(ga))
     audit.said(SI, "The Table 2 rows of that source are genetic-algorithm means at 75 and 98 atoms. "
                    "It has no genetic-algorithm row at 104 atoms.")
@@ -3535,7 +3535,7 @@ def supporting_numbers(audit: Audit) -> None:
     eps, sigma = (float(v) for v in re.search(r"anneal epsilon = ([\d.]+), sigma = ([\d.]+)", constants).groups())
     audit.cell(SI, "Jorgensen A", "2510400", float(a_j))
     audit.cell(SI, "Jorgensen C", "2552.24", float(c_j))
-    audit.said(SI, "records Jorgensen's \\(A = 2510400\\) and \\(C = 2552.24\\).")
+    audit.said(SI, "records Jorgensen's \\(A = 2510400\\) and \\(C = 2552.24\\)~\\cite{jorgensen1983}.")
     audit.said("paper/jctc/logs/tip4p_constants.txt", "GMIN C6 = 2552.24, C12 = 2.5104e+06: equal to Jorgensen C and A: True")
     audit.said(SI, "The Wales-group basin-hopping program (GMIN) matches those two numbers in \\(C_6\\) and \\(C_{12}\\).")
     audit.cell(SI, "anneal epsilon and sigma", "0.6485 3.15365", f"{eps:g} {sigma:g}")
@@ -5836,7 +5836,7 @@ def cover_letter(audit: Audit) -> None:
     audit.said(COVER, "Every result in the tables is computed from rows committed to the repository.")
 
 
-REFS_BLOB = "3931e2f7adf7c92d20c2d3ffabb16c6fb2ebaafd"
+REFS_BLOB = "d2629c61cc669911249e295cf4180d22f3fe9104"
 # Wording the review of the first rewrite showed to overclaim; none may come back.
 OVERCLAIMS = ("same trap", "confined to one funnel", "cannot become the stored best", "cannot win",
               "basin-hopping setting", "one setting", "adds nothing", "does no better", "this setting",
@@ -6032,7 +6032,7 @@ def science_claims(audit: Audit) -> None:
                  "the manuscript and SI structure figures include LJ75", "present",
                  "present" if '"lj75_marks"' in visuals and 's.key != "lj75_marks"' not in si_figure else "absent")
     audit.said(SI, "A fingerprint bias during local optimization is reported on LJ\\(_{38}\\)\n"
-                   "and LJ\\(_{75}\\).")
+                   "and LJ\\(_{75}\\)~\\cite{taoFingerprint2024}.")
     trail = "666591a0"
     trail_on_origin = _commit_on_audit_ref("refs/audit/record/leave-lj75", trail)
     audit.record(bool(commit_of(trail)) and git("merge-base", "--is-ancestor", trail, SUBMITTED).returncode != 0, TEX,
@@ -6180,7 +6180,7 @@ def printed_definitions(audit: Audit) -> None:
         audit.said(TEX, f"m < {tabu.group(1)}")
     interval = re.search(r"interval: (\d+)", config)
     if matched(interval, "src/methods/cluster_hopping/config.rs", "the bias interval is printed"):
-        audit.said(TEX, f"runs every {NUMBER_WORDS[int(interval.group(1))]} quenches.")
+        audit.said(TEX, f"runs every {NUMBER_WORDS[int(interval.group(1))]} quenches~\\cite{{oakley2013}}.")
     gamma = re.search(r"bias_gamma: ([0-9.]+),", config)
     if matched(gamma, "src/methods/cluster_hopping/config.rs", "bias_gamma is printed"):
         audit.said(SI, f"\\gamma = {float(gamma.group(1)):g}")
