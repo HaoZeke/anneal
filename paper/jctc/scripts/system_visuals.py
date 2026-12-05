@@ -806,7 +806,8 @@ def caption(structure: Structure) -> str:
         energy = format(Decimal(structure.header_energy).quantize(Decimal(1).scaleb(-digits)), "f")
     else:
         energy = f"{structure.energy:.{digits}f}"
-    return f"{structure.label}, {energy.replace('-', '\N{MINUS SIGN}')} {structure.unit}"
+    energy = energy.replace("-", "\N{MINUS SIGN}")
+    return f"{structure.label}, {energy} {structure.unit}"
 
 
 def draw_fold(ax, fold: Fold, ylabel: bool = True) -> None:
