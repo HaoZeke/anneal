@@ -5149,6 +5149,198 @@ def test_a_stray_gmin_patch_line_is_reported():
     assert [r[2] for r in audit.drifts()] == ["added GMIN lines outside the cap and timers"]
 
 
+TIP4P_ACCEPT = (
+    "\\texttt{Config::recommended\\_tip4p} uses energies in kJ/mol. "
+    "It accepts a quenched rigid proposal by raw-energy Metropolis on "
+    "\\(E(y)-E(x)\\) at \\(T = 2.0\\) kJ/mol. "
+    "The merge radius is \\(0.6\\) on the descriptor distance. "
+    "Depth reward, stall tabu, the return screen, and the Bayes screen are off. "
+    "The move gains weight when the quench lowers the incumbent."
+)
+BLANKET_SCOPE = (
+    "Every constant and mechanism below is that of the atomic preset "
+    "\\texttt{Config::recommended} in the reduced units of the Lennard-Jones pair, "
+    "its diameter and its well depth."
+)
+PRESET_BLOCK = (
+    "The reported runs are single chains. "
+    "Atomic constants below use reduced Lennard-Jones units, the pair diameter and well depth. "
+    "Atomic clusters use \\texttt{Config::recommended}, and rigid TIP4P water uses "
+    "\\texttt{Config::recommended\\_tip4p}. "
+    "No table reports \\texttt{Config::default}. "
+    + TIP4P_ACCEPT
+)
+BASE_PRESET_BLOCK = (
+    "The reported runs are single chains, and every constant below is that of the "
+    "preset in the reduced units of the Lennard-Jones pair, its diameter and its "
+    "well depth. "
+    "The preset is \\texttt{Config::recommended} for atomic clusters and "
+    "\\texttt{Config::recommended\\_tip4p} for rigid TIP4P water, at the revision "
+    "that each table names; no table reports \\texttt{Config::default}."
+)
+RIGID_FACTOR = (
+    "A rigid-body run accepts a quenched proposal by raw-energy Metropolis on "
+    "\\(E(y)-E(x)\\) at the temperature of its preset. This test leaves the rigid factor unused. "
+    "\\texttt{Config::recommended\\_tip4p} takes that temperature from "
+    "\\texttt{Config::for\\_tip4p}, which sets it to \\(2.0\\) kJ/mol. "
+    "At 10 molecules or fewer that factor starts at 24 and moves between 1 and 24. "
+    "The factor follows the share of hops that accept and change the energy. "
+    "The change is more than \\(0.05\\) in the energy unit of the run. "
+    "Above 10 molecules the factor stays at 4 and the orientation step follows the acceptance rate."
+)
+OLD_RIGID_FACTOR = (
+    "A rigid-body run has a gate of its own: at 10 molecules or fewer a factor on its acceptance "
+    "temperature starts at 24 and moves between 1 and 24 with the share of hops that reach a new "
+    "minimum, and above 10 that factor stays at 4 and its orientation step follows the acceptance rate."
+)
+COUNT_GATES_REV = "c2de652dca0bc75e2b0cb4afffac91fd656404e4"
+
+
+def _factor_drifts(audit):
+    return [r for r in audit.drifts() if r[2] == "prose" or r[2].startswith("retired rigid-factor")]
+
+
+def test_the_atomic_preset_scope_is_required():
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    assert not _factor_drifts(audit), _factor_drifts(audit)
+    assert "On that plateau the atomic preset climbs by \\(0.25\\) in reduced units." in audit_mod.collapse(tex)
+    assert BLANKET_SCOPE not in audit_mod.collapse(tex)
+    assert "every constant below is that of the preset" not in audit_mod.collapse(tex)
+    audit = audit_mod.Audit()
+    audit.text_cache[audit_mod.TEX] = replace_collapsed(tex, PRESET_BLOCK, BASE_PRESET_BLOCK)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    drifts = audit.drifts()
+    shown = [r[3] for r in drifts if r[2] == "prose"]
+    labels = [r[2] for r in drifts]
+    assert any("recommended\\_tip4p} uses energies" in fragment for fragment in shown)
+    assert "retired preset-scope wording stays out: every constant below is that of the preset" in labels
+
+
+ATOMIC_SENTENCES = (
+    (
+        "The atomic preset records the depth of that quench in the move weights.",
+        "and records the depth of that quench in the move weights.",
+    ),
+    (
+        "The atomic preset applies the acceptance rule of Section~\\ref{sec:accept}.",
+        "applies the acceptance rule of Section~\\ref{sec:accept}.",
+    ),
+    ("One hop of the atomic preset.", "One hop."),
+    (
+        "The atomic preset remembers basins as descriptor regions "
+        "(equation~\\sieqref{eq:descriptor}).",
+        "The preset remembers basins as descriptor regions (equation~\\sieqref{eq:descriptor}).",
+    ),
+    (
+        "With \\(T=0.8\\) in reduced units the atomic preset accepts \\(y\\) when",
+        "With \\(T=0.8\\) in reduced units the chain accepts \\(y\\) when",
+    ),
+    (
+        "On the atomic preset, each move \\(k\\) carries a normal-gamma posterior on the depth it reaches "
+        "\\cite{thompson1933}.",
+        "Each move \\(k\\) carries a normal-gamma posterior on the depth it reaches \\cite{thompson1933}.",
+    ),
+    (
+        "On that plateau the atomic preset climbs by \\(0.25\\) in reduced units.",
+        "On that plateau the chain climbs by \\(0.25\\) in reduced units.",
+    ),
+)
+
+
+def test_the_scoped_atomic_sentences_reject_the_base_text():
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    si = audit.text(audit_mod.SI)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    assert not _factor_drifts(audit), _factor_drifts(audit)
+    collapsed = audit_mod.collapse(tex)
+    for current, _base in ATOMIC_SENTENCES:
+        assert current in collapsed, current
+    assert RIGID_FACTOR in audit_mod.collapse(si)
+    for current, base in ATOMIC_SENTENCES:
+        audit = audit_mod.Audit()
+        audit.text_cache[audit_mod.TEX] = replace_collapsed(tex, current, base)
+        audit_mod.count_gates(audit, COUNT_GATES_REV)
+        shown = [r[3] for r in audit.drifts() if r[2] == "prose"]
+        assert any(current in fragment for fragment in shown), current
+    audit = audit_mod.Audit()
+    audit.text_cache[audit_mod.SI] = replace_collapsed(si, RIGID_FACTOR, OLD_RIGID_FACTOR)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    labels = [r[2] for r in audit.drifts()]
+    assert "prose" in labels
+    assert "retired rigid-factor wording stays out: a factor on its acceptance temperature" in labels
+
+
+def test_the_blanket_scope_sentence_is_reported():
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    assert not _factor_drifts(audit), _factor_drifts(audit)
+    assert BLANKET_SCOPE not in audit_mod.collapse(tex)
+    audit = audit_mod.Audit()
+    audit.text_cache[audit_mod.TEX] = replace_collapsed(
+        tex,
+        "The move gains weight when the quench lowers the incumbent.",
+        "The move gains weight when the quench lowers the incumbent. " + BLANKET_SCOPE,
+    )
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    labels = [r[2] for r in audit.drifts()]
+    assert "retired blanket scope stays out: every constant and mechanism below" in labels
+
+
+def test_the_tip4p_acceptance_sentence_is_required():
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    assert not _factor_drifts(audit), _factor_drifts(audit)
+    assert TIP4P_ACCEPT in audit_mod.collapse(tex)
+    audit = audit_mod.Audit()
+    audit.text_cache[audit_mod.TEX] = replace_collapsed(tex, TIP4P_ACCEPT, "")
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    assert any(r[2] == "prose" and "recommended\\_tip4p} uses energies" in r[3] for r in audit.drifts())
+
+
+def test_the_old_rigid_factor_sentence_is_reported():
+    audit = audit_mod.Audit()
+    si = audit.text(audit_mod.SI)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    assert not _factor_drifts(audit), _factor_drifts(audit)
+    assert RIGID_FACTOR in audit_mod.collapse(si)
+    assert OLD_RIGID_FACTOR not in audit_mod.collapse(si)
+    audit = audit_mod.Audit()
+    audit.text_cache[audit_mod.SI] = replace_collapsed(si, RIGID_FACTOR, OLD_RIGID_FACTOR)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    labels = sorted(r[2] for r in audit.drifts())
+    assert "prose" in labels
+    assert "retired rigid-factor wording stays out: a factor on its acceptance temperature" in labels
+    assert "retired rigid-factor wording stays out: the share of hops that reach a new minimum" in labels
+
+
+JARGON_MOVE_WEIGHT = (
+    "The move weight is the binary improved reward, paid when the quench lowers the incumbent."
+)
+
+
+def test_the_move_weight_sentence_drops_the_jargon():
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    assert not _factor_drifts(audit), _factor_drifts(audit)
+    assert "The move gains weight when the quench lowers the incumbent." in audit_mod.collapse(tex)
+    assert JARGON_MOVE_WEIGHT not in audit_mod.collapse(tex)
+    audit = audit_mod.Audit()
+    audit.text_cache[audit_mod.TEX] = replace_collapsed(
+        tex,
+        "The move gains weight when the quench lowers the incumbent.",
+        JARGON_MOVE_WEIGHT,
+    )
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    shown = [r[3] for r in audit.drifts() if r[2] == "prose"]
+    assert any("gains weight when the quench lowers the incumbent" in fragment for fragment in shown)
+
+
 def test_a_second_gate_claim_is_reported():
     audit = audit_mod.Audit()
     si = audit.text(audit_mod.SI)

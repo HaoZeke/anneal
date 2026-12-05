@@ -42,8 +42,8 @@ Indian Institute of Technology Kanpur, Kanpur, India}
 \begin{abstract}
 We present a template-free basin-hopping search that uses one recommended
 preset for atomic clusters and one for rigid water.
-One step draws a move, quenches the proposal, applies the acceptance
-rule, and records the depth of that quench in the move weights.
+One step draws a move, quenches the proposal, and applies the acceptance
+rule. The atomic preset records the depth of that quench in the move weights.
 The template-free predecessor reaches the minimum on 5 of 12 seeds at LJ\(_{75}\)
 and on 7 of 12 seeds at LJ\(_{98}\).
 The presets reach the minimum on 9 of 12 seeds at M\(_{55}\) with \(\rho=14\).
@@ -92,13 +92,19 @@ minima hopping \cite{goedecker2004}, the AGOX package
 \section{The search}
 \label{sec:search}
 A chain stores a minimum \(x\) with energy \(E(x)\).
-One step draws a move, quenches the proposal, and applies the acceptance
-rule of Section~\ref{sec:accept}.
+One step draws a move and quenches the proposal.
+The atomic preset applies the acceptance rule of Section~\ref{sec:accept}.
 The search uses no structure templates.
 The reported runs are single chains.
-Constants below use reduced Lennard-Jones units, the pair diameter and well depth.
+Atomic constants below use reduced Lennard-Jones units, the pair diameter and well depth.
 Atomic clusters use \texttt{Config::recommended}, and rigid TIP4P water uses \texttt{Config::recommended\_tip4p}.
 No table reports \texttt{Config::default}.
+\texttt{Config::recommended\_tip4p} uses energies in kJ/mol.
+It accepts a quenched rigid proposal by raw-energy Metropolis on
+\(E(y)-E(x)\) at \(T = 2.0\) kJ/mol.
+The merge radius is \(0.6\) on the descriptor distance.
+Depth reward, stall tabu, the return screen, and the Bayes screen are off.
+The move gains weight when the quench lowers the incumbent.
 The Supporting Information names the revision, driver, host, and record of
 every row.
 Every comparison against another code follows the removal of the structure
@@ -109,7 +115,7 @@ Section~\ref{sec:knockouts} reports the three on/off runs, and Section~\siref{se
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth]{algorithm_stack.pdf}
-\caption{One hop.
+\caption{One hop of the atomic preset.
 The arm is drawn from equation~\ref{eq:thompson}, the proposal is
 quenched, and equation~\ref{eq:metropolis} runs at \(T=0.8\).
 The depth in equation~\ref{eq:depth} updates the arm that played.
@@ -223,7 +229,7 @@ A call plateau is due when
 S - S_{\star} \ge 5000.
 \label{eq:plateau}
 \end{equation}
-On that plateau the chain climbs by \(0.25\) in reduced units.
+On that plateau the atomic preset climbs by \(0.25\) in reduced units.
 It continues from the quenched result and draws no new random cluster.
 
 \(q\) counts hops since the last improvement.
@@ -284,14 +290,14 @@ vacant contact, unless a new lowest minimum comes first.
 
 \subsection{Basin bias, tabu, and screens}
 \label{sec:accept}
-The preset remembers basins as descriptor regions (equation~\sieqref{eq:descriptor}).
+The atomic preset remembers basins as descriptor regions (equation~\sieqref{eq:descriptor}).
 \(y\) is the quenched proposal and \(V\) any basin bias deposited so far.
 The acceptance test uses the rise
 \begin{equation}
 \Delta = \bigl(E(y)+V(y)\bigr) - \bigl(E(x)+V(x)\bigr).
 \label{eq:delta}
 \end{equation}
-With \(T=0.8\) in reduced units the chain accepts \(y\) when
+With \(T=0.8\) in reduced units the atomic preset accepts \(y\) when
 \begin{equation}
 \Delta < 0
 \quad\text{or}\quad
@@ -322,7 +328,7 @@ equation~\ref{eq:metropolis}, and neither check redraws the cluster.
 
 \subsection{Choosing among the moves}
 \label{sec:posterior}
-Each move \(k\) carries a normal-gamma posterior on the depth it reaches \cite{thompson1933}.
+On the atomic preset, each move \(k\) carries a normal-gamma posterior on the depth it reaches \cite{thompson1933}.
 The depth is the drop from the stored best energy to the quench energy,
 \begin{equation}
 r = E^{\star} - E(y).
