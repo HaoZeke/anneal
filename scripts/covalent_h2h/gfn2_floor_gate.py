@@ -23,6 +23,7 @@ import csv
 import itertools
 import os
 import queue
+import shutil
 import socket
 import statistics
 import subprocess
@@ -67,12 +68,15 @@ def run_one(binary, system, seed, budget, core, where):
     where.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, OMP_NUM_THREADS="1", MKL_NUM_THREADS="1",
                OPENBLAS_NUM_THREADS="1", RAYON_NUM_THREADS="1")
+    command = [
+        str(binary), system, str(seed), str(budget),
+        str(REFERENCE[system]), str(where / "best.xyz"),
+    ]
+    # macOS has no taskset. Pin the job when the program is on PATH.
+    if shutil.which("taskset"):
+        command = ["taskset", "-c", str(core), *command]
     with open(where / "stdout.txt", "w") as out:
-        subprocess.run(
-            ["taskset", "-c", str(core), str(binary), system, str(seed),
-             str(budget), str(REFERENCE[system]), str(where / "best.xyz")],
-            stdout=out, stderr=subprocess.STDOUT, env=env, check=False,
-        )
+        subprocess.run(command, stdout=out, stderr=subprocess.STDOUT, env=env, check=False)
     rows = [line for line in (where / "stdout.txt").read_text().splitlines()
             if line.startswith(f"{system},anneal-general,")]
     return rows[-1].split(",") if rows else None
