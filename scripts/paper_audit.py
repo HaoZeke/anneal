@@ -3172,6 +3172,23 @@ def manuscript_ase(audit: Audit) -> None:
     audit.said(TEX, f"Uncapped ASE 3.29.0 minima hopping hits {uncapped_hits} of {len(uncapped)} seeds on "
                     f"LJ\\(_{{55}}\\), seeds {seeds[0]} to {seeds[-1]},\n"
                     f"at {min(charges)} to {max(charges)} calls.")
+    heads = sorted({row["head"] for row in uncapped})
+    audit.record(not any(commit_exists(head) for head in heads), "bench/ase-gofee-h2h/results.csv",
+                 "the uncapped LJ55 minima-hopping heads are not commits", "absent",
+                 " ".join(head[:8] for head in heads if commit_exists(head)) or "absent")
+    record = git("log", "-1", "--format=%H", "--", "bench/ase-gofee-h2h/results.csv").stdout.strip()
+    audit.record(git("merge-base", "--is-ancestor", record, ASE_REVISIONS["lj"]).returncode == 0,
+                 "bench/ase-gofee-h2h/results.csv", "the uncapped LJ55 record is an ancestor of the submitted revision",
+                 "ancestor", record[:8])
+    audit.said(SI, "The uncapped minima-hopping runs on LJ\\(_{55}\\) in the main text are rows\n"
+                   f"recorded by commit \\texttt{{\\seqsplit{{{record}}}}},\n"
+                   "an ancestor of the submitted revision, on seeds "
+                   f"{seeds[0]}--{seeds[-1]} at\n\\(1\\times 10^{{6}}\\) calls with no wall cap.")
+    audit.cell("bench/ase-gofee-h2h/results.csv", "lj55 ase_mh budget", "1000000",
+               " ".join(sorted({row["budget"] for row in uncapped})))
+    audit.said(SI, "The harness heads they name, "
+                   + " and ".join(f"\\texttt{{{head[:8]}}}" for head in heads)
+                   + ", are\nnot commits of the repository.")
     def arm_rows(arm: str) -> list[dict[str, str]]:
         return [row for system in panel_systems if (system, arm) in groups for row in groups[(system, arm)]]
 

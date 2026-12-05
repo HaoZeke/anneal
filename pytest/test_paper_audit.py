@@ -4788,6 +4788,17 @@ def test_a_reverted_ase_wall_budget_sentence_is_reported():
     assert any(row[2] == "prose" and "3933 to 86949" in row[3] for row in audit.drifts())
 
 
+def test_a_dropped_uncapped_record_sentence_is_reported():
+    """The SI names the record of the uncapped LJ55 minima-hopping runs."""
+    audit = audit_mod.Audit()
+    si = audit.text(audit_mod.SI)
+    record = "de22f437fd51dfe34d8673edeef3f26dfebd657f"
+    assert record in si
+    audit.text_cache[audit_mod.SI] = si.replace(record, "0" * 40)
+    audit_mod.manuscript_ase(audit)
+    assert any(row[0] == "DRIFT" and row[2] == "prose" and record in row[3] for row in audit.drifts())
+
+
 def test_a_blanket_tabulated_wall_stop_is_reported():
     """The stop sentence is the stop column, and the blanket wall claim is rejected."""
     audit = audit_mod.Audit()
