@@ -5128,9 +5128,9 @@ BLANKET_SCOPE = (
 )
 PRESET_BLOCK = (
     "The reported runs are single chains. "
-    "Each table names \\texttt{Config::recommended} for atomic clusters and "
-    "\\texttt{Config::recommended\\_tip4p} for rigid TIP4P water, at the revision "
-    "that each table names; no table reports \\texttt{Config::default}. "
+    "Each table names its revision and its preset, \\texttt{Config::recommended} "
+    "for atomic clusters or \\texttt{Config::recommended\\_tip4p} for rigid TIP4P "
+    "water; no table reports \\texttt{Config::default}. "
     + TIP4P_ACCEPT
 )
 BASE_PRESET_BLOCK = (

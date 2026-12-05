@@ -2,8 +2,8 @@
 # a section number alone before its heading is not a word; a page number is not a numeral
 abstract_words=127
 abstract_numerals=20
-body_words=6958
+body_words=6956
 pages=29
-sha256 88195b9c5a05956e922660b2292b0518e83e9f46c0432109b51720e1b7e66361  paper/jctc/manuscript.tex
+sha256 8e1af1136b8eaaf718070c768564b8d9cdb5dc99af5016be71eddce6f520aa60  paper/jctc/manuscript.tex
 sha256 4c368cf246016cf0bb686217183032ff1a4b9448a2d3d3f3c44821a95fde886f  paper/jctc/macros.tex
 sha256 e1702d82b3fec934833626a8279e26d5faf844cc60f5dfd34f0c0bb30304bbca  paper/jctc/labels-si.tex
