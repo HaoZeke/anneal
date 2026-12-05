@@ -7784,7 +7784,7 @@ def _shared_stop_values(audit: Audit, rules: dict[str, dict[str, str]]) -> set[f
         manuscript = tex_without_comments(audit.text(TEX))
     except OSError:
         audit.record(False, TEX, "an untraceable comparison claim", "missing input", "present")
-    start = manuscript.find("Removing templates costs hits")
+    start = manuscript.find("Structure templates and the earlier revision")
     end = manuscript.find("The template-free search reaches trapped minima")
     knockout = rules.get("knockout", {})
     if start >= 0 and end > start and _comparison_shared(knockout):
