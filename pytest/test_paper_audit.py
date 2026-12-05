@@ -1031,8 +1031,8 @@ def test_a_cross_arm_work_p_value_in_the_gmin_table_is_reported():
 def test_a_cross_arm_hit_p_value_in_the_gmin_prose_is_reported():
     audit = audit_mod.Audit()
     tex = audit.text(audit_mod.TEX)
-    old = ("At this code's ceiling the hit counts are 7 of 12 on\n"
-           "LJ\\(_{98}\\) and 5 of 12 on LJ\\(_{75}\\).")
+    old = ("At this code's ceiling the hit counts of the template-free predecessor revision are 7 of 12 on\n"
+           "LJ\\(_{98}\\).")
     assert tex.count(old) == 1
     audit.text_cache[audit_mod.TEX] = tex.replace(old, old + "\nThe paired result is \\(p=0.016\\).")
     audit_mod.manuscript_gmin(audit)

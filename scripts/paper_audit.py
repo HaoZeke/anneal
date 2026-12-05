@@ -1517,9 +1517,23 @@ def gmin_develop_prose(audit: Audit, panel: object, groups: dict) -> None:
                     "ceiling, on Lennard-Jones, Morse, and Gupta clusters.")
     audit.said(TEX, "Each block runs both arms of each cluster on seeds 2000--2011 in alternating order, at the "
                     "numeric ceiling in the table, from the start this code writes for the seed.")
-    audit.said(COVER, "The preset reaches the minimum on five of twelve seeds at the\n"
-                      "seventy-five atom Lennard-Jones cluster")
-    audit.said(TEX, "and GMIN reaches 0 of 12 on each of these at a numeric ceiling of the same size in its own call unit.")
+    audit.said(COVER, "The template-free predecessor reaches the minimum on five of twelve seeds at the "
+                      "seventy-five atom Lennard-Jones cluster.")
+    audit.said(COVER, "It reaches the minimum on seven of twelve seeds at the ninety-eight atom cluster.")
+    audit.said(COVER, "The presets reach the minimum on nine of twelve seeds at the fifty-five atom Morse cluster at rho fourteen.")
+    audit.said(COVER, "They reach the minimum on seven of twelve seeds for the fifteen-molecule water cluster.")
+    audit.said(COVER, "They reach the minimum on six of twelve seeds for the twenty-molecule water cluster.")
+    audit.said(COVER, "GMIN reaches zero of twelve on all five clusters.")
+    audit.said(COVER, "Its numeric ceiling has the same size in its own call unit.")
+    audit.said(TEX, "The template-free predecessor reaches the minimum on 5 of 12 seeds at "
+                    "LJ\\(_{75}\\) and on 7 of 12 seeds at LJ\\(_{98}\\).")
+    audit.said(TEX, "The presets reach the minimum on 9 of 12 seeds at M\\(_{55}\\) with \\(\\rho=14\\).")
+    audit.said(TEX, "The presets do so on 7 of 12 seeds for (H\\(_2\\)O)\\(_{15}\\) and on 6 of 12 for "
+                    "(H\\(_2\\)O)\\(_{20}\\).")
+    audit.said(TEX, "the template-free predecessor reaches the minimum on 7 of 12 seeds at LJ\\(_{98}\\).")
+    audit.said(TEX, "It reaches the minimum on 5 of 12 seeds at LJ\\(_{75}\\).")
+    audit.said(TEX, "GMIN reaches 0 of 12 on all five clusters.")
+    audit.said(TEX, "Its numeric ceiling has the same size in its own call unit.")
 
 
 def gmin_rerun(audit: Audit) -> None:
@@ -1588,8 +1602,9 @@ def gmin_rerun(audit: Audit) -> None:
     def walls(system: str, arm: str) -> float:
         return median([float(r["wall_s"]) for r in groups[(system, arm)]])
 
-    audit.said(TEX, f"At this code's ceiling the hit counts are {hits('lj98', 'anneal')} of 12 on\n"
-                    f"LJ\\(_{{98}}\\) and {hits('lj75', 'anneal')} of 12 on LJ\\(_{{75}}\\).")
+    audit.said(TEX, f"At this code's ceiling the hit counts of the template-free predecessor revision are "
+                    f"{hits('lj98', 'anneal')} of 12 on LJ\\(_{{98}}\\).")
+    audit.said(TEX, f"On LJ\\(_{{75}}\\) those hit counts are {hits('lj75', 'anneal')} of 12.")
     audit.said(TEX, f"At GMIN's ceiling on those two clusters the hit counts are "
                     f"{hits('lj98', 'gmin')} of 12 and {hits('lj75', 'gmin')} of 12.")
     audit.said(TEX, f"On LJ\\(_{{38}}\\) the hit count is {hits('lj38', 'anneal')} of 12 at this code's ceiling "
