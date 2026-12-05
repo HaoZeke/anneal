@@ -3573,9 +3573,34 @@ def supporting_numbers(audit: Audit) -> None:
     audit.said(SI, "The Wales-group basin-hopping program (GMIN) matches those two numbers in \\(C_6\\) and \\(C_{12}\\).")
     audit.cell(SI, "anneal epsilon and sigma", "0.6485 3.15365", f"{eps:g} {sigma:g}")
     c6, c12 = 4 * eps * sigma**6, 4 * eps * sigma**12
-    audit.said(SI, f"give the anneal pair \\(C_6 = {c6:.4f}\\) and \\(C_{{12}} = {c12:.1f}\\).")
+    runs_pair = f"{float(c_j):g} {float(a_j):.0f}"
+    audit.said(
+        SI,
+        f"The runs use \\(C_6 = {float(c_j):g}\\) and \\(C_{{12}} = {float(a_j):.0f}\\). "
+        f"A rounded well depth and a rounded \\(\\sigma\\) give "
+        f"\\(C_6 = {c6:.4f}\\) and \\(C_{{12}} = {c12:.1f}\\). "
+        "That rounded pair is the alternative the log records, and the potential does not use it.",
+    )
     audit.said("paper/jctc/logs/tip4p_constants.txt", f"C6 = {c6:.4f}, C12 = {c12:.1f}")
     audit.said(SI, f"It uses the Jorgensen TIP4P constants C6 \\(= {float(c_j):g}\\) and C12 \\(= {float(a_j):.0f}\\).")
+    si_pair = collapse(tex_without_comments(audit.text(SI)))
+    runs_found = re.search(
+        r"The runs use \\?\(C_6 = ([0-9.]+)\\?\) and \\?\(C_\{12\} = ([0-9.]+)\\?\)",
+        si_pair,
+    )
+    caption_found = re.search(
+        r"Jorgensen TIP4P constants C6\s+\\?\(=\s*([0-9.]+)\\?\)\s+and C12\s+\\?\(=\s*([0-9.]+)\\?\)",
+        si_pair,
+    )
+    runs_shown = " ".join(runs_found.groups()) if runs_found else "absent"
+    caption_shown = " ".join(caption_found.groups()) if caption_found else "absent"
+    audit.record(
+        runs_shown == caption_shown == runs_pair,
+        SI,
+        "the constants sentence and the water caption name one TIP4P pair",
+        runs_shown,
+        caption_shown,
+    )
     tip4p = audit.text("src/potentials/tip4p.rs")
     audit.said("src/potentials/tip4p.rs", "the rounded 0.6485 leaves every cluster")
     audit.record(f"{eps:g}" in tip4p, "src/potentials/tip4p.rs", "epsilon is in the source", f"{eps:g}", "present")
@@ -6299,9 +6324,30 @@ def printed_definitions(audit: Audit) -> None:
                  "the thermochemical calorie is 4184 joule", "4184/1000",
                  "present" if "4184.0_f64 / 1000.0" in tip4p else "absent")
     kcal = 4184.0 / 1000.0
-    audit.said(TEX, f"thermochemical calorie \\({kcal:.3f}\\)~kJ:")
-    audit.said(TEX, f"E \\le E_{{\\mathrm{{ref}}}} + {kcal * 1.0e-3:.6f}~\\mathrm{{kJ\\,mol^{{-1}}}}")
-    audit.said(TEX, f"which is \\({1.0e-3:.3f}\\)~kcal/mol.")
+    audit.said(SI, f"thermochemical calorie \\({kcal:.3f}\\)~kJ:")
+    runner = audit.text("scripts/tip4p_h2h/run_h2h.py")
+    stated = re.search(r"reference plus ([0-9.]+) kJ/mol", runner)
+    runner_tol = float(stated.group(1)) if stated else float("nan")
+    assigned = "HIT_TOL = DEFAULT_HIT_TOL\n" in runner
+    manuscript = collapse(tex_without_comments(audit.text(TEX)))
+    printed = re.search(
+        r"E \\le E_\{\\mathrm\{ref\}\} \+ ([0-9.]+)~\\mathrm\{kJ\\,mol\^\{-1\}\}",
+        manuscript,
+    )
+    printed_tol = printed.group(1) if printed else "absent"
+    runner_text = f"{runner_tol:.3f}" if stated else "absent"
+    audit.record(
+        printed is not None
+        and stated is not None
+        and assigned
+        and printed_tol == runner_text == f"{DEFAULT_HIT_TOL:.3f}",
+        TEX,
+        "the printed TIP4P hit cut is the runner cut",
+        printed_tol,
+        runner_text,
+    )
+    audit.said(TEX, f"E \\le E_{{\\mathrm{{ref}}}} + {DEFAULT_HIT_TOL:.3f}~\\mathrm{{kJ\\,mol^{{-1}}}}")
+    audit.said(TEX, "This is the cut the scorer used.")
 
 
 def manuscript_new(audit: Audit) -> None:
