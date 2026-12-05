@@ -2077,6 +2077,39 @@ def manuscript_knockouts(audit: Audit) -> None:
                    "(H\\(_2\\)O)\\(_8\\) hits from 1 of 6 to 6 of 6. At 15 molecules the default\n"
                    "container records 1 of 6 hits and the enlarged container records 0 of 6,\n"
                    "and at 20 molecules both record 0 of 6 hits.")
+    # Read as text. audit.rows would require a revision and a host column this summary does not have.
+    radius_rows = list(csv.DictReader(audit.text("bench/tip4p-h2h/summary-radius.csv").splitlines()))
+
+    def radius_hits(system: str, code: str) -> tuple[int, int]:
+        row = next(item for item in radius_rows if item["system"] == system and item["code"] == code)
+        return int(row["hits"]), int(row["n"])
+
+    control_15, n_15 = radius_hits("tip4p15", "gmin-control")
+    enlarged_15, _n_enlarged_15 = radius_hits("tip4p15", "gmin-radius")
+    control_20, n_20 = radius_hits("tip4p20", "gmin-control")
+    enlarged_20, _n_enlarged_20 = radius_hits("tip4p20", "gmin-radius")
+    not_higher = enlarged_15 <= control_15 and enlarged_20 <= control_20 and n_15 == n_20 == 6
+    audit.record(
+        not_higher,
+        "bench/tip4p-h2h/summary-radius.csv",
+        "a larger container does not raise the 15 or 20 hit count",
+        f"{control_15}/{n_15} {enlarged_15}/{n_15} {control_20}/{n_20} {enlarged_20}/{n_20}",
+        "not higher" if not_higher else "higher",
+    )
+    audit.said(
+        "bench/tip4p-h2h/README.md",
+        "The quench is not confined, because `NEWTIP` does not call `RAD`, and a hit is scored on the quenched energy.",
+    )
+    quench = (
+        "The step container does not confine the quench, because \\texttt{NEWTIP} does not call \\texttt{RAD}, "
+        "and the radius study shows that a larger container does not raise the hit count at 15 or 20 molecules."
+    )
+    if not_higher:
+        audit.said(SI, quench)
+    else:
+        present = quench in collapse(tex_without_comments(audit.text(SI)))
+        audit.record(not present, SI, "the unconfined-quench sentence stays out when a larger container raises hits",
+                     "absent", "present" if present else "absent")
     hosts = {r["machine_id"] for r in rows}
     cpus = {r["cpu_model"] for r in rows}
     logical = {r["logical_cpus"] for r in rows}
@@ -8474,6 +8507,27 @@ def append_only_rows(audit: Audit) -> None:
         )
 
 
+def tip4p_wall_prose(audit: Audit) -> str:
+    """(H2O)21 best energies and the wall separation, taken from the r2 rows."""
+    rows = audit.rows('bench/tip4p-h2h/rows-h2h-r2.csv')
+    runner = load_script('tip4p_h2h_r2_audit', 'bench/tip4p-h2h/run_h2h_r2.py')
+    header = runner.TIP4P_REFERENCES_KJ_MOL[21]
+    anneal_best = min(float(row['best_energy']) for row in pick(rows, molecules='21', arm='anneal'))
+    gmin_best = min(float(row['best_energy']) for row in pick(rows, molecules='21', arm='gmin'))
+    anneal_hits = sum(int(row['hit']) for row in pick(rows, molecules='21', arm='anneal'))
+    gmin_hits = sum(int(row['hit']) for row in pick(rows, molecules='21', arm='gmin'))
+    n = len(pick(rows, molecules='21', arm='anneal'))
+    hit_text = f'{anneal_hits} of {n}' if anneal_hits == gmin_hits else 'different'
+    return (
+        f'On (H\\(_2\\)O)\\(_{{21}}\\) each arm records {hit_text}. '
+        f'The lowest energy of this code on that cluster is \\({anneal_best:.3f}\\)~kJ/mol '
+        f'and the lowest energy of GMIN is \\({gmin_best:.3f}\\)~kJ/mol. '
+        f'The Cambridge header for (H\\(_2\\)O)\\(_{{21}}\\) is \\({header:.3f}\\)~kJ/mol. '
+        'At each of the five sizes every wall time of this code is below every GMIN wall time. '
+        'Each arm stops at its own ceiling, in its own unit, so no test is printed.'
+    )
+
+
 def tip4p_r2_rows(audit: Audit) -> None:
     """The ABBA TIP4P rows, their session records and the per-size wall summary."""
     tip_rows_path = 'bench/tip4p-h2h/rows-h2h-r2.csv'
@@ -8517,8 +8571,21 @@ def tip4p_r2_rows(audit: Audit) -> None:
             audit.cell(wall_path, f'TIP4P {size} r2 {arm} wall maximum', summary[f'{arm}_wall_max_s'], max(walls))
         audit.record(summary['mwu_method'] == method, wall_path, f'TIP4P {size} exact wall test method', method, summary['mwu_method'])
         audit.cell(wall_path, f'TIP4P {size} exact wall p', summary['wall_mwu_p'], exact_p)
+        below = max(anneal_walls) < min(gmin_walls)
+        audit.record(below, wall_path, f'TIP4P {size} every anneal wall is below every GMIN wall', 'below',
+                     'below' if below else f'{max(anneal_walls)} {min(gmin_walls)}')
+    audit.said(TEX, tip4p_wall_prose(audit))
     audit.cell(tip_rows_path, 'TIP4P ABBA comparison runs', '120', float(len(tip_rows)))
     h2h_runner = audit.text('scripts/tip4p_h2h/run_h2h.py')
+    header_line = re.search(r'(?m)^\s+21: (-\d+\.\d+),$', h2h_runner)
+    r2_header = r2_runner.TIP4P_REFERENCES_KJ_MOL[21]
+    audit.record(
+        header_line is not None and float(header_line.group(1)) == r2_header,
+        'scripts/tip4p_h2h/run_h2h.py',
+        'the (H2O)21 Cambridge header matches the r2 reference',
+        f'{r2_header:.10f}',
+        header_line.group(1) if header_line else 'absent',
+    )
     shared_hit_tol = 'from target_tol import DEFAULT_HIT_TOL, energy_hits' in h2h_runner and 'HIT_TOL = DEFAULT_HIT_TOL\n' in h2h_runner
     audit.record(shared_hit_tol, 'scripts/tip4p_h2h/run_h2h.py', 'the TIP4P-vs-GMIN hit tolerance', 'shared 0.001 kJ/mol', 'shared 0.001 kJ/mol' if shared_hit_tol else 'other')
     sessions_path = 'bench/tip4p-h2h/sessions-r2.jsonl'

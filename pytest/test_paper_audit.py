@@ -1356,6 +1356,68 @@ def test_a_fisher_test_in_the_gmin_section_is_reported():
     assert [r[2] for r in audit.drifts()] == ["the GMIN comparison does not print Fisher"]
 
 
+def test_a_drifted_tip4p_wall_energy_is_reported():
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    old = r"\(-915.774\)"
+    assert tex.count(old) == 1
+    audit.text_cache[audit_mod.TEX] = tex.replace(old, r"\(-915.000\)", 1)
+    audit_mod.tip4p_r2_rows(audit)
+    assert [r[2] for r in audit.drifts()] == ["prose"]
+
+
+def test_an_overlapping_tip4p_wall_is_reported():
+    audit = audit_mod.Audit()
+    path = "bench/tip4p-h2h/rows-h2h-r2.csv"
+    rows = [dict(r) for r in audit.rows(path)]
+    row = next(r for r in rows if r["molecules"] == "21" and r["arm"] == "anneal")
+    row["wall_s"] = "100.0"
+    audit.read[path] = rows
+    audit_mod.tip4p_r2_rows(audit)
+    labels = [r[2] for r in audit.drifts()]
+    assert "TIP4P 21 every anneal wall is below every GMIN wall" in labels
+
+
+def test_the_tip4p_wall_sentence_is_not_read_as_a_hit_test():
+    audit = audit_mod.Audit()
+    audit_mod.manuscript_gmin(audit)
+    assert "the GMIN results report no cross-arm hit test" not in [r[2] for r in audit.drifts()]
+
+
+def test_a_tip4p_wall_test_is_reported():
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    old = "in its own unit, so no test is printed."
+    assert tex.count(old) == 1
+    audit.text_cache[audit_mod.TEX] = tex.replace(
+        old, r"in its own unit (exact Mann-Whitney \(p=7.4\times 10^{-7}\)).", 1)
+    audit_mod.manuscript_gmin(audit)
+    assert "the GMIN results report no cross-arm hit test" in [r[2] for r in audit.drifts()]
+
+
+def test_a_missing_unconfined_quench_sentence_is_reported():
+    audit = audit_mod.Audit()
+    si = audit.text(audit_mod.SI)
+    old = "The step container does not confine the quench"
+    assert si.count(old) == 1
+    audit.text_cache[audit_mod.SI] = si.replace(old, "The step container is recorded", 1)
+    audit_mod.manuscript_knockouts(audit)
+    assert "prose" in [r[2] for r in audit.drifts()]
+
+
+def test_a_larger_container_that_raises_hits_is_reported():
+    audit = audit_mod.Audit()
+    path = "bench/tip4p-h2h/summary-radius.csv"
+    old = "tip4p20,gmin-radius,7.5769,0,6,"
+    text = audit.text(path)
+    assert text.count(old) == 1
+    audit.text_cache[path] = text.replace(old, "tip4p20,gmin-radius,7.5769,6,6,", 1)
+    audit_mod.manuscript_knockouts(audit)
+    labels = [r[2] for r in audit.drifts()]
+    assert "a larger container does not raise the 15 or 20 hit count" in labels
+    assert "the unconfined-quench sentence stays out when a larger container raises hits" in labels
+
+
 def test_a_tip4p_cross_arm_interval_is_reported():
     audit = audit_mod.Audit()
     tex = audit.text(audit_mod.TEX)
