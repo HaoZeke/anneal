@@ -64,9 +64,10 @@ Wales and Doye used this walk to find the lowest known Lennard-Jones minima of
 up to 110 atoms \cite{wales1997}.
 
 Some minima stay hard to reach after the quench.
-A funnel drains through lower barriers to one low minimum \cite{wales2003,walesScheraga1999}.
-LJ\(_{38}\) puts a face-centered cubic truncated octahedron in a narrow funnel.
-Most low minima there are icosahedral and drain to a wider funnel
+A funnel is a set of minima that drain through ever lower barriers to one low minimum \cite{wales2003,walesScheraga1999}.
+LJ\(_{38}\) is the standard case.
+The LJ\(_{38}\) global minimum is a face-centered cubic truncated octahedron at the bottom of a narrow funnel.
+Most low minima there are icosahedral and drain to a second, wider funnel
 \cite{Doye_Miller_Wales_1999}.
 The global minimum at 75 atoms is a Marks decahedron, a decahedral
 exception Wales and Doye report
@@ -156,7 +157,7 @@ The burst stops at eight relocations:
 K = 1 + \max\{m\in\{0,\ldots,7\}: U_1,\ldots,U_m < 2/3\}.
 \label{eq:burst}
 \end{equation}
-Each \(U_j\) is an independent draw on \((0,1)\).
+Each \(U_j\) is an independent uniform draw on \((0,1)\).
 The maximum over the empty set is \(0\).
 
 The lattice move reads a lattice from the current geometry.
@@ -183,12 +184,14 @@ V_{\mathrm{pen}}(x) &= \sum_{i<j}
 \end{aligned}
 \label{eq:penalty}
 \end{equation}
-The penalty acts only on pairs farther apart than \(D\), in the spirit of the compression of Doye \cite{doye2000}.
+The penalty acts only on pairs farther apart than \(D\).
+That is in the spirit of the compression of Doye \cite{doye2000}.
 At 98 atoms and above the penalty is absent and every quench uses the
 plain potential.
 
 \subsection{Mechanism and design rationale}
 \label{sec:mechanism}
+The moves above and the sections below are the mechanisms.
 Together these mechanisms address the two funnel difficulties of
 Section~\ref{sec:intro}: proposing a crossing and not spending the remaining
 budget in the broad funnel already found.
@@ -198,6 +201,7 @@ The evidence below reports the components with paired on/off records.
 \label{sec:symmetry}
 Many global minima of clusters are symmetric \cite{wales1997}.
 Oakley, Johnston, and Wales proposed symmetric structures inside basin hopping \cite{oakley2013}.
+Direct symmetric proposals can enter otherwise narrow regions of a cluster landscape \cite{oakley2013}.
 A symmetrization move looks for axes of order \(2, 3, 4, 5,\) and \(6\)
 inside a pair cutoff of \(2.5\), projects the cluster onto the group
 those axes generate, and quenches the image.
@@ -237,7 +241,7 @@ frozen atoms.
 The preset enables two responses to a stuck chain.
 One is a climb of amplitude \(0.25\).
 The trail starts at the basin entry and runs outward from the current minimum past that entry.
-It adds a displacement of amplitude \(0.25\) and quenches.
+It adds a random displacement of amplitude \(0.25\) and quenches.
 A depth-rewarded Thompson draw picks the climb or the trail.
 The quenched result is kept at any energy.
 When no basin entry is recorded, a trail draw leaves the chain where it is;
@@ -319,7 +323,7 @@ equation~\ref{eq:metropolis}, and neither check redraws the cluster.
 \subsection{Choosing among the moves}
 \label{sec:posterior}
 Each move \(k\) carries a normal-gamma posterior on the depth it reaches \cite{thompson1933}.
-The depth is the drop from the stored best energy to the energy of the quench just finished,
+The depth is the drop from the stored best energy to the quench energy,
 \begin{equation}
 r = E^{\star} - E(y).
 \label{eq:depth}
@@ -363,7 +367,7 @@ With the move choice switched off (Section~\ref{sec:knockouts}) the chain draws
 k^{\star} \sim \mathrm{Uniform}\{0,\ldots,n_{\mathrm{moves}}-1\}
 \label{eq:uniform}
 \end{equation}
-It does not consult equation~\ref{eq:thompson}.
+The uniform draw skips equation~\ref{eq:thompson}.
 The library, the screen, and the acceptance rule stay the same.
 
 \subsection{The hit}
@@ -403,8 +407,7 @@ This is the cut the scorer used.
 The references are the Wales--Hodges minima and the Cambridge Cluster
 Database headers \cite{walesGlobalMinimaWater1998,jorgensen1983}.
 Those geometries are the TIP4P minima.
-They are not the global minimum of every water model
-\cite{hernandezRojasWater2026}.
+Other water models place the global minimum elsewhere \cite{hernandezRojasWater2026}.
 
 \subsection{Statistics}
 \label{sec:stats}
@@ -427,7 +430,7 @@ and only a test whose two arms share one stopping rule enters that family.
 A one-member family leaves its \(p\) unchanged.
 A win is a Holm-adjusted value below 0.05.
 The Supporting Information lists each record that is not printed and why.
-With fewer than six discordant seeds the exact McNemar test cannot fall below 0.05.
+With fewer than six discordant seeds the exact McNemar floor is 0.05.
 At 12 seeds a reported difference needs at least six discordant seeds.
 Disagreement between the interval and the exact test remains possible at these counts.
 Section~\siref{sec:si-stats} defines each procedure.
@@ -525,7 +528,9 @@ That comparison spans every code change between the two revisions.
 Section~\siref{sec:si-template-era} lists the full panel.
 
 \subsection{No detected effect from two adaptations}
-At twelve seeds the two adaptations show no hit-rate change in the tested panels.
+At twelve seeds, neither rescaling the preset lengths nor replacing adaptive
+move choice by a uniform draw produces a detectable hit-rate change in the
+tested panels.
 Rescaling the preset lengths to the Morse pair minimum changes the hits on no
 cluster at \(p<0.05\).
 Both arms hit M\(_{55}\) and M\(_{80}\) at \(\rho=6\) on every seed.
@@ -592,9 +597,8 @@ Both arms hit M\(_{55}\) and M\(_{80}\) at \(\rho=6\) on every seed, and on
 M\(_{80}\) at \(\rho=6\) this code takes the same median of 62677 combined
 energy-and-gradient passes at both revisions.
 One per-cluster GMIN tuning procedure uses the same ceilings.
-GMIN hits LJ\(_{98}\) on 1 of 12 seeds and LJ\(_{104}\) on 10 of 12,
-against 7 and 5 for an ancestor of the submitted revision in the same
-session.
+GMIN hits LJ\(_{98}\) on 1 of 12 seeds and LJ\(_{104}\) on 10 of 12.
+An ancestor of the submitted revision hits 7 and 5 in the same session.
 The Supporting Information runs the submitted revision alone on ten more Morse
 clusters, of 30, 38, 70 and 80 atoms at \(\rho\) from 3 to 14, where it hits
 from 4 to 12 of 12 seeds.
@@ -685,8 +689,8 @@ The budget counts combined energy-and-gradient passes for this code and
 \texttt{POTENTIAL} entries for GMIN.
 Takeuchi optimized TIP3P and TIP4P clusters for \(n \le 30\)
 \cite{takeuchiWaterClusters2008}.
-At this code's ceiling the lowest energy there is \(-1113.035\)~kJ/mol.
-At GMIN's ceiling the lowest energy there is \(-1087.334\)~kJ/mol.
+At this code's ceiling the lowest energy on (H\(_2\)O)\(_{25}\) is \(-1113.035\)~kJ/mol.
+At GMIN's ceiling the lowest energy on (H\(_2\)O)\(_{25}\) is \(-1087.334\)~kJ/mol.
 On (H\(_2\)O)\(_{21}\) each arm records 0 of 12.
 The lowest energy of this code on that cluster is \(-915.774\)~kJ/mol
 and the lowest energy of GMIN is \(-903.760\)~kJ/mol.
@@ -748,7 +752,8 @@ clusters and Au\(_{55}\), and Table~\ref{tab:ase-morse} runs an ancestor of
 that revision on four Morse clusters.
 ASE minima hopping is wall-capped: every run in both tables ended at the cap under the budget.
 Basin hopping reached the cap on 35 of 60 runs in Table~\ref{tab:ase}.
-It reached the cap on every Morse run, and this code reached none.
+It reached the cap on every BH run in Table~\ref{tab:ase-morse}.
+No run of this code reached the cap.
 This code's hit counts are 12 of 12 on LJ\(_{38}\) and LJ\(_{55}\),
 7 of 12 on LJ\(_{98}\), and 5 of 12 on LJ\(_{104}\).
 ASE basin hopping's hit count is 1 of 12 on LJ\(_{55}\) and 0 of 12 on each other atomic cluster in the table.
@@ -907,8 +912,9 @@ GMIN reaches 0 of 12 on all five clusters.
 Its numeric ceiling has the same size in its own call unit.
 Removing structure templates lowers M\(_{38}\) hits at \(\rho=14\) from 12 of 12 to 4
 on a short-ranged Morse cluster.
-LJ\(_{75}\) hits fall from 12 of 12 to 5, and the LJ\(_{38}\) median call
-cost rises from 10615.5 to 127839.5.
+LJ\(_{75}\) hits fall from 12 of 12 to 5.
+The LJ\(_{38}\) median call cost rises from 10615.5 to 127839.5.
+Both changes span every code change between the two revisions.
 
 \section*{Author contributions}
 Author contributions follow the CRediT taxonomy.

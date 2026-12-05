@@ -1951,7 +1951,9 @@ def knockout_move_a(audit: Audit, cells: dict[str, dict]) -> None:
     audit.said(TEX, f"Pooled over the eight clusters, the preset hits {pooled[0] + pooled[1]} of {n} seeds and the "
                     f"uniform draw {pooled[0] + pooled[2]} (pooled McNemar \\(p={pp(pooled_p)}\\), interval "
                     f"{show_signed(low)} to {show_signed(high)}).")
-    audit.said(TEX, "At twelve seeds the two adaptations show no hit-rate change in the tested panels.")
+    audit.said(TEX, "At twelve seeds, neither rescaling the preset lengths nor replacing adaptive\n"
+                    "move choice by a uniform draw produces a detectable hit-rate change in the\n"
+                    "tested panels.")
     audit.said(COVER, "Neither rescaling the preset lengths nor replacing adaptive move choice by a\n"
                       "uniform draw produces a detectable hit-rate change.")
     audit.said(SI, "\\texttt{\\seqsplit{50c532253f3ad11e6457a119bb603f05b4f0be79}} of \\path{refs/audit/record/knockout-move-a}, on "
@@ -2182,8 +2184,8 @@ def manuscript_knockouts(audit: Audit) -> None:
     audit.cell(TEX, "neither arm hits 21", "0 0 0", " ".join(map(str, t[21][:3])))
     a25 = [float(r["best_energy"]) for r in arms[(25, "anneal")].values()]
     g25 = [float(r["best_energy"]) for r in arms[(25, "gmin")].values()]
-    audit.said(TEX, f"At this code's ceiling the lowest energy there is \\({min(a25):.3f}\\)~kJ/mol.")
-    audit.said(TEX, f"At GMIN's ceiling the lowest energy there is \\({min(g25):.3f}\\)~kJ/mol.")
+    audit.said(TEX, f"At this code's ceiling the lowest energy on (H\\(_2\\)O)\\(_{{25}}\\) is \\({min(a25):.3f}\\)~kJ/mol.")
+    audit.said(TEX, f"At GMIN's ceiling the lowest energy on (H\\(_2\\)O)\\(_{{25}}\\) is \\({min(g25):.3f}\\)~kJ/mol.")
     audit.said(TEX, "Table~\\ref{tab:tip4p-gmin} reports this code and GMIN on\n"
                     "rigid TIP4P clusters of 8, 15, 20, 21, and 25 molecules, at\n"
                     "\\(2\\times 10^{6}\\) arm-specific evaluations on seeds "
@@ -2633,8 +2635,9 @@ def template_era(audit: Audit) -> None:
     def calls_text(value: float) -> str:
         return f"{value:.1f}" if abs(value - round(value)) > 1e-6 else str(int(round(value)))
 
-    audit.said(TEX, f"LJ\\(_{{75}}\\) hits fall from {lj75_before} of 12 to {lj75_after}, and the LJ\\(_{{38}}\\) "
-                    f"median call\ncost rises from {calls_text(lj38_before)} to {calls_text(lj38_after)}.")
+    audit.said(TEX, f"LJ\\(_{{75}}\\) hits fall from {lj75_before} of 12 to {lj75_after}.")
+    audit.said(TEX, f"The LJ\\(_{{38}}\\) median call cost rises from {calls_text(lj38_before)} to "
+                    f"{calls_text(lj38_after)}.")
     audit.said(TEX, "That comparison spans every code change between the two revisions.")
     for path_ in (TEX, SI, COVER):
         sentences = re.split(r"(?<=[.;])\s+", collapse(audit.text(path_)))
@@ -3210,9 +3213,11 @@ def manuscript_ase(audit: Audit) -> None:
     bh_lj = sum(stops(s, "ase_bh") for s in ASE_PANEL)
     runs_lj = sum(len(groups[(s, "ase_bh")]) for s in ASE_PANEL)
     bh_morse = all(r["stop"] == "wall" for s in MORSE_PANEL for r in groups[(s, "ase_bh")])
-    audit.record(bh_morse, TEX, "basin hopping reached the cap on every Morse run", "every", "every" if bh_morse else "not")
+    audit.record(bh_morse, TEX, "basin hopping reached the cap on every Morse basin-hopping run", "every",
+                 "every" if bh_morse else "not")
     audit.said(TEX, f"Basin hopping reached the cap on {bh_lj} of {runs_lj} runs in Table~\\ref{{tab:ase}}. "
-                    "It reached the cap on every Morse run, and this code reached none.")
+                    "It reached the cap on every BH run in Table~\\ref{tab:ase-morse}. "
+                    "No run of this code reached the cap.")
     r = {s: hits(s, "recommended") for s in (*ASE_PANEL, *MORSE_PANEL)}
     audit.said(TEX, f"This code's hit counts are {r['lj38']} of 12 on LJ\\(_{{38}}\\) and LJ\\(_{{55}}\\),\n"
                     f"{r['lj98']} of 12 on LJ\\(_{{98}}\\), and {r['lj104']} of 12 on LJ\\(_{{104}}\\).")
@@ -8175,6 +8180,7 @@ def _rule_sentence(sentence: str) -> bool:
     markers = (
         "adjusted value below",
         "cannot fall below",
+        "mcnemar floor is",
         "family for crest is empty",
         "leaves its p unchanged",
         "no cluster at p",
@@ -8417,8 +8423,9 @@ def gmin_tuned(audit: Audit) -> None:
     audit.cell(path, "one session", "1", float(len({r["session"] for r in rows})))
     hit = {k: sum(r["hit"] == "1" for r in g) for k, g in got.items()}
     audit.said(TEX, f"GMIN hits LJ\\(_{{98}}\\) on {hit[('lj98', 'gmin')]} of 12 seeds and LJ\\(_{{104}}\\) on "
-                    f"{hit[('lj104', 'gmin')]} of 12, against {hit[('lj98', 'anneal')]} and {hit[('lj104', 'anneal')]} "
-                    "for an ancestor of the submitted revision in the same session.")
+                    f"{hit[('lj104', 'gmin')]} of 12.")
+    audit.said(TEX, f"An ancestor of the submitted revision hits {hit[('lj98', 'anneal')]} and "
+                    f"{hit[('lj104', 'anneal')]} in the same session.")
     check = [sum(r["hit"] == "1" for r in pick(rows, system="lj98aa", code=c)) for c in ("gmin_a", "gmin_b")]
     audit.cell(path, "the two same-binary LJ98 GMIN arms", "1 1", " ".join(map(str, check)))
     audit.said(SI, "Two more GMIN arms on LJ\\(_{98}\\), with the same binary and input, hit 1 of 12 seeds each.")

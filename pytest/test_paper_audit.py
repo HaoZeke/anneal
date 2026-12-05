@@ -5887,17 +5887,18 @@ def test_reverted_word_trim_sentences_are_reported():
     audit = audit_mod.Audit()
     tex = audit.text(audit_mod.TEX)
     bound = (
-        "At twelve seeds the two adaptations show no hit-rate change in the tested panels.",
+        "At twelve seeds, neither rescaling the preset lengths nor replacing adaptive\n"
+        "move choice by a uniform draw produces a detectable hit-rate change in the\n"
+        "tested panels.",
         "The template-free predecessor hits 7 of 12 on LJ\\(_{98}\\) at this code's ceiling.",
         "On Au\\(_{55}\\) GMIN runs the Gupta potential with Darby et al.\\ gold parameters",
         "ASE minima hopping is wall-capped: every run in both tables ended at the cap under the budget.",
-        "It reached the cap on every Morse run, and this code reached none.",
+        "It reached the cap on every BH run in Table~\\ref{tab:ase-morse}.",
         "Section~\\ref{sec:knockouts} reports the three on/off runs, and Section~\\siref{sec:priors} defines the structure templates.",
         "spirit of the compression of Doye \\cite{doye2000}.",
     )
     retired = (
-        "At twelve seeds, neither rescaling the preset lengths nor replacing adaptive "
-        "move choice by a uniform draw produces a detectable hit-rate change in the tested panels.",
+        "At twelve seeds the two adaptations show no hit-rate change in the tested panels.",
         "At this code's ceiling the hit counts of the template-free predecessor revision are 7 of 12 on LJ\\(_{98}\\).",
         "the gold parameters of Darby et al.",
         "every one of its runs in both tables ended at the cap with the call count still under the budget.",
