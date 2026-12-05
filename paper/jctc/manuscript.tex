@@ -94,23 +94,16 @@ A chain stores a minimum \(x\) with energy \(E(x)\).
 One step draws a move, quenches the proposal, and applies the acceptance
 rule of Section~\ref{sec:accept}.
 The search uses no structure templates.
-The reported runs are single chains, and every constant below is that of the
-preset in the reduced units of the Lennard-Jones pair, its diameter and its
-well depth.
-The preset is \texttt{Config::recommended} for atomic clusters and
-\texttt{Config::recommended\_tip4p} for rigid TIP4P water, at the revision
-that each table names; no table reports \texttt{Config::default}.
+The reported runs are single chains.
+Constants below use reduced Lennard-Jones units, the pair diameter and well depth.
+Atomic clusters use \texttt{Config::recommended}, and rigid TIP4P water uses \texttt{Config::recommended\_tip4p}.
+No table reports \texttt{Config::default}.
 The Supporting Information names the revision, driver, host, and record of
 every row.
 Every comparison against another code follows the removal of the structure
 templates; the one run with them is the With arm of the knockout in
 Section~\ref{sec:knockouts}.
-Three parts of the search have a run with and without them, and
-Section~\ref{sec:knockouts} reports all three: the structure templates
-(Section~\siref{sec:priors}), at two revisions in the history of the submitted
-revision, and the length unit and the choice among the moves, on the search
-source of the submitted revision.
-See Figure~\ref{fig:algorithm} and Figure~\ref{fig:moves}.
+Section~\ref{sec:knockouts} reports the three on/off runs, and Section~\siref{sec:priors} defines the structure templates.
 
 \begin{figure}
 \centering
@@ -137,13 +130,11 @@ equation~\ref{eq:metropolis}.}
 
 \subsection{Moves}
 \label{sec:moves}
-The library has one displacement move and four that rearrange the shell or
-the lattice.
+The library has one displacement move and four shell or lattice moves.
 
 One move displaces a single atom.
-The atom index \(i\) is uniform on the \(N\) atoms, and each of its three
-coordinates is shifted by an independent draw from the uniform interval
-\((-1,1)\):
+Index \(i\) is uniform on the \(N\) atoms.
+The three coordinate draws are independent:
 \begin{equation}
 y_{i,a} = x_{i,a} + U(-1,1), \qquad a\in\{1,2,3\}.
 \label{eq:single}
@@ -151,45 +142,39 @@ y_{i,a} = x_{i,a} + U(-1,1), \qquad a\in\{1,2,3\}.
 
 One move relocates the atom of lowest coordination.
 Two atoms are neighbors when their separation is below \(1.6\).
-Let \(c\) be the centroid, let \(i^\star\) be a lowest-coordination atom,
-and let \(R_{\mathrm{shell}}\) be the largest distance from \(c\) among
-the other atoms.
+\(c\) is the centroid, \(i^\star\) a lowest-coordination atom, and \(R_{\mathrm{shell}}\) the largest other distance from \(c\).
 The move places \(i^\star\) at
 \begin{equation}
 y_{i^\star} = c + R_{\mathrm{shell}}\,(0.85 + 0.20\,U(0,1))\,u,
 \label{eq:surface}
 \end{equation}
-where \(u\) is uniform on the unit sphere.
-The other atoms stay in place.
+\(u\) is uniform on the unit sphere, and other atoms stay.
 A burst repeats equation~\ref{eq:surface}.
-The first relocation always runs.
-Each further relocation runs with probability \(2/3\), and the burst
-stops at eight relocations:
+Each further relocation runs with probability \(2/3\).
+The burst stops at eight relocations:
 \begin{equation}
 K = 1 + \max\{m\in\{0,\ldots,7\}: U_1,\ldots,U_m < 2/3\}.
 \label{eq:burst}
 \end{equation}
-\(U_j\) are independent uniform draws on \((0,1)\), and the maximum over
-the empty set is \(0\).
+Each \(U_j\) is an independent draw on \((0,1)\).
+The maximum over the empty set is \(0\).
 
-The lattice move reads a lattice from the current geometry and moves one
-poorly coordinated atom onto a vacant site, as
-equation~\sieqref{eq:lattice-weight} defines, in the manner of dynamic lattice
-searching \cite{shaoChengCai2004}.
+The lattice move reads a lattice from the current geometry.
+It moves one poorly coordinated atom onto a vacant site.
+Equation~\sieqref{eq:lattice-weight} sets the weights, as in dynamic lattice searching \cite{shaoChengCai2004}.
 The site is drawn with Boltzmann weights at the reduced temperature
 \(0.8\).
 If that lattice offers no site, the move uses equation~\ref{eq:single}.
 
 The arm named \texttt{soap} in the implementation is a fivefold-residual
 move.
-It compares the cluster with a copy rotated through \(2\pi/5\), matches the
-atoms, and, above 13 atoms, moves the five atoms that carry the largest
-residual, as equation~\sieqref{eq:soap-step} defines.
+It matches the atoms to a copy rotated through \(2\pi/5\).
+Above 13 atoms it moves the five atoms of largest residual, as equation~\sieqref{eq:soap-step} defines.
 Their root-mean-square displacement is \(0.75\) in reduced units.
 
 Below 98 atoms the quench chooses a surface and holds it for 100 hops.
-The two surfaces are the plain potential and the plain potential plus
-the diameter penalty
+One surface is the plain potential.
+The other adds the diameter penalty
 \begin{equation}
 \begin{aligned}
 D(x) &= 0.7 \max_{i<j} r_{ij}(x),\\
@@ -198,30 +183,12 @@ V_{\mathrm{pen}}(x) &= \sum_{i<j}
 \end{aligned}
 \label{eq:penalty}
 \end{equation}
-The penalty acts only on the pairs that are farther apart than \(D\), in the
-spirit of the compression of Doye \cite{doye2000}.
+The penalty acts only on pairs farther apart than \(D\), in the spirit of the compression of Doye \cite{doye2000}.
 At 98 atoms and above the penalty is absent and every quench uses the
 plain potential.
 
 \subsection{Mechanism and design rationale}
 \label{sec:mechanism}
-The quench turns each move into a proposal between minima.
-The single-atom and shell moves make local rearrangements, while the lattice
-move fills a low-energy vacant site in the manner of Shao et al.\
-\cite{shaoChengCai2004}.
-Fivefold-residual and symmetry moves offer larger changes of packing; the latter
-follow the observation of Oakley et al.\ that direct symmetric proposals can
-enter otherwise narrow regions of a cluster landscape \cite{oakley2013}.
-The alternate quench surface penalizes extended clusters in the spirit of
-Doye's compression, so compact funnels receive proposals without imposing a
-structure template \cite{doye2000}.
-
-After quenching, the depth of the quench updates the weight of the move that played.
-The well-tempered bias makes repeated descriptor regions progressively less
-attractive, while tabu rejects a return to a basin the chain has repeatedly
-failed to leave.
-When progress stops, the climb and trail arms attempt different exits from
-the stalled region.
 Together these mechanisms address the two funnel difficulties of
 Section~\ref{sec:intro}: proposing a crossing and not spending the remaining
 budget in the broad funnel already found.
@@ -229,56 +196,50 @@ The evidence below reports the components with paired on/off records.
 
 \subsection{Symmetry proposals}
 \label{sec:symmetry}
-Many global minima of clusters are symmetric \cite{wales1997}, and
-Oakley, Johnston, and Wales proposed symmetric structures inside basin
-hopping \cite{oakley2013}.
-The preset proposes symmetry in three ways.
+Many global minima of clusters are symmetric \cite{wales1997}.
+Oakley, Johnston, and Wales proposed symmetric structures inside basin hopping \cite{oakley2013}.
 A symmetrization move looks for axes of order \(2, 3, 4, 5,\) and \(6\)
 inside a pair cutoff of \(2.5\), projects the cluster onto the group
 those axes generate, and quenches the image.
 Equation~\sieqref{eq:symmetrize} defines the projection.
 If the projection leaves the coordinates unchanged, the move falls back
 to equation~\ref{eq:single}.
-When the accepted minimum is a new basin, the chain quenches the images
-of a symmetric core and offers the lowest image to
-equation~\ref{eq:metropolis}.
-A continuous-symmetry projection onto \(C_i\), \(C_5\), or \(D_{5h}\), as
-equation~\sieqref{eq:csm} defines, runs every ten quenches.
-\cite{oakley2013}
+On a new accepted basin, the chain quenches the images of a symmetric core.
+It offers the lowest image to equation~\ref{eq:metropolis}.
+A projection onto \(C_i\), \(C_5\), or \(D_{5h}\) runs every ten quenches.
+Equation~\sieqref{eq:csm} defines that projection.
 
 \subsection{Stall rules}
 \label{sec:stall}
-Write \(S\) for the number of combined energy and gradient passes charged so far, and
-\(S_{\star}\) for the value of \(S\) at the last time the stored best
+\(S\) counts combined energy and gradient passes charged so far.
+\(S_{\star}\) is \(S\) at the last time the stored best
 fell by more than \(10^{-9}\).
 A call plateau is due when
 \begin{equation}
 S - S_{\star} \ge 5000.
 \label{eq:plateau}
 \end{equation}
-On that plateau the chain takes one climb, of amplitude \(0.25\) in reduced
-units, and continues from the quenched result; it does not draw a new random
-cluster.
+On that plateau the chain climbs by \(0.25\) in reduced units.
+It continues from the quenched result and draws no new random cluster.
 
-Let \(q\) be the number of hops since the last improvement, and let
-\(q_{\mathrm{long}}\) be the longest such stretch already seen.
+\(q\) counts hops since the last improvement.
+\(q_{\mathrm{long}}\) is the longest such stretch already seen.
 The chain is stuck when
 \begin{equation}
 q \ge \max(5000,\, 2\, q_{\mathrm{long}}).
 \label{eq:stuck}
 \end{equation}
 While a free atomic cluster is stuck, the symmetry projection of
-Section~\ref{sec:symmetry} is quenched and kept when its energy is lower than
-the energy the chain is standing on.
+Section~\ref{sec:symmetry} is quenched.
+It is kept when its energy is lower than the chain energy.
 The branch is withheld only for a calculation with an active region or
 frozen atoms.
 The preset enables two responses to a stuck chain.
 One is a climb of amplitude \(0.25\).
-The other starts at the recorded basin entry, continues outward along the
-direction from the current minimum to that entry with a random displacement
-of amplitude \(0.25\), and quenches.
-A depth-rewarded Thompson draw chooses between the climb and this trail
-response, and the quenched result becomes the chain state at any energy.
+The trail starts at the basin entry and runs outward from the current minimum past that entry.
+It adds a displacement of amplitude \(0.25\) and quenches.
+A depth-rewarded Thompson draw picks the climb or the trail.
+The quenched result is kept at any energy.
 When no basin entry is recorded, a trail draw leaves the chain where it is;
 the climb is a separate choice of the same draw, not a fallback.
 Tabu stores the descriptors of up to eight basins the chain has failed
@@ -286,9 +247,8 @@ to leave.
 
 In the revisions with the structure priors on, lattice growth on a plateau is
 held when it has already failed at the current energy.
-Let \(E_{\mathrm{held}}\) be the incumbent at that failure, and let
-\(m\) be the number of plateau leaves skipped since the incumbent last
-fell.
+\(E_{\mathrm{held}}\) is the incumbent at that failure.
+\(m\) counts plateau leaves skipped since the incumbent last fell.
 Growth waits while
 \begin{equation}
 E \ge E_{\mathrm{held}} - 10^{-9}
@@ -296,15 +256,12 @@ E \ge E_{\mathrm{held}} - 10^{-9}
 \bigl(N < 98 \;\text{or}\; m < 8\bigr).
 \label{eq:hold}
 \end{equation}
-At 98 atoms and above, the eighth idle leave is the last wait, and the next
-leave proposes the crossing growth again, including the pentagonal order, and
-\(m\) returns to \(0\).
-While equation~\ref{eq:hold} holds, the proposal is a displacement of every
-coordinate by an independent draw from \((-0.38,0.38)\).
+At 98 atoms and above, the eighth idle leave is the last wait.
+The next leave proposes the crossing growth again, including the pentagonal order, and \(m\) returns to \(0\).
+While equation~\ref{eq:hold} holds, each coordinate adds an independent draw from \((-0.38,0.38)\).
 
 A rigid walker, such as a TIP4P chain, uses a different stall.
-Let \(h\) be the hop count and \(h_{\star}\) the hop of the last new
-lowest minimum.
+\(h\) is the hop count and \(h_{\star}\) the hop of the last new lowest minimum.
 The walker has stalled when
 \begin{equation}
 h - h_{\star} > 1000.
@@ -323,11 +280,9 @@ vacant contact, unless a new lowest minimum comes first.
 
 \subsection{Basin bias, tabu, and screens}
 \label{sec:accept}
-The preset remembers basins, as regions of a descriptor space
-(equation~\sieqref{eq:descriptor}).
-Let \(y\) be the quenched proposal and let \(V\) be any basin bias that
-has been deposited.
-The rise that the acceptance test sees is
+The preset remembers basins as descriptor regions (equation~\sieqref{eq:descriptor}).
+\(y\) is the quenched proposal and \(V\) any basin bias deposited so far.
+The acceptance test uses the rise
 \begin{equation}
 \Delta = \bigl(E(y)+V(y)\bigr) - \bigl(E(x)+V(x)\bigr).
 \label{eq:delta}
@@ -340,42 +295,31 @@ U < \exp(-\Delta/T),
 \label{eq:metropolis}
 \end{equation}
 where \(U\) is uniform on \((0,1)\).
-This is the Metropolis rule at one temperature.
-\cite{wales1997}
-When no bias has been deposited, \(V=0\) and \(\Delta=E(y)-E(x)\).
-The bias grows by the well-tempered rule of equation~\sieqref{eq:deposit}, in
-which the height of each deposit shrinks as the deposits in a region grow
-\cite{Barducci_Bussi_Parrinello_2008}.
-The tabu list of equation~\sieqref{eq:tabu} refuses a return to a basin the walk
-has failed to leave.
-Both act on regions of the descriptor space around the minima the quench
-reaches, and two structures whose distance multisets nearly coincide share a
-region (Section~\siref{sec:definitions}).
+This is the Metropolis rule at one temperature \cite{wales1997}.
+With no bias deposited, \(V=0\) and \(\Delta=E(y)-E(x)\).
+Equation~\sieqref{eq:deposit} is the well-tempered deposit \cite{Barducci_Bussi_Parrinello_2008}.
+The tabu list of equation~\sieqref{eq:tabu} refuses a return to a basin the walk has failed to leave.
+Section~\siref{sec:definitions} defines the shared descriptor region.
 
-Two checks can withhold the full quench.
 A proposal whose descriptor distance from \(x\) is below the merge
 radius \(0.7\) is treated as a return to the occupied basin, and the
 partial relaxation is what enters equation~\ref{eq:metropolis}.
 For every other proposal, the preset uses the Bayesian screen of
 equation~\sieqref{eq:bayes-screen}.
-A linear model learns the fully quenched energy from the partial energy,
-the descriptor displacement, and their product.
 It finishes every partial relaxation that already beats the stored best,
 the first 300 observed full relaxations, and a random tenth of later
 proposals.
 Otherwise it finishes when the Student-\(t\) posterior assigns probability
 at least \(7/15\) to beating the best.
-The exploration floor supplies outcomes outside the model's preferred
-region and prevents the training set from becoming self-confirming.
+That tenth reaches outside the model's preferred region.
+It blocks a self-confirming training set.
 If either check withholds the finish, the partial relaxation enters
-equation~\ref{eq:metropolis}; neither check redraws the cluster.
+equation~\ref{eq:metropolis}, and neither check redraws the cluster.
 
 \subsection{Choosing among the moves}
 \label{sec:posterior}
-Each move \(k\) carries a normal-gamma posterior on the depth it reaches.
-\cite{thompson1933}
-The depth that updates the posterior is the drop from the best energy
-the chain has stored to the energy of the quench just finished,
+Each move \(k\) carries a normal-gamma posterior on the depth it reaches \cite{thompson1933}.
+The depth is the drop from the stored best energy to the energy of the quench just finished,
 \begin{equation}
 r = E^{\star} - E(y).
 \label{eq:depth}
@@ -397,8 +341,7 @@ One observation \(r\) updates the arm that was played:
 \label{eq:update}
 \end{equation}
 The next arm is a Thompson draw.
-For each arm the chain samples the posterior predictive, a Student \(t\)
-random variable with \(2\alpha_k\) degrees of freedom,
+Each arm samples a Student \(t\) with \(2\alpha_k\) degrees of freedom,
 \begin{equation}
 \begin{aligned}
 s_k &= \sqrt{\beta_k(\kappa_k+1)/(\alpha_k\kappa_k)},\\
@@ -411,24 +354,21 @@ and plays
 k^{\star} = \operatorname*{argmax}_k \tilde r_k.
 \label{eq:argmax}
 \end{equation}
-An arm with no observations has a very small \(\kappa_k\) and therefore
-a large scale \(s_k\), so it is tried.
-The quench surface of equation~\ref{eq:penalty} is chosen by the same rule,
-and the reward for a block of 100 hops is the best energy at the start of the
-block minus the lowest energy the block reached.
-With the move choice switched off (Section~\ref{sec:knockouts}) the chain
-draws
+An arm with no observations has a very small \(\kappa_k\) and a large \(s_k\).
+That arm is tried.
+The quench surface of equation~\ref{eq:penalty} is chosen by the same rule.
+For a block of 100 hops the reward is the starting best minus the lowest energy reached.
+With the move choice switched off (Section~\ref{sec:knockouts}) the chain draws
 \begin{equation}
 k^{\star} \sim \mathrm{Uniform}\{0,\ldots,n_{\mathrm{moves}}-1\}
 \label{eq:uniform}
 \end{equation}
-and does not consult equation~\ref{eq:thompson}; the library, the screen, and
-the acceptance rule stay the same.
+It does not consult equation~\ref{eq:thompson}.
+The library, the screen, and the acceptance rule stay the same.
 
 \subsection{The hit}
 \label{sec:hit}
-For a Lennard-Jones run the scorer marks a hit when the best quenched
-energy satisfies
+A Lennard-Jones hit requires that the best quenched energy satisfy
 \begin{equation}
 E \le E_{\mathrm{ref}} + 10^{-3}.
 \label{eq:hit}
@@ -438,8 +378,7 @@ Every hit in the tables below also satisfies
 |E - E_{\mathrm{ref}}| < 10^{-3}.
 \label{eq:abs}
 \end{equation}
-A miss is a run that reaches its call ceiling without
-equation~\ref{eq:hit}.
+A miss reaches its call ceiling without equation~\ref{eq:hit}.
 The Cambridge references, in reduced units, are \(-173.928427\) at 38
 atoms, \(-279.248470\) at 55, \(-397.492331\) at 75, \(-543.665361\) at
 98, and \(-582.086642\) at 104.
@@ -455,7 +394,7 @@ the copper--gold Gupta archive, and from the Morse table
 The Sutton--Chen clusters of the template run use the references that its
 record names \cite{suttonLongrangeFinnisSinclair1990}.
 
-For TIP4P the same test is applied in kilojoules per mole:
+TIP4P applies the same test in kilojoules per mole:
 \begin{equation}
 E \le E_{\mathrm{ref}} + 0.001~\mathrm{kJ\,mol^{-1}}.
 \label{eq:tip4p-hit}
@@ -464,26 +403,23 @@ This is the cut the scorer used.
 The references are the Wales--Hodges minima and the Cambridge Cluster
 Database headers \cite{walesGlobalMinimaWater1998,jorgensen1983}.
 Those geometries are the TIP4P minima.
-They are not the global minimum of every water model.
-\cite{hernandezRojasWater2026}
+They are not the global minimum of every water model
+\cite{hernandezRojasWater2026}.
 
 \subsection{Statistics}
 \label{sec:stats}
-Two arms that run on the same seeds from the same start pair by seed.
-For hits, the paired outcome table counts the seeds that both arms hit, that
-one arm alone hits, and that neither hits.
-The exact McNemar test \cite{mcnemarNoteSamplingError1947} uses only the
-seeds that one arm alone hits, and the 95\% interval of the difference in hit
-rate is method 10 of Newcombe for paired data
+Arms that share seeds and starts pair by seed.
+For hits, the table counts seeds both hit, one hits, and neither hits.
+The exact McNemar test \cite{mcnemarNoteSamplingError1947} uses only the seeds one arm alone hits.
+Newcombe method 10 for paired data gives the 95\% hit-rate interval
 \cite{newcombeImprovedConfidenceIntervals1998}, built from Wilson intervals
 \cite{wilsonProbableInferenceLaw1927}.
 For calls and wall, the exact Wilcoxon signed-rank test
-\cite{wilcoxonIndividualComparisons1945} runs on the per-seed differences,
-with a miss counted at the budget for calls and the wall of the whole run for
-time, only when both arms count the same operation.
-The ASE arms do not share starts.
+\cite{wilcoxonIndividualComparisons1945} uses per-seed differences.
+The test runs only when both arms count the same operation.
+A miss is counted at the budget for calls.
+Time uses the wall of the whole run.
 Within a cluster every arm has the same numeric call ceiling and wall cap.
-A run that reaches the wall cap stops at that cap.
 Among comparisons that report tests, every test is two-sided and exact, so
 no continuity correction enters.
 Hit-rate tests against one competitor form one Holm family~\cite{holm1979},
@@ -491,12 +427,11 @@ and only a test whose two arms share one stopping rule enters that family.
 A one-member family leaves its \(p\) unchanged.
 A win is a Holm-adjusted value below 0.05.
 The Supporting Information lists each record that is not printed and why.
-With fewer than six discordant seeds the exact McNemar test cannot fall below
-0.05, so at 12 seeds the test reports a difference only when at least six seeds are discordant, and the
-interval and the exact test, being different procedures, can disagree at
-these counts.
-One module, \path{scripts/paired_stats.py}, computes every test and interval
-in the tables and figures, and the Supporting Information defines each one.
+With fewer than six discordant seeds the exact McNemar test cannot fall below 0.05.
+At 12 seeds a reported difference needs at least six discordant seeds.
+Disagreement between the interval and the exact test remains possible at these counts.
+Section~\siref{sec:si-stats} defines each procedure.
+\path{scripts/paired_stats.py} computes every test and interval in the tables and figures.
 
 \section{Landscapes of the test clusters}
 \label{sec:landscape}
