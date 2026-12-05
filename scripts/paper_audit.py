@@ -6023,7 +6023,7 @@ def cover_letter(audit: Audit) -> None:
     audit.said(COVER, "Every result in the tables is computed from rows committed to the repository.")
 
 
-REFS_BLOB = "3931e2f7adf7c92d20c2d3ffabb16c6fb2ebaafd"
+REFS_BLOB = "fe8e74ee174e7ea42b2a98b8f1dca4e72067bce0"
 # Wording the review of the first rewrite showed to overclaim; none may come back.
 OVERCLAIMS = ("same trap", "confined to one funnel", "cannot become the stored best", "cannot win",
               "basin-hopping setting", "one setting", "adds nothing", "does no better", "this setting",
@@ -6196,7 +6196,7 @@ def science_claims(audit: Audit) -> None:
                  "present" if "LJ\\(_{75}\\)" in table else "absent")
     kept = {
         TEX: (
-            "The global minima at 75 and 98 atoms",
+            "The global minimum at 75 atoms is a Marks decahedron, a decahedral exception Wales and Doye report",
             "LJ\\(_{75}\\) & \\(4\\times 10^{6}\\) & 12 & 5/12 & 6/12",
             "LJ\\(_{75}\\) & \\(4\\times 10^{6}\\) & this work & 5/12",
             "Published global minima of LJ\\(_{38}\\), LJ\\(_{75}\\),",
@@ -6279,7 +6279,9 @@ def science_claims(audit: Audit) -> None:
                      ("newcombeImprovedConfidenceIntervals1998",
                       "10.1002/(sici)1097-0258(19981130)17:22<2635::aid-sim954>3.0.co;2-c"),
                      ("fisherLogicInductiveInference1935", "10.2307/2342435"),
-                     ("hyndmanSampleQuantiles1996", "10.1080/00031305.1996.10473566")):
+                     ("hyndmanSampleQuantiles1996", "10.1080/00031305.1996.10473566"),
+                     ("leary1999", "10.1103/physreve.60.r6320"),
+                     ("zhang2015", "10.1039/c5cp04060d")):
         bib = "paper/jctc/refs-stats.bib" if key in audit.text("paper/jctc/refs-stats.bib") else "paper/jctc/refs.bib"
         entry = audit.text(bib).split("{" + key + ",", 1)[-1].split("\n}", 1)[0].lower()
         audit.record(doi in entry, bib, f"{key} carries its Crossref DOI", doi,
@@ -10530,6 +10532,160 @@ def catalog_blob_checks(audit: Audit) -> None:
                      item, "the blob")
 
 
+def _au55_stop(group: list[dict[str, str]]) -> str:
+    """The stop the Au55 rows record: hit, budget, or hit-or-budget."""
+    if not group:
+        return "absent"
+    budgets = {int(float(row["budget"])) for row in group}
+    if budgets != {1_000_000}:
+        return "other budget"
+    hits = [row for row in group if row["hit"] == "1"]
+    misses = [row for row in group if row["hit"] == "0"]
+    if len(hits) + len(misses) != len(group):
+        return "other hit flag"
+    hits_inside = all(
+        int(float(row["charged"])) < 1_000_000 and int(float(row["charged"])) == int(float(row["calls_to_hit"]))
+        for row in hits
+    )
+    misses_at_budget = all(int(float(row["charged"])) == 1_000_000 for row in misses)
+    if not hits_inside or not misses_at_budget:
+        return "other stop"
+    if hits and misses:
+        return "hit-or-budget"
+    if hits:
+        return "hit"
+    return "budget"
+
+
+def intro_cites(audit: Audit) -> None:
+    """Leary and Doye for the LJ98 tetrahedron, and the Au55 ABCluster counts."""
+    ase = load_script("ase_table_intro", "paper/jctc/scripts/ase_table.py")
+    energy = ase.LJ["lj98"][2]
+    audit.cell(TEX, "LJ98 tetrahedron energy", "-543.665361", energy)
+    seventy_five = (
+        "The global minimum at 75 atoms is a Marks decahedron, a decahedral\n"
+        "exception Wales and Doye report\n"
+        "\\cite{wales1997,marksSurfaceStructureEnergetics1984,walesCambridgeClusterDatabase}."
+    )
+    ninety_eight = (
+        "The global minimum at 98 atoms is a tetrahedral structure of energy\n"
+        "\\(-543.665361\\)\n"
+        "\\cite{leary1999}."
+    )
+    audit.said(TEX, seventy_five)
+    audit.said(TEX, ninety_eight)
+    audit.record(
+        "wales1997" in seventy_five and "leary1999" not in seventy_five
+        and "wales1997" not in ninety_eight and "leary1999" in ninety_eight
+        and "icosahedral" not in seventy_five and "icosahedral" not in ninety_eight,
+        TEX,
+        "Wales and Doye 1997 is cited for the 75-atom decahedron and Leary and Doye 1999 for the 98-atom tetrahedron",
+        "75 wales1997, 98 leary1999",
+        "75 wales1997, 98 leary1999",
+    )
+    audit.said(TEX, "Wales and Doye used this walk to find the lowest known Lennard-Jones minima of\n"
+                    "up to 110 atoms \\cite{wales1997}.")
+    audit.said(TEX, "a fixed temperature \\cite{li1987,wales1997}.")
+    audit.said(TEX, "minima hopping \\cite{goedecker2004}, the AGOX package\n"
+                    "\\cite{christiansenAgox2022}, and the ABCluster program\n"
+                    "\\cite{zhang2015}.")
+    found = re.search(
+        r"tetrahedral structure of energy\s*\\\(-543\.665361\\\)\s*\\cite\{([^}]+)\}",
+        audit.text(TEX),
+    )
+    key = found.group(1) if found else "absent"
+    audit.record(key == "leary1999", TEX, "the LJ98 tetrahedron energy cites Leary and Doye 1999",
+                 "leary1999", key)
+    refs = audit.text("paper/jctc/refs.bib")
+    # A page span is written with one hyphen. Fold a doubled hyphen before comparing.
+    def single_hyphen(entry: str) -> str:
+        return entry.replace("-" * 2, "-")
+
+    leary = refs.split("@article{leary1999,", 1)[1].split("\n}", 1)[0] if "@article{leary1999," in refs else ""
+    leary_fields = (
+        "author = {Leary, Robert H. and Doye, Jonathan P. K.}",
+        "title = {Tetrahedral global minimum for the 98-atom {L}ennard-{J}ones cluster}",
+        "journal = {Phys. Rev. E}",
+        "year = {1999}",
+        "volume = {60}",
+        "number = {6}",
+        "pages = {R6320-R6322}",
+        "doi = {10.1103/PhysRevE.60.R6320}",
+    )
+    leary_text = single_hyphen(leary)
+    audit.record(all(field in leary_text for field in leary_fields), "paper/jctc/refs.bib",
+                 "Leary and Doye 1999 matches the DOI record", "volume 60 issue 6 pages R6320-R6322",
+                 "complete" if all(field in leary_text for field in leary_fields) else "incomplete")
+    zhang = refs.split("@article{zhang2015,", 1)[1].split("\n}", 1)[0] if "@article{zhang2015," in refs else ""
+    zhang_fields = (
+        "author = {Zhang, Jun and Dolg, Michael}",
+        "title = {{ABC}luster: the artificial bee colony algorithm for cluster global optimization}",
+        "journal = {Phys. Chem. Chem. Phys.}",
+        "year = {2015}",
+        "volume = {17}",
+        "pages = {24173-24181}",
+        "doi = {10.1039/C5CP04060D}",
+    )
+    zhang_text = single_hyphen(zhang)
+    audit.record(all(field in zhang_text for field in zhang_fields), "paper/jctc/refs.bib",
+                 "Zhang and Dolg 2015 matches the DOI record", "volume 17 pages 24173-24181",
+                 "complete" if all(field in zhang_text for field in zhang_fields) else "incomplete")
+
+    path = "bench/abcluster-template-free/rerun-20261119/rows.csv"
+    summary = "bench/abcluster-template-free/rerun-20261119/summary.csv"
+    rows = audit.rows(path)
+    stored = {(row["system"], row["arm"]): row for row in audit.rows(summary)}
+    abc = pick(rows, system="au55", arm="abcluster")
+    recommended = pick(rows, system="au55", arm="anneal-recommended")
+    revisions = {row["code_revision"] for row in abc}
+    version = ""
+    if len(revisions) == 1:
+        token = next(iter(revisions))
+        if token.startswith("abcluster-") and "@" in token:
+            version = token.split("@", 1)[0].removeprefix("abcluster-")
+    audit.record(version == "3.4", path, "ABCluster rows name version 3.4", "3.4", version or "absent")
+    for arm, group in (("abcluster", abc), ("anneal-recommended", recommended)):
+        seeds = sorted(int(row["seed"]) for row in group)
+        audit.record(seeds == list(range(2000, 2012)), path, f"Au55 {arm} seeds 2000-2011",
+                     "2000-2011", f"{seeds[0]}-{seeds[-1]}" if seeds else "absent")
+    abc_stop = _au55_stop(abc)
+    recommended_stop = _au55_stop(recommended)
+    audit.record(abc_stop == "budget" and recommended_stop == "hit-or-budget", path,
+                 "Au55 ABCluster stops at the budget and the recommended preset stops at a hit or the budget",
+                 "budget hit-or-budget", f"{abc_stop} {recommended_stop}")
+    audit.cell(path, "ABCluster hits", stored[("au55", "abcluster")]["hits"], float(hits_of(abc)))
+    audit.cell(path, "recommended hits", stored[("au55", "anneal-recommended")]["hits"], float(hits_of(recommended)))
+    audit.cell(path, "ABCluster seeds", stored[("au55", "abcluster")]["n"], float(len(abc)))
+    audit.cell(path, "recommended seeds", stored[("au55", "anneal-recommended")]["n"], float(len(recommended)))
+    audit.cell(SI, "Au55 ABCluster budget", r"1\times 10^{6}", 1_000_000)
+    compared = fisher(hits_of(recommended), len(recommended), hits_of(abc), len(abc))
+    audit.cell(summary + " au55 anneal-recommended", "Fisher p against ABCluster",
+               stored[("au55", "anneal-recommended")]["fisher_p"], compared)
+    program = (
+        "ABCluster is the artificial bee colony algorithm for cluster global optimization.\n"
+        "\\cite{zhang2015}"
+    )
+    sentence = (
+        f"On Au\\(_{{55}}\\), the rows recorded for this comparison show that ABCluster {version} hits "
+        f"{hits_of(abc)} of {len(abc)} seeds and the recommended\n"
+        f"preset hits {hits_of(recommended)} of {len(recommended)}, the stops differ, and both budgets are\n"
+        "\\(1\\times 10^{6}\\) calls."
+    )
+    audit.said(SI, program)
+    audit.said(SI, sentence)
+    raw = audit.text(SI)
+    marker = "the rows recorded for this comparison"
+    block = raw.split(marker, 1)[1].split("\\section{Structure plates}", 1)[0] if marker in raw else raw
+    audit.record(
+        "zhang2015" in program and "zhang2015" not in sentence and "zhang2015" not in block
+        and "win" not in collapse(sentence).casefold() and abc_stop != recommended_stop,
+        SI,
+        "Zhang and Dolg 2015 is cited for the ABCluster program, and the Au55 counts stand on the recorded rows with the stops stated",
+        "program cited, counts from rows, stops differ",
+        "program cited, counts from rows, stops differ",
+    )
+
+
 def run(report: bool = False, write_map: bool = False, pre_submission: bool = False) -> int:
     clear_audit_bench_list()
     fetch_audit_bench_refs()
@@ -10559,7 +10715,7 @@ def run(report: bool = False, write_map: bool = False, pre_submission: bool = Fa
         reproduction_records, sutton_chen, crest_equal, crest_equal_bench, crest_table, gmin_tuned,
         morse_m70_pair, rerun_summaries,
         append_only_rows, wall_ratios_follow_stops, tip4p_unscored, tip4p_r2_rows, pending_text, citation_metadata,
-                  figure_source_scripts, bibliography_keys, conversion_literals,
+                  figure_source_scripts, bibliography_keys, intro_cites, conversion_literals,
                   own_references, build_receipts, cross_document_equations, selection_tables, gmin_panel_drivers, prior_switches,
                   method_definitions, au55_superseded, cap_turn_campaign):
         check(audit)
