@@ -195,10 +195,10 @@ def table(caption: list[str], label: str, rows: list[str]) -> str:
     ])
 
 
-COMMON = [
+COMMON_BEFORE = [
     "The budget of this code counts one call per combined energy and gradient pass.",
-    "Cap is the wall in seconds after which a run stops at its next check, three times",
-    "the slowest wall of the cluster preset of this code on that cluster.",
+]
+COMMON_AFTER = [
     "Stop counts the runs that ended at a hit, at the budget, and at the wall cap, in that order.",
     "A wall count is a miss still under the budget. A budget count used the full call budget and missed.",
     "No run of this code ended at the wall cap.",
@@ -209,6 +209,22 @@ COMMON = [
 ]
 
 
+def cap_sentence(kind: str) -> list[str]:
+    """The wall cap is three times the slowest wall of the arm that sets it."""
+    head = "Cap is the wall in seconds after which a run stops at its next check, three times"
+    if kind == "lj":
+        return [
+            head,
+            "the slowest wall of \\texttt{Config::for\\_cluster} on a Lennard-Jones cluster and of",
+            "\\texttt{Config::for\\_cluster\\_with\\_scales} on Au\\(_{55}\\).",
+        ]
+    return [
+        head,
+        "the slowest wall of \\texttt{Config::with\\_scales} at the Morse length with the Bayes",
+        "screen of \\texttt{Config::for\\_cluster} on that cluster.",
+    ]
+
+
 def ase_block() -> str:
     caption = [
         "\\caption{The submitted search against the basin hopping (BH) and minima hopping",
@@ -217,7 +233,9 @@ def ase_block() -> str:
         "Lennard-Jones and \\texttt{Config::recommended\\_with\\_scales} at the Gupta length and well depth",
         "on Au\\(_{55}\\), with no species labels, which is not the Au\\(_{55}\\) preset of Table~\\ref{tab:gmin}.",
         "Seeds 2000--2011.",
-        *COMMON,
+        *COMMON_BEFORE,
+        *cap_sentence("lj"),
+        *COMMON_AFTER,
         "The Supporting Information gives the revisions, drivers, and row records.}",
     ]
     return table(caption, "tab:ase", body(LJ, lj_panel()))
@@ -229,7 +247,9 @@ def morse_block() -> str:
         "of the Morse pair at an ancestor of the submitted revision, against the basin hopping",
         f"(BH) and minima hopping (MH) of ASE {ASE_VERSION} on Morse clusters, at the effort each run reports.",
         "Seeds 2000--2011.",
-        *COMMON,
+        *COMMON_BEFORE,
+        *cap_sentence("morse"),
+        *COMMON_AFTER,
         "The Supporting Information gives the revision, driver, and row record.}",
     ]
     return table(caption, "tab:ase-morse", body(MORSE, morse_panel()))

@@ -2978,6 +2978,30 @@ def morse_hit_sentences(text: str) -> tuple[str, str]:
     return flat[start:end + 1], rest[:nxt + 1] if nxt >= 0 else rest
 
 
+_STOP_ORDER = ("hit", "budget", "wall")
+
+
+def ase_stop_counts(rows: list[dict[str, str]]) -> dict[str, int]:
+    """Hit, budget, and wall counts from the stop column, zeros included."""
+    return {name: sum(row["stop"] == name for row in rows) for name in _STOP_ORDER}
+
+
+RECOMMENDED_STOP_ARM = "\\texttt{Config::recommended}"
+
+
+def ase_stop_triple(rows: list[dict[str, str]]) -> str:
+    """Hit, budget, and wall counts in the table's Stop order, zeros included."""
+    counts = ase_stop_counts(rows)
+    return f"{counts['hit']}/{counts['budget']}/{counts['wall']}"
+
+
+def ase_stop_tally(families: list[tuple[str, list[dict[str, str]]]]) -> str:
+    """One sentence of Stop counts. The last arm is joined with and."""
+    parts = [f"{label} {ase_stop_triple(rows)}" for label, rows in families]
+    body = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + ", and " + parts[-1]
+    return "Summed over both tables, the Stop column gives " + body + "."
+
+
 def manuscript_ase(audit: Audit) -> None:
     """Tables tab:ase and tab:ase-morse, the imported rows they come from, and every sentence that reads them."""
     table = load_script("ase_table_audit", "paper/jctc/scripts/ase_table.py")
@@ -3047,10 +3071,12 @@ def manuscript_ase(audit: Audit) -> None:
     audit.said(TEX, "Table~\\ref{tab:ase} runs the submitted revision on four Lennard-Jones\n"
                     "clusters and Au\\(_{55}\\), and Table~\\ref{tab:ase-morse} runs an ancestor of\n"
                     "that revision on four Morse clusters.")
-    audit.said(TEX, "These runs do not share a start with this code. Every run stopped "
-                    "at a hit, at the budget, or at the recorded wall cap shown in the table.")
-    audit.said(TEX, "Cap is the wall in seconds after which a run stops at its next check, three times\n"
-                    "the slowest wall of the cluster preset of this code on that cluster.")
+    audit.said(TEX, "These runs do not share a start with this code.")
+    audit.said(TEX, "Cap is the wall in seconds after which a run stops at its next check, three times")
+    audit.said(TEX, "the slowest wall of \\texttt{Config::for\\_cluster} on a Lennard-Jones cluster and of\n"
+                    "\\texttt{Config::for\\_cluster\\_with\\_scales} on Au\\(_{55}\\).")
+    audit.said(TEX, "the slowest wall of \\texttt{Config::with\\_scales} at the Morse length with the Bayes\n"
+                    "screen of \\texttt{Config::for\\_cluster} on that cluster.")
     mh_all = all(r["stop"] == "wall" for s in (*ASE_PANEL, *MORSE_PANEL) for r in groups[(s, "ase_mh")])
     audit.record(mh_all, TEX, "every ASE minima-hopping run ended at the cap", "every", "every" if mh_all else "not")
     audit.said(TEX, "ASE minima hopping is wall-capped: every one of its runs in both tables\n"
@@ -3080,8 +3106,121 @@ def manuscript_ase(audit: Audit) -> None:
                     f"M\\(_{{55}}\\) at\n\\(\\rho=6\\), and {r['m38r14']} and {r['m55r14']} of 12 at \\(\\rho=14\\).")
     audit.said(TEX, "ASE basin hopping's hit count is 0 of 12 on each Morse cluster.")
     audit.said(TEX, "ASE minima hopping's hit count is 0 of 12 on each Morse cluster.")
-    audit.said(TEX, "Every Morse basin-hopping run and every minima-hopping run stopped at the wall cap.")
-    audit.said(TEX, "The cap is three times the slowest wall of this code on that cluster.")
+    audit.said(TEX, "The cap is three times the slowest wall of \\texttt{Config::for\\_cluster} on each\n"
+                    "Lennard-Jones cluster, of \\texttt{Config::for\\_cluster\\_with\\_scales} on\n"
+                    "Au\\(_{55}\\), and of \\texttt{Config::with\\_scales} at the Morse length with the\n"
+                    "Bayes screen of \\texttt{Config::for\\_cluster} on each Morse cluster.")
+    flat_tex = collapse(tex_without_comments(audit.text(TEX)))
+    flat_si = collapse(tex_without_comments(audit.text(SI)))
+    old_cap = "the slowest wall of the cluster preset of this code"
+    old_subsection = "The cap is three times the slowest wall of this code on that cluster."
+    for path, flat in ((TEX, flat_tex), (SI, flat_si)):
+        audit.record(old_cap not in flat, path, "the cap sentence names the arm that sets it",
+                     "absent", "absent" if old_cap not in flat else "present")
+    audit.record(old_subsection not in flat_tex, TEX, "the subsection names the arm that sets the cap",
+                 "absent", "absent" if old_subsection not in flat_tex else "present")
+    for phrase, label in (
+        ("Every run stopped at a hit, at the budget, or at the recorded wall cap shown in the table.",
+         "the stop rule is not repeated before the tables"),
+        ("Every Morse basin-hopping run and every minima-hopping run stopped at the wall cap.",
+         "the Morse wall sentence is not repeated"),
+        ("Those runs stop at a hit.",
+         "the uncapped stop is not repeated after the hit count"),
+    ):
+        audit.record(phrase not in flat_tex, TEX, label, "absent",
+                     "absent" if phrase not in flat_tex else "present")
+
+    def wall_charged(arm: str, systems: tuple[str, ...]) -> list[int]:
+        return sorted(
+            int(row["charged"])
+            for system in systems
+            for row in groups[(system, arm)]
+            if row["stop"] == "wall"
+        )
+
+    panel_systems = (*ASE_PANEL, *MORSE_PANEL)
+    mh_calls = wall_charged("ase_mh", panel_systems)
+    bh_calls = wall_charged("ase_bh", panel_systems)
+    lj55_mh = wall_charged("ase_mh", ("lj55",))
+    audit.record(len(mh_calls) == sum(len(groups[(system, "ase_mh")]) for system in panel_systems),
+                 TEX, "every minima-hopping run in the ASE tables stopped at the wall",
+                 str(len(mh_calls)), str(sum(len(groups[(system, "ase_mh")]) for system in panel_systems)))
+    audit.said(TEX, f"The minima-hopping runs that stopped at the wall were charged {mh_calls[0]} to {mh_calls[-1]} calls.")
+    audit.said(TEX, f"The basin-hopping runs that stopped at the wall were charged {bh_calls[0]} to {bh_calls[-1]} calls.")
+    audit.said(TEX, f"On LJ\\(_{{55}}\\) the wall-capped minima-hopping runs were charged {lj55_mh[0]} to {lj55_mh[-1]} calls.")
+    uncapped = sorted(pick(audit.rows("bench/ase-gofee-h2h/results.csv"), system="lj55", arm="ase_mh"),
+                      key=lambda row: int(row["seed"]))
+    seeds = [int(row["seed"]) for row in uncapped]
+    charges = [int(row["charged"]) for row in uncapped]
+    uncapped_hits = sum(row["hit"] == "1" for row in uncapped)
+    audit.record(seeds == list(range(2000, 2006)), "bench/ase-gofee-h2h/results.csv",
+                 "lj55 ase_mh seeds", "2000 to 2005", " ".join(map(str, seeds)))
+    audit.record(
+        uncapped_hits == len(uncapped) == 6 and all(
+            row["stop"] == "hit" and row["ase"] == "3.29.0" and row["budget"] == "1000000"
+            and row["calls_to_hit"] == row["charged"]
+            for row in uncapped
+        ),
+        "bench/ase-gofee-h2h/results.csv",
+        "lj55 ase_mh hits 6 of 6 at its charged calls",
+        f"{uncapped_hits} of {len(uncapped)}",
+        "6 of 6",
+    )
+    audit.record(min(charges) > lj55_mh[-1], "bench/ase-gofee-h2h/results.csv",
+                 "the lowest uncapped LJ55 minima-hopping charge is above every tabulated charge",
+                 str(min(charges)), str(lj55_mh[-1]))
+    audit.said(TEX, f"Uncapped ASE 3.29.0 minima hopping hits {uncapped_hits} of {len(uncapped)} seeds on "
+                    f"LJ\\(_{{55}}\\), seeds {seeds[0]} to {seeds[-1]},\n"
+                    f"at {min(charges)} to {max(charges)} calls.")
+    heads = sorted({row["head"] for row in uncapped})
+    audit.record(not any(commit_exists(head) for head in heads), "bench/ase-gofee-h2h/results.csv",
+                 "the uncapped LJ55 minima-hopping heads are not commits", "absent",
+                 " ".join(head[:8] for head in heads if commit_exists(head)) or "absent")
+    record = git("log", "-1", "--format=%H", "--", "bench/ase-gofee-h2h/results.csv").stdout.strip()
+    audit.record(git("merge-base", "--is-ancestor", record, ASE_REVISIONS["lj"]).returncode == 0,
+                 "bench/ase-gofee-h2h/results.csv", "the uncapped LJ55 record is an ancestor of the submitted revision",
+                 "ancestor", record[:8])
+    audit.said(SI, "The uncapped minima-hopping runs on LJ\\(_{55}\\) in the main text are rows\n"
+                   f"recorded by commit \\texttt{{\\seqsplit{{{record}}}}},\n"
+                   "an ancestor of the submitted revision, on seeds "
+                   f"{seeds[0]}--{seeds[-1]} at\n\\(1\\times 10^{{6}}\\) calls with no wall cap.")
+    audit.cell("bench/ase-gofee-h2h/results.csv", "lj55 ase_mh budget", "1000000",
+               " ".join(sorted({row["budget"] for row in uncapped})))
+    audit.said(SI, "The harness heads they name, "
+                   + " and ".join(f"\\texttt{{{head[:8]}}}" for head in heads)
+                   + ", are\nnot commits of the repository.")
+    def arm_rows(arm: str) -> list[dict[str, str]]:
+        return [row for system in panel_systems if (system, arm) in groups for row in groups[(system, arm)]]
+
+    mh_rows = arm_rows("ase_mh")
+    bh_rows = arm_rows("ase_bh")
+    recommended_rows = arm_rows("recommended")
+    anneal_rows = arm_rows("anneal")
+    recommended_triple = ase_stop_triple(recommended_rows)
+    anneal_triple = ase_stop_triple(anneal_rows)
+    recommended_counts = ase_stop_counts(recommended_rows)
+    anneal_counts = ase_stop_counts(anneal_rows)
+    merged_triple = "/".join(
+        str(recommended_counts[name] + anneal_counts[name]) for name in _STOP_ORDER
+    )
+    audit.said(TEX, ase_stop_tally((
+        ("minima hopping", mh_rows),
+        ("basin hopping", bh_rows),
+        (RECOMMENDED_STOP_ARM, recommended_rows),
+    )))
+    named = f"{RECOMMENDED_STOP_ARM} {recommended_triple}"
+    swapped = f"{RECOMMENDED_STOP_ARM} {anneal_triple}"
+    merged = f"{RECOMMENDED_STOP_ARM} {merged_triple}"
+    audit.record(named in flat_tex, TEX, "Config::recommended stop counts are the recommended rows",
+                 named, named if named in flat_tex else "absent")
+    audit.record(swapped not in flat_tex, TEX, "the anneal stop counts stay off the recommended arm",
+                 "absent", "present" if swapped in flat_tex else "absent")
+    audit.record(merged not in flat_tex, TEX, "the recommended and anneal stop counts stay unmerged",
+                 "absent", "present" if merged in flat_tex else "absent")
+    blanket = "the tabulated runs stop at the wall"
+    audit.record(blanket not in flat_tex, TEX, "the tabulated runs do not share one wall stop",
+                 "absent", "absent" if blanket not in flat_tex else "present")
+    audit.said(TEX, "The stops differ, and there is no paired test.")
     sentence, following = morse_hit_sentences(audit.text(TEX))
     audit.record(WALL_CAP_SPAN not in sentence, TEX, "the Morse hit sentence names no wall-cap span",
                  "absent", "absent" if WALL_CAP_SPAN not in sentence else "present")
@@ -3106,9 +3245,16 @@ def manuscript_ase(audit: Audit) -> None:
                    "\\texttt{\\seqsplit{" + ASE_REVISIONS["morse"] + "}}, at the length\n"
                    "scale of the Morse pair.\n"
                    "The former is the submitted revision, and the latter is its ancestor.")
+    audit.said(SI, "The cap is three times the slowest wall of \\texttt{Config::for\\_cluster} on each\n"
+                   "Lennard-Jones cluster, of \\texttt{Config::for\\_cluster\\_with\\_scales} on\n"
+                   "Au\\(_{55}\\), and of \\texttt{Config::with\\_scales} at the Morse length with the\n"
+                   "Bayes screen of \\texttt{Config::for\\_cluster} on each Morse cluster.")
+    audit.said(SI, "That arm is not a configuration of the main-text tables.")
     audit.said(SI, "Each run stops at a hit, at the budget, or at its next check after a wall cap\n"
-                   "of three times the slowest wall of the cluster preset of this code on that\n"
-                   "cluster.")
+                   "of three times the slowest wall of \\texttt{Config::for\\_cluster} on each\n"
+                   "Lennard-Jones cluster, of \\texttt{Config::for\\_cluster\\_with\\_scales} on\n"
+                   "Au\\(_{55}\\), and of \\texttt{Config::with\\_scales} at the Morse length with the\n"
+                   "Bayes screen of \\texttt{Config::for\\_cluster} on each Morse cluster.")
     preset = [str(hits(s, "anneal")) for s in ASE_PANEL]
     morse_preset = [str(hits(s, "for_cluster")) for s in MORSE_PANEL]
     audit.said(SI, f"Its hits are {series(preset)} of 12 on LJ\\(_{{38}}\\), LJ\\(_{{55}}\\), LJ\\(_{{98}}\\), "
@@ -3127,7 +3273,7 @@ def manuscript_ase(audit: Audit) -> None:
             for a in ("recommended", *ASE_ARMS)]
     audit.said(SI, f"On Au\\(_{{55}}\\) the median best energy lies {gaps[0]}~eV above the reference for this code, "
                    f"{gaps[1]}~eV for basin hopping, and {gaps[2]}~eV for minima hopping.")
-    audit.said(SI, "No run of this code reached its cap.")
+    audit.said(SI, "No run of \\texttt{Config::recommended} reached its cap.")
     audit.said(SI, "the random generators of the two codes do not make a shared start from one seed")
     audit.said(SI, "\\path{paper/jctc/scripts/ase_table.py} writes both ASE tables from them.")
     audit.said(SI, "# ASE: rewrite both tables from the imported rows\npython3 paper/jctc/scripts/ase_table.py")
