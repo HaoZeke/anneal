@@ -2195,9 +2195,61 @@ def count_gates(audit: Audit, lj_rev: str) -> None:
         audit.record(fragment in hop, "src/methods/cluster_hopping.rs",
                      "the rigid factor starts at its cap and falls no lower than 1", fragment,
                      "present" if fragment in hop else "absent")
-    audit.said(SI, "A rigid-body run has a gate of its own: at 10 molecules or fewer a factor on its acceptance "
-                    "temperature starts at 24 and moves between 1 and 24 with the share of hops that reach a new "
-                    "minimum, and above 10 that factor stays at 4 and its orientation step follows the acceptance rate.")
+    audit.said(SI, "A rigid-body run accepts a quenched proposal by raw-energy Metropolis on "
+                    "\\(E(y)-E(x)\\) at the temperature of its preset. This test leaves the rigid factor unused. "
+                    "\\texttt{Config::recommended\\_tip4p} takes that temperature from "
+                    "\\texttt{Config::for\\_tip4p}, which sets it to \\(2.0\\) kJ/mol. "
+                    "At 10 molecules or fewer that factor starts at 24 and moves between 1 and 24. "
+                    "The factor follows the share of hops that accept and change the energy by "
+                    "more than \\(0.05\\) in the energy unit of the run. "
+                    "Above 10 molecules the factor stays at 4 and the orientation step follows the acceptance rate.")
+    unscoped = ("A rigid-body run accepts a quenched proposal by raw-energy Metropolis on "
+                "\\(E(y)-E(x)\\) at \\(T = 2.0\\) kJ/mol.")
+    audit.record(unscoped not in collapse(audit.text(SI)), SI,
+                 "retired rigid-temperature wording stays out: every rigid run at 2.0 kJ/mol",
+                 "absent", "absent" if unscoped not in collapse(audit.text(SI)) else "present")
+    audit.said(TEX, "\\texttt{Config::recommended\\_tip4p} uses energies in kJ/mol. "
+                    "It accepts a quenched rigid proposal by raw-energy Metropolis on "
+                    "\\(E(y)-E(x)\\) at \\(T = 2.0\\) kJ/mol. "
+                    "The merge radius is \\(0.6\\) on the descriptor distance. "
+                    "Depth reward, stall tabu, the return screen, and the Bayes screen are off. "
+                    "The move weight is the binary improved reward, paid when the quench lowers "
+                    "the incumbent.")
+    audit.said(TEX, "The atomic preset \\texttt{Config::recommended} states these moves in the "
+                    "reduced units of the Lennard-Jones pair, its diameter and its well depth.")
+    audit.said(TEX, "The atomic preset proposes symmetry in three ways.")
+    audit.said(TEX, "On that plateau the atomic preset takes one climb, of amplitude \\(0.25\\) in reduced "
+                    "units, and continues from the quenched result; it does not draw a new random cluster.")
+    audit.said(TEX, "One is a climb of amplitude \\(0.25\\) in reduced units.")
+    audit.said(TEX, "of amplitude \\(0.25\\) in reduced units, and quenches.")
+    audit.said(TEX, "\\((-0.38,0.38)\\) in reduced units.")
+    blanket = "Every constant and mechanism below is that of the atomic preset"
+    audit.record(blanket not in collapse(audit.text(TEX)), TEX,
+                 "retired blanket scope stays out: every constant and mechanism below",
+                 "absent", "absent" if blanket not in collapse(audit.text(TEX)) else "present")
+    audit.said(TEX, "The atomic preset records the depth of that quench in the move weights.")
+    audit.said(TEX, "The atomic preset applies the acceptance rule of Section~\\ref{sec:accept}.")
+    audit.said(TEX, "One hop of the atomic preset.")
+    audit.said(TEX, "On the atomic preset, the depth of the quench updates the weight of the move that played. "
+                    "There the well-tempered bias makes repeated descriptor regions progressively less "
+                    "attractive, while tabu rejects a return to a basin the chain has repeatedly failed to leave.")
+    audit.said(TEX, "The atomic preset enables two responses to a stuck chain.")
+    audit.said(TEX, "Tabu on that preset stores the descriptors of up to eight basins the chain has failed to leave.")
+    audit.said(TEX, "The atomic preset remembers basins, as regions of a descriptor space")
+    audit.said(TEX, "With \\(T=0.8\\) in reduced units the atomic preset accepts \\(y\\) when")
+    audit.said(TEX, "Two checks of the atomic preset can withhold the full quench.")
+    audit.said(TEX, "For every other proposal, the atomic preset uses the Bayesian screen of "
+                    "equation~\\sieqref{eq:bayes-screen}.")
+    audit.said(TEX, "On the atomic preset, each move \\(k\\) carries a normal-gamma posterior on the depth it reaches.")
+    scope = "every constant below is that of the preset"
+    audit.record(scope not in collapse(audit.text(TEX)), TEX,
+                 f"retired preset-scope wording stays out: {scope}",
+                 "absent", "absent" if scope not in collapse(audit.text(TEX)) else "present")
+    for phrase in ("a factor on its acceptance temperature",
+                   "the share of hops that reach a new minimum"):
+        audit.record(phrase not in collapse(audit.text(SI)), SI,
+                     f"retired rigid-factor wording stays out: {phrase}",
+                     "absent", "absent" if phrase not in collapse(audit.text(SI)) else "present")
     audit.said(SI, "The exact assignment inside the symmetry projections also changes algorithm at 98 atoms, and both "
                     "algorithms return an assignment of the optimal cost.")
     audit.said(TEX, "In the revisions with the structure priors on, lattice growth on a plateau is held when it has "
@@ -6108,11 +6160,11 @@ def science_claims(audit: Audit) -> None:
                  "Config::recommended enables the trail response", "enabled",
                  "enabled" if "cfg.trail_on_stall = true;" in config else "disabled")
     historical_trail_presets(audit)
-    audit.said(TEX, "The preset enables two responses to a stuck chain.")
+    audit.said(TEX, "The atomic preset enables two responses to a stuck chain.")
     audit.said(TEX, "When no basin entry is recorded, a trail draw leaves the chain where it is;\n"
                     "the climb is a separate choice of the same draw, not a fallback.")
     audit.said(SI, "Those presets enable both the trail and climb responses to a stuck chain.")
-    audit.said(TEX, "For every other proposal, the preset uses the Bayesian screen of\n"
+    audit.said(TEX, "For every other proposal, the atomic preset uses the Bayesian screen of\n"
                     "equation~\\sieqref{eq:bayes-screen}.")
     audit.said(TEX, "Otherwise it finishes when the Student-\\(t\\) posterior assigns probability\n"
                     "at least \\(7/15\\) to beating the best.")

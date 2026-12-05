@@ -5027,7 +5027,7 @@ def test_stack_potentials_follow_the_kernel_dispatch():
 def test_default_screen_cannot_be_described_as_the_margin_path():
     audit = audit_mod.Audit()
     tex = audit.text(audit_mod.TEX)
-    old = ("For every other proposal, the preset uses the Bayesian screen of\n"
+    old = ("For every other proposal, the atomic preset uses the Bayesian screen of\n"
            "equation~\\sieqref{eq:bayes-screen}.")
     assert old in tex
     audit.text_cache[audit_mod.TEX] = tex.replace(
@@ -5039,7 +5039,7 @@ def test_default_screen_cannot_be_described_as_the_margin_path():
 def test_icosahedral_stall_skip_cannot_return():
     audit = audit_mod.Audit()
     tex = audit.text(audit_mod.TEX)
-    marker = "The preset enables two responses to a stuck chain."
+    marker = "The atomic preset enables two responses to a stuck chain."
     assert marker in tex
     audit.text_cache[audit_mod.TEX] = tex.replace(
         marker,
@@ -5106,6 +5106,220 @@ def test_a_stray_gmin_patch_line_is_reported():
     audit.text_cache[path] = patch.replace(old, old + "+      TEMP = 2.0D0\n", 1)
     audit_mod.gmin_patches(audit)
     assert [r[2] for r in audit.drifts()] == ["added GMIN lines outside the cap and timers"]
+
+
+TIP4P_ACCEPT = (
+    "\\texttt{Config::recommended\\_tip4p} uses energies in kJ/mol. "
+    "It accepts a quenched rigid proposal by raw-energy Metropolis on "
+    "\\(E(y)-E(x)\\) at \\(T = 2.0\\) kJ/mol. "
+    "The merge radius is \\(0.6\\) on the descriptor distance. "
+    "Depth reward, stall tabu, the return screen, and the Bayes screen are off. "
+    "The move weight is the binary improved reward, paid when the quench lowers "
+    "the incumbent."
+)
+MOVES_SCOPE = (
+    "The atomic preset \\texttt{Config::recommended} states these moves in the "
+    "reduced units of the Lennard-Jones pair, its diameter and its well depth."
+)
+BLANKET_SCOPE = (
+    "Every constant and mechanism below is that of the atomic preset "
+    "\\texttt{Config::recommended} in the reduced units of the Lennard-Jones pair, "
+    "its diameter and its well depth."
+)
+PRESET_BLOCK = (
+    "The reported runs are single chains. "
+    "Each table names \\texttt{Config::recommended} for atomic clusters and "
+    "\\texttt{Config::recommended\\_tip4p} for rigid TIP4P water, at the revision "
+    "that each table names; no table reports \\texttt{Config::default}. "
+    + TIP4P_ACCEPT
+)
+BASE_PRESET_BLOCK = (
+    "The reported runs are single chains, and every constant below is that of the "
+    "preset in the reduced units of the Lennard-Jones pair, its diameter and its "
+    "well depth. "
+    "The preset is \\texttt{Config::recommended} for atomic clusters and "
+    "\\texttt{Config::recommended\\_tip4p} for rigid TIP4P water, at the revision "
+    "that each table names; no table reports \\texttt{Config::default}."
+)
+RIGID_FACTOR = (
+    "A rigid-body run accepts a quenched proposal by raw-energy Metropolis on "
+    "\\(E(y)-E(x)\\) at the temperature of its preset. This test leaves the rigid factor unused. "
+    "\\texttt{Config::recommended\\_tip4p} takes that temperature from "
+    "\\texttt{Config::for\\_tip4p}, which sets it to \\(2.0\\) kJ/mol. "
+    "At 10 molecules or fewer that factor starts at 24 and moves between 1 and 24. "
+    "The factor follows the share of hops that accept and change the energy by "
+    "more than \\(0.05\\) in the energy unit of the run. "
+    "Above 10 molecules the factor stays at 4 and the orientation step follows the acceptance rate."
+)
+OLD_RIGID_FACTOR = (
+    "A rigid-body run has a gate of its own: at 10 molecules or fewer a factor on its acceptance "
+    "temperature starts at 24 and moves between 1 and 24 with the share of hops that reach a new "
+    "minimum, and above 10 that factor stays at 4 and its orientation step follows the acceptance rate."
+)
+COUNT_GATES_REV = "c2de652dca0bc75e2b0cb4afffac91fd656404e4"
+
+
+def _factor_drifts(audit):
+    return [r for r in audit.drifts() if r[2] == "prose" or r[2].startswith("retired rigid-factor")]
+
+
+def test_the_atomic_preset_scope_is_required():
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    assert not _factor_drifts(audit), _factor_drifts(audit)
+    assert MOVES_SCOPE in audit_mod.collapse(tex)
+    assert "The atomic preset proposes symmetry in three ways." in audit_mod.collapse(tex)
+    assert "On that plateau the atomic preset takes one climb" in audit_mod.collapse(tex)
+    assert BLANKET_SCOPE not in audit_mod.collapse(tex)
+    assert "every constant below is that of the preset" not in audit_mod.collapse(tex)
+    audit = audit_mod.Audit()
+    audit.text_cache[audit_mod.TEX] = replace_collapsed(tex, PRESET_BLOCK, BASE_PRESET_BLOCK)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    drifts = audit.drifts()
+    shown = [r[3] for r in drifts if r[2] == "prose"]
+    labels = [r[2] for r in drifts]
+    assert any("recommended\\_tip4p} uses energies" in fragment for fragment in shown)
+    assert "retired preset-scope wording stays out: every constant below is that of the preset" in labels
+
+
+ATOMIC_SENTENCES = (
+    (
+        "The atomic preset records the depth of that quench in the move weights.",
+        "and records the depth of that quench in the move weights.",
+    ),
+    (
+        "The atomic preset applies the acceptance rule of Section~\\ref{sec:accept}.",
+        "applies the acceptance rule of Section~\\ref{sec:accept}.",
+    ),
+    ("One hop of the atomic preset.", "One hop."),
+    (
+        "On the atomic preset, the depth of the quench updates the weight of the move that played. "
+        "There the well-tempered bias makes repeated descriptor regions progressively less "
+        "attractive, while tabu rejects a return to a basin the chain has repeatedly failed to leave.",
+        "After quenching, the depth of the quench updates the weight of the move that played. "
+        "The well-tempered bias makes repeated descriptor regions progressively less "
+        "attractive, while tabu rejects a return to a basin the chain has repeatedly failed to leave.",
+    ),
+    (
+        "The atomic preset enables two responses to a stuck chain.",
+        "The preset enables two responses to a stuck chain.",
+    ),
+    (
+        "Tabu on that preset stores the descriptors of up to eight basins the chain has failed to leave.",
+        "Tabu stores the descriptors of up to eight basins the chain has failed to leave.",
+    ),
+    (
+        "The atomic preset remembers basins, as regions of a descriptor space",
+        "The preset remembers basins, as regions of a descriptor space",
+    ),
+    (
+        "With \\(T=0.8\\) in reduced units the atomic preset accepts \\(y\\) when",
+        "With \\(T=0.8\\) in reduced units the chain accepts \\(y\\) when",
+    ),
+    (
+        "Two checks of the atomic preset can withhold the full quench.",
+        "Two checks can withhold the full quench.",
+    ),
+    (
+        "For every other proposal, the atomic preset uses the Bayesian screen of "
+        "equation~\\sieqref{eq:bayes-screen}.",
+        "For every other proposal, the preset uses the Bayesian screen of "
+        "equation~\\sieqref{eq:bayes-screen}.",
+    ),
+    (
+        "On the atomic preset, each move \\(k\\) carries a normal-gamma posterior on the depth it reaches.",
+        "Each move \\(k\\) carries a normal-gamma posterior on the depth it reaches.",
+    ),
+    (
+        "The atomic preset proposes symmetry in three ways.",
+        "The preset proposes symmetry in three ways.",
+    ),
+    (
+        "On that plateau the atomic preset takes one climb, of amplitude \\(0.25\\) in reduced "
+        "units, and continues from the quenched result; it does not draw a new random cluster.",
+        "On that plateau the chain takes one climb, of amplitude \\(0.25\\) in reduced "
+        "units, and continues from the quenched result; it does not draw a new random cluster.",
+    ),
+    (
+        "One is a climb of amplitude \\(0.25\\) in reduced units.",
+        "One is a climb of amplitude \\(0.25\\).",
+    ),
+    (
+        "of amplitude \\(0.25\\) in reduced units, and quenches.",
+        "of amplitude \\(0.25\\), and quenches.",
+    ),
+)
+
+
+def test_the_scoped_atomic_sentences_reject_the_base_text():
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    si = audit.text(audit_mod.SI)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    assert not _factor_drifts(audit), _factor_drifts(audit)
+    collapsed = audit_mod.collapse(tex)
+    for current, _base in ATOMIC_SENTENCES:
+        assert current in collapsed, current
+    assert RIGID_FACTOR in audit_mod.collapse(si)
+    for current, base in ATOMIC_SENTENCES:
+        audit = audit_mod.Audit()
+        audit.text_cache[audit_mod.TEX] = replace_collapsed(tex, current, base)
+        audit_mod.count_gates(audit, COUNT_GATES_REV)
+        shown = [r[3] for r in audit.drifts() if r[2] == "prose"]
+        assert any(current in fragment for fragment in shown), current
+    audit = audit_mod.Audit()
+    audit.text_cache[audit_mod.SI] = replace_collapsed(si, RIGID_FACTOR, OLD_RIGID_FACTOR)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    labels = [r[2] for r in audit.drifts()]
+    assert "prose" in labels
+    assert "retired rigid-factor wording stays out: a factor on its acceptance temperature" in labels
+
+
+def test_the_blanket_scope_sentence_is_reported():
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    assert not _factor_drifts(audit), _factor_drifts(audit)
+    assert MOVES_SCOPE in audit_mod.collapse(tex)
+    assert BLANKET_SCOPE not in audit_mod.collapse(tex)
+    audit = audit_mod.Audit()
+    audit.text_cache[audit_mod.TEX] = replace_collapsed(
+        tex,
+        "paid when the quench lowers the incumbent.",
+        "paid when the quench lowers the incumbent. " + BLANKET_SCOPE,
+    )
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    labels = [r[2] for r in audit.drifts()]
+    assert "retired blanket scope stays out: every constant and mechanism below" in labels
+
+
+def test_the_tip4p_acceptance_sentence_is_required():
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    assert not _factor_drifts(audit), _factor_drifts(audit)
+    assert TIP4P_ACCEPT in audit_mod.collapse(tex)
+    audit = audit_mod.Audit()
+    audit.text_cache[audit_mod.TEX] = replace_collapsed(tex, TIP4P_ACCEPT, "")
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    assert any(r[2] == "prose" and "recommended\\_tip4p} uses energies" in r[3] for r in audit.drifts())
+
+
+def test_the_old_rigid_factor_sentence_is_reported():
+    audit = audit_mod.Audit()
+    si = audit.text(audit_mod.SI)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    assert not _factor_drifts(audit), _factor_drifts(audit)
+    assert RIGID_FACTOR in audit_mod.collapse(si)
+    assert OLD_RIGID_FACTOR not in audit_mod.collapse(si)
+    audit = audit_mod.Audit()
+    audit.text_cache[audit_mod.SI] = replace_collapsed(si, RIGID_FACTOR, OLD_RIGID_FACTOR)
+    audit_mod.count_gates(audit, COUNT_GATES_REV)
+    labels = sorted(r[2] for r in audit.drifts())
+    assert "prose" in labels
+    assert "retired rigid-factor wording stays out: a factor on its acceptance temperature" in labels
+    assert "retired rigid-factor wording stays out: the share of hops that reach a new minimum" in labels
 
 
 def test_a_second_gate_claim_is_reported():
