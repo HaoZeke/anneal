@@ -5559,7 +5559,7 @@ TIP4P_PAIR_ROUNDED = (
 TIP4P_HIT_CUT = (
     "For TIP4P the same test is applied in kilojoules per mole:\n"
     "\\begin{equation}\n"
-    "E \\le E_{\\mathrm{ref}} + 0.001~\\mathrm{kJ\\,mol^{-1}},\n"
+    "E \\le E_{\\mathrm{ref}} + 0.001~\\mathrm{kJ\\,mol^{-1}}.\n"
     "\\label{eq:tip4p-hit}\n"
     "\\end{equation}\n"
     "This is the cut the scorer used."
@@ -5574,9 +5574,11 @@ TIP4P_HIT_KCAL = (
     "which is \\(0.001\\)~kcal/mol."
 )
 TIP4P_CALORIE = (
-    "The thermochemical calorie \\(4.184\\)~kJ: it converts Jorgensen's kcal\n"
-    "coefficients into this pair."
+    "Jorgensen gives \\(A = 600000\\)~kcal \\AA\\(^{12}\\) mol\\(^{-1}\\) and\n"
+    "\\(C = 610\\)~kcal \\AA\\(^{6}\\) mol\\(^{-1}\\).\n"
+    "The thermochemical kilocalorie, \\(4.184\\)~kJ, converts them into this pair."
 )
+TIP4P_EPSILON = "super::gmin_tip4p::C6 * super::gmin_tip4p::C6 / (4.0 * super::gmin_tip4p::C12)"
 
 
 def test_the_tip4p_constants_sentence_names_the_caption_pair():
@@ -5633,4 +5635,41 @@ def test_the_thermochemical_calorie_sentence_sits_with_the_pair():
     assert TIP4P_CALORIE in text
     audit.text_cache[audit_mod.SI] = text.replace(TIP4P_CALORIE, "The factor is left unnamed.")
     audit_mod.printed_definitions(audit)
-    assert any(row[2] == "prose" and "thermochemical calorie" in row[3] for row in audit.drifts())
+    assert any(row[2] == "prose" and "thermochemical kilocalorie" in row[3] for row in audit.drifts())
+
+
+def test_the_calorie_named_as_a_kilojoule_is_a_drift():
+    audit = audit_mod.Audit()
+    text = audit.text(audit_mod.SI)
+    audit.text_cache[audit_mod.SI] = text.replace("thermochemical kilocalorie,", "thermochemical calorie,", 1)
+    audit_mod.printed_definitions(audit)
+    assert any(row[2] == "prose" and "thermochemical kilocalorie" in row[3] for row in audit.drifts())
+
+
+def test_the_tip4p_hit_equation_closes_its_sentence():
+    audit = audit_mod.Audit()
+    text = audit.text(audit_mod.TEX)
+    audit.text_cache[audit_mod.TEX] = text.replace(
+        TIP4P_HIT_CUT, TIP4P_HIT_CUT.replace("mol^{-1}}.\n", "mol^{-1}},\n"), 1)
+    audit_mod.printed_definitions(audit)
+    assert any(row[2] == "prose" and "eq:tip4p-hit" in row[3] for row in audit.drifts())
+
+
+def test_jorgensen_kcal_pair_converts_to_the_runs_pair():
+    audit = audit_mod.Audit()
+    audit_mod.supporting_numbers(audit)
+    rows = [row for row in audit.results if row[2] == "the kilocalorie converts Jorgensen's pair"]
+    assert rows == [(
+        "OK", "src/potentials/tip4p.rs", "the kilocalorie converts Jorgensen's pair",
+        "2552.24 2510400", "2552.24 2510400",
+    )]
+    assert not any(row[0] != "OK" and "Jorgensen gives" in row[3] for row in audit.results)
+
+
+def test_a_rounded_tip4p_well_depth_is_a_drift():
+    audit = audit_mod.Audit()
+    text = audit.text("src/potentials/tip4p.rs")
+    assert TIP4P_EPSILON in text
+    audit.text_cache["src/potentials/tip4p.rs"] = text.replace(TIP4P_EPSILON, "0.6485", 1)
+    audit_mod.supporting_numbers(audit)
+    assert any(row[2] == "the well depth is GMIN's C6 and C12" for row in audit.drifts())

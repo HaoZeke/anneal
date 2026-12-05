@@ -3602,8 +3602,28 @@ def supporting_numbers(audit: Audit) -> None:
         caption_shown,
     )
     tip4p = audit.text("src/potentials/tip4p.rs")
-    audit.said("src/potentials/tip4p.rs", "the rounded 0.6485 leaves every cluster")
-    audit.record(f"{eps:g}" in tip4p, "src/potentials/tip4p.rs", "epsilon is in the source", f"{eps:g}", "present")
+    audit.said("src/potentials/tip4p.rs", f"A rounded {eps:g} would leave every")
+    derived = "super::gmin_tip4p::C6 * super::gmin_tip4p::C6 / (4.0 * super::gmin_tip4p::C12)"
+    audit.record(derived in collapse(tip4p), "src/potentials/tip4p.rs", "the well depth is GMIN's C6 and C12",
+                 derived, "present" if derived in collapse(tip4p) else "absent")
+    gmin_rs = audit.text("src/potentials/gmin_tip4p.rs")
+    gmin_c6 = re.search(r"pub const C6: f64 = ([0-9.eE+-]+);", gmin_rs)
+    gmin_c12 = re.search(r"pub const C12: f64 = ([0-9.eE+-]+);", gmin_rs)
+    gmin_pair = f"{float(gmin_c6[1]):g} {float(gmin_c12[1]):.0f}" if gmin_c6 and gmin_c12 else "absent"
+    audit.record(gmin_pair == runs_pair, "src/potentials/gmin_tip4p.rs", "the potential stores the pair the SI names",
+                 runs_pair, gmin_pair)
+    kcal_a = re.search(r"`A = ([0-9.e]+)` kcal/mol", tip4p)
+    kcal_c = re.search(r"`C = ([0-9.e]+)` kcal/mol", tip4p)
+    audit.record(bool(kcal_a and kcal_c), "src/potentials/tip4p.rs", "Jorgensen's kcal pair is in the source",
+                 "matched", "matched" if kcal_a and kcal_c else "absent")
+    if kcal_a and kcal_c:
+        kcal_a_v, kcal_c_v = float(kcal_a[1]), float(kcal_c[1])
+        kj_per_kcal = 4184.0 / 1000.0
+        converted = f"{kcal_c_v * kj_per_kcal:g} {kcal_a_v * kj_per_kcal:.0f}"
+        audit.record(converted == runs_pair, "src/potentials/tip4p.rs", "the kilocalorie converts Jorgensen's pair",
+                     runs_pair, converted)
+        audit.said(SI, f"Jorgensen gives \\(A = {kcal_a_v:.0f}\\)~kcal \\AA\\(^{{12}}\\) mol\\(^{{-1}}\\) and "
+                       f"\\(C = {kcal_c_v:g}\\)~kcal \\AA\\(^{{6}}\\) mol\\(^{{-1}}\\).")
 
     # The copper-slab scripts agree on the target with the tally, though no table prints the slab.
     script = "scripts/elja_hq_sci_molslab_bank.sh"
@@ -6324,7 +6344,7 @@ def printed_definitions(audit: Audit) -> None:
                  "the thermochemical calorie is 4184 joule", "4184/1000",
                  "present" if "4184.0_f64 / 1000.0" in tip4p else "absent")
     kcal = 4184.0 / 1000.0
-    audit.said(SI, f"thermochemical calorie \\({kcal:.3f}\\)~kJ:")
+    audit.said(SI, f"The thermochemical kilocalorie, \\({kcal:.3f}\\)~kJ, converts them into this pair.")
     runner = audit.text("scripts/tip4p_h2h/run_h2h.py")
     stated = re.search(r"reference plus ([0-9.]+) kJ/mol", runner)
     runner_tol = float(stated.group(1)) if stated else float("nan")
@@ -6346,7 +6366,7 @@ def printed_definitions(audit: Audit) -> None:
         printed_tol,
         runner_text,
     )
-    audit.said(TEX, f"E \\le E_{{\\mathrm{{ref}}}} + {DEFAULT_HIT_TOL:.3f}~\\mathrm{{kJ\\,mol^{{-1}}}}")
+    audit.said(TEX, f"E \\le E_{{\\mathrm{{ref}}}} + {DEFAULT_HIT_TOL:.3f}~\\mathrm{{kJ\\,mol^{{-1}}}}.\n\\label{{eq:tip4p-hit}}")
     audit.said(TEX, "This is the cut the scorer used.")
 
 
