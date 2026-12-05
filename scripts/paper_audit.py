@@ -1704,24 +1704,27 @@ def _funnel_shelf_prose(
     gap98: float,
     lo75: float,
     hi75: float,
-    separation: float,
+    separation75: float,
+    separation98: float,
 ) -> str:
     """The shelf sentences, with every printed number formatted from the rows."""
     outlier = far[0]
     return (
-        f"The {_count_word(len(misses75))} misses on LJ\\(_{{75}}\\) end on one shelf at \\({shelf75:.6f}\\). "
-        f"The {_count_word(len(misses98))} misses on LJ\\(_{{98}}\\) end on one shelf at \\({shelf98:.6f}\\). "
+        f"This code's {_count_word(len(misses75))} misses on LJ\\(_{{75}}\\) end on one shelf at \\({shelf75:.6f}\\). "
+        f"This code's {_count_word(len(misses98))} misses on LJ\\(_{{98}}\\) end on one shelf at \\({shelf98:.6f}\\). "
         f"The gaps above the Cambridge reference are \\({gap75:.3f}\\) on LJ\\(_{{75}}\\) "
         f"and \\({gap98:.6f}\\) on LJ\\(_{{98}}\\). "
-        f"The {_count_word(len(gmin75))} GMIN runs on LJ\\(_{{75}}\\) end from \\({lo75:.6f}\\) to \\({hi75:.6f}\\). "
-        f"{_count_word(len(near)).capitalize()} GMIN runs on LJ\\(_{{98}}\\) end on that shelf, "
-        f"within \\({separation:.6f}\\) of \\({shelf98:.6f}\\), "
+        f"The {_count_word(len(gmin75))} GMIN runs on LJ\\(_{{75}}\\) end on the LJ\\(_{{75}}\\) shelf, "
+        f"within \\({separation75:.6f}\\) of \\({shelf75:.6f}\\), from \\({lo75:.6f}\\) to \\({hi75:.6f}\\). "
+        f"{_count_word(len(near)).capitalize()} GMIN runs on LJ\\(_{{98}}\\) end on the LJ\\(_{{98}}\\) shelf, "
+        f"within \\({separation98:.6f}\\) of \\({shelf98:.6f}\\), "
         f"and seed {outlier['seed']} ends at \\({float(outlier['best']):.3f}\\)."
     )
 
 
 FUNNEL_WALL_PROSE = (
-    "On LJ\\(_{75}\\), LJ\\(_{98}\\), and M\\(_{55}\\) at \\(\\rho=14\\), "
+    "On LJ\\(_{75}\\) and LJ\\(_{98}\\) at the template-free predecessor revision, "
+    "and on M\\(_{55}\\) at \\(\\rho=14\\) at the submitted revision, "
     "every wall of this code is below every GMIN wall on the same cluster. "
     "Each arm has its own stopping rule, so no test is printed."
 )
@@ -1775,14 +1778,18 @@ def funnel_shelves(audit: Audit, panel: object, groups: dict, develop: dict) -> 
                  "one GMIN LJ98 run is separated from the shelf", "separated",
                  f"{split:.6f} {near_width:.6f}")
     audit.record(len(far) == 1, where, "one GMIN LJ98 run leaves the shelf", "1", str(len(far)))
-    printed98 = float(f"{shelf98:.6f}")
-    separation = max(abs(energy - printed98) for energy in near_energies)
-    bound = float(f"{separation:.6f}")
-    audit.record(separation <= bound, where, "the printed LJ98 separation bounds every shelf run",
-                 f"{bound:.6f}", f"{separation:.8f}")
+    separations = {}
+    for system, shelf, energies in (("LJ75", shelf75, gmin75_energies), ("LJ98", shelf98, near_energies)):
+        printed = float(f"{shelf:.6f}")
+        separation = max(abs(energy - printed) for energy in energies)
+        bound = math.ceil(round(separation * 1e6, 3)) / 1e6
+        audit.record(separation <= bound, where, f"the printed {system} separation bounds every shelf run",
+                     f"{bound:.6f}", f"{separation:.8f}")
+        separations[system] = bound
     if len(shelf75_values) == 1 and len(shelf98_values) == 1 and len(far) == 1:
         prose = _funnel_shelf_prose(
-            misses75, misses98, gmin75, near, far, shelf75, shelf98, gap75, gap98, lo75, hi75, separation
+            misses75, misses98, gmin75, near, far, shelf75, shelf98, gap75, gap98, lo75, hi75,
+            separations["LJ75"], separations["LJ98"],
         )
     else:
         prose = "the shelf rows do not support the printed sentence"
