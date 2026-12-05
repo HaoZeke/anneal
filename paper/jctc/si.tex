@@ -94,6 +94,9 @@ container: 3.8081, 4.1725, 4.3665, 4.4013, and 4.5303~\AA{} at 8, 15, 20,
 21, and 25 molecules.
 The (H\(_2\)O)\(_{20}\) Wales--Hodges minimum extends 4.6099~\AA{} from
 its centroid and therefore does not fit inside the 4.3665~\AA{} container.
+The step container does not confine the quench, because \texttt{NEWTIP}
+does not call \texttt{RAD}, and the radius study shows that a larger
+container does not raise the hit count at 15 or 20 molecules.
 In the committed radius study, enlarging the container raises GMIN's
 (H\(_2\)O)\(_8\) hits from 1 of 6 to 6 of 6. At 15 molecules the default
 container records 1 of 6 hits and the enlarged container records 0 of 6,
