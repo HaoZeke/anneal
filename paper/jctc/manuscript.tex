@@ -46,10 +46,11 @@ One step draws a move, quenches the proposal, applies the acceptance
 rule, and records the depth of that quench in the move weights.
 The template-free predecessor reaches the minimum on 5 of 12 seeds at LJ\(_{75}\)
 and on 7 of 12 seeds at LJ\(_{98}\).
-The preset reaches the minimum on 9 of 12 seeds at M\(_{55}\) with \(\rho=14\),
-on 7 of 12 seeds for (H\(_2\)O)\(_{15}\), and on 6 of 12 seeds for
+The presets reach the minimum on 9 of 12 seeds at M\(_{55}\) with \(\rho=14\).
+The presets do so on 7 of 12 seeds for (H\(_2\)O)\(_{15}\) and on 6 of 12 for
 (H\(_2\)O)\(_{20}\).
-GMIN reaches 0 of 12 on each of these clusters at a numeric ceiling of the same size in its own call unit.
+GMIN reaches 0 of 12 on all five clusters.
+Its numeric ceiling has the same size in its own call unit.
 \end{abstract}
 
 \section{Introduction}
@@ -646,8 +647,9 @@ combined energy-and-gradient pass for this code and one
 \texttt{POTENTIAL} entry for GMIN, including entries with
 \texttt{GRADT=false}. The committed GMIN rows do not separate entries by
 gradient request.
-At this code's ceiling the hit counts are 7 of 12 on
-LJ\(_{98}\) and 5 of 12 on LJ\(_{75}\).
+At this code's ceiling the hit counts of the template-free predecessor revision are 7 of 12 on
+LJ\(_{98}\).
+On LJ\(_{75}\) those hit counts are 5 of 12.
 At GMIN's ceiling on those two clusters the hit counts are 0 of 12 and 0 of 12.
 On LJ\(_{38}\) the hit count is 12 of 12 at this code's ceiling and 7 of 12 at GMIN's ceiling.
 On LJ\(_{102}\), LJ\(_{103}\), LJ\(_{104}\), and LJ\(_{150}\), this code's hit
@@ -971,11 +973,14 @@ Cluster & anneal stop & CREST stop \\
 % crest table: end
 
 \section{Conclusions}
-On funneled cluster landscapes, the recommended presets of this template-free
-search reach the minimum on 7 of 12 seeds at LJ\(_{98}\), on 5 of 12
-seeds at LJ\(_{75}\), on 9 of 12 seeds at M\(_{55}\) with \(\rho=14\), on 7 of
-12 seeds for (H\(_2\)O)\(_{15}\), and on 6 of 12 seeds for (H\(_2\)O)\(_{20}\),
-and GMIN reaches 0 of 12 on each of these at a numeric ceiling of the same size in its own call unit.
+On funneled cluster landscapes, the template-free predecessor
+reaches the minimum on 7 of 12 seeds at LJ\(_{98}\).
+It reaches the minimum on 5 of 12 seeds at LJ\(_{75}\).
+The presets reach the minimum on 9 of 12 seeds at M\(_{55}\) with \(\rho=14\).
+The presets do so on 7 of 12 seeds for (H\(_2\)O)\(_{15}\) and on 6 of 12 for
+(H\(_2\)O)\(_{20}\).
+GMIN reaches 0 of 12 on all five clusters.
+Its numeric ceiling has the same size in its own call unit.
 Removing structure templates lowers M\(_{38}\) hits at \(\rho=14\) from 12 of 12 to 4
 on a short-ranged Morse cluster.
 Across all changes between the template-assisted and later revisions,
