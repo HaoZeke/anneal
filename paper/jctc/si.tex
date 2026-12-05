@@ -53,15 +53,15 @@ The references, in reduced units, are \(-173.928427\) for LJ\(_{38}\),
 LJ\(_{98}\) uses \(-543.665361\), and LJ\(_{104}\) uses \(-582.086642\).
 The temperature is \(0.8\), the value Wales and Doye used for
 Lennard-Jones basin hopping and the value stored at
-\path{src/methods/cluster_hopping/preset.rs}, line 8.
-\cite{wales1997} The start density passed to \texttt{random\_cluster} is
+\path{src/methods/cluster_hopping/preset.rs}, line 8~\cite{wales1997}.
+The start density passed to \texttt{random\_cluster} is
 \(0.7\).
 The function comment calls the draw liquid-like.
 
 \section{Published symmetrized costs}
 \path{paper/jctc/data/literature.tsv} quotes Oakley, Johnston and Wales,
-Table 1.
-\cite{oakley2013} The continuous-symmetry basin-hopping mean at 38 atoms
+Table 1~\cite{oakley2013}.
+The continuous-symmetry basin-hopping mean at 38 atoms
 is 4369 evaluations over 100 successful runs.
 The Table 2 rows of that source are genetic-algorithm means at 75 and
 98 atoms.
@@ -69,8 +69,8 @@ It has no genetic-algorithm row at 104 atoms.
 
 \section{TIP4P pair constants}
 The log \path{paper/jctc/logs/tip4p_constants.txt} records Jorgensen's
-\(A = 2510400\) and \(C = 2552.24\).
-\cite{jorgensen1983} The units are kJ \AA\(^{12}\) mol\(^{-1}\) and kJ
+\(A = 2510400\) and \(C = 2552.24\)~\cite{jorgensen1983}.
+The units are kJ \AA\(^{12}\) mol\(^{-1}\) and kJ
 \AA\(^{6}\) mol\(^{-1}\).
 The Wales-group basin-hopping program (GMIN) matches those two numbers
 in \(C_6\) and \(C_{12}\).
@@ -83,8 +83,7 @@ These two coefficients are the TIP4P pair in the log.
 The GMIN tables of the main text use four GMIN inputs.
 The Lennard-Jones rows run the Wales-group LJ\(_{38}\) introduction file at every Lennard-Jones size, with \(T=1.0\), \texttt{NEWRESTART 40}, and an energy difference of 0.003, with no symmetrization keyword, from the start that this code writes for the seed.
 The Morse rows add GMIN's native \texttt{MORSE} keyword and \(\rho\) to the same numerical settings.
-The Au\(_{55}\) row runs GMIN's Gupta potential with the gold row of Darby et al., \(A=0.2061\)~eV, \(p=10.229\), \(q=4.036\), \(\xi=1.79\)~eV, and \(r_0=2.884\)~\AA, at \(T=0.1\)~eV, with step 0.40 and taboo radius 4.0 multiplied by \(r_0/2^{1/6}\), GMIN's container radius, \texttt{NEWRESTART 40}, and an energy difference of 0.003.
-\cite{darbyCuAu2002}
+The Au\(_{55}\) row runs GMIN's Gupta potential with the gold row of Darby et al., \(A=0.2061\)~eV, \(p=10.229\), \(q=4.036\), \(\xi=1.79\)~eV, and \(r_0=2.884\)~\AA, at \(T=0.1\)~eV, with step 0.40 and taboo radius 4.0 multiplied by \(r_0/2^{1/6}\), GMIN's container radius, \texttt{NEWRESTART 40}, and an energy difference of 0.003~\cite{darbyCuAu2002}.
 The rigid TIP4P rows select \texttt{NEWTIP} with \texttt{NTIP 4}
 (TIPID 4),
 \texttt{TEMPERATURE 2.0}, \texttt{FIXTEMP}, \texttt{STEP 0.40 0.51}, and
@@ -130,8 +129,7 @@ references above,
 \(-569.363652\) at LJ\(_{102}\), \(-575.766131\) at LJ\(_{103}\),
 \(-893.310258\) at LJ\(_{150}\), \(-191.03085280\)~eV at Au\(_{55}\),
 \(-250.286609\) and \(-220.646208\) at M\(_{55}\) (\(\rho=6\) and 14), and
-\(-378.333471\) and \(-340.811371\) at M\(_{80}\) (\(\rho=6\) and 14).
-\cite{walesCambridgeClusterDatabase}
+\(-378.333471\) and \(-340.811371\) at M\(_{80}\) (\(\rho=6\) and 14)~\cite{walesCambridgeClusterDatabase}.
 Each atomic driver in the printed GMIN and ASE rows calls
 \texttt{Config::recommended} or \texttt{Config::recommended\_with\_scales}.
 Those presets enable both the trail and climb responses to a stuck chain.
@@ -612,8 +610,7 @@ V_b \leftarrow V_b + w_0\exp\!\Bigl(-\frac{V_b}{(\gamma-1)\,T}\Bigr),
 \label{eq:deposit}
 \end{equation}
 This is the well-tempered rule applied to regions in place of a continuous
-variable.
-\cite{Barducci_Bussi_Parrinello_2008}
+variable~\cite{Barducci_Bussi_Parrinello_2008}.
 
 \emph{Tabu.}
 Let \(\mathcal{T}\) hold at most 8 descriptors.
@@ -642,8 +639,7 @@ y_{i_k} = c + R^{k}\,\bar u_i,
 \end{equation}
 and leaves an atom whose orbit does not close where it is.
 The move applies this to the trial axis whose atoms have the smallest
-root-mean-square distance to their images.
-\cite{oakley2013}
+root-mean-square distance to their images~\cite{oakley2013}.
 
 \emph{Continuous-symmetry projection.}
 Let \(s=\max_i\lVert x_i-c\rVert\) and \(y_i=(x_i-c)/s\).
@@ -662,8 +658,7 @@ S(G,Q) = \frac{\sum_i\lVert Qy_i-\hat y_i\rVert^2}{\sum_i\lVert y_i\rVert^2},
 and the projection returns the \(\hat y\) of lowest \(S\), turned back and
 rescaled by \(s\).
 \(S=0\) is exact symmetry, and the projection draws no random number.
-It runs every ten quenches.
-\cite{oakley2013}
+It runs every ten quenches~\cite{oakley2013}.
 
 \emph{Lattice.}
 Let \(\ell\) be the median nearest-neighbor length of \(x\).
@@ -678,8 +673,7 @@ The move draws one of the offers \((i,s)\) of smallest rise with weight
 w_{is} \propto \exp\!\bigl(-\Delta_{is}/T\bigr),
 \label{eq:lattice-weight}
 \end{equation}
-and the quench decides whether it stays.
-\cite{shaoChengCai2004}
+and the quench decides whether it stays~\cite{shaoChengCai2004}.
 The crossing growth of equation~\msref{eq:hold} reads the shell of the atom of
 highest coordination, \(O=\{x_j-x_{i_0}: \lVert x_j-x_{i_0}\rVert<1.6\}\), and
 places copies of \(O\) around placed sites, breadth first, dropping a site that
@@ -934,96 +928,71 @@ GMIN's budget counts every \texttt{POTENTIAL} entry, including \texttt{GRADT=fal
 
 The published GOFEE curves count local optimizations on LJ\(_{75}\), and a
 local optimization is not one combined energy and gradient pass; a later GOFEE run puts a
-spectral-graph and Voronoi filter in front of the sampling step.
-\cite{christiansenAgox2022,slavenskyClassifier2024}
+spectral-graph and Voronoi filter in front of the sampling step~\cite{christiansenAgox2022,slavenskyClassifier2024}.
 The same group has used a deliberately incomplete machine-learned
 landscape to propose structures, a universal potential as a Gaussian-process
 prior, fractional existence variables, an on-the-fly potential in a
-grand-canonical search, and a delta model on silver--sulfur systems.
-\cite{slavenskyComplementary2023,lyngbyUniversalPrior2024,larsenFractional2023,quinlivanGrandCanonical2026,pitfieldActiveDelta2026}
+grand-canonical search, and a delta model on silver--sulfur systems~\cite{slavenskyComplementary2023,lyngbyUniversalPrior2024,larsenFractional2023,quinlivanGrandCanonical2026,pitfieldActiveDelta2026}.
 The minima hopping of Krummenacher and co-workers on the Atomic
 Simulation Environment is a separate package from the optimizer scored in
-the main text, with a corrigendum and a deposit dated 7 November 2026.
-\cite{krummenacherMinimaHopping2024,krummenacherAseMh2026,goedecker2004}
+the main text, with a corrigendum and a deposit dated 7 November 2026~\cite{krummenacherMinimaHopping2024,krummenacherMinimaHoppingCorrigendum2024,krummenacherAseMh2026,goedecker2004}.
 
 Durand reports the best-known energies from 6 to 150 atoms, which fixes the
-targets and says nothing about cost.
-\cite{durandLennardJones2026}
+targets and says nothing about cost~\cite{durandLennardJones2026}.
 A tabu initializer in front of a bonobo optimizer is reported to reach
-the LJ\(_{38}\) minimum, at one size.
-\cite{chakrabortyBonobo2026}
+the LJ\(_{38}\) minimum, at one size~\cite{chakrabortyBonobo2026}.
 A tensor-train encoding is reported on clusters from 5 to 45 atoms,
-and the journal version carries the same Lennard-Jones account.
-\cite{sozykinTensorTrain2026}
+and the journal version carries the same Lennard-Jones account~\cite{sozykinTensorTrain2026}.
 Hyperspatial relaxation and a TETRIS initializer are reported on
-LJ\(_{37}\), LJ\(_{38}\), LJ\(_{39}\), LJ\(_{47}\), and LJ\(_{55}\).
-\cite{gochitashviliGosh2025}
-Minima-hopping escape directions are benchmarked on 60 to 74 atoms.
-\cite{schaerfMinimaHopping2026}
+LJ\(_{37}\), LJ\(_{38}\), LJ\(_{39}\), LJ\(_{47}\), and LJ\(_{55}\)~\cite{gochitashviliGosh2025}.
+Minima-hopping escape directions are benchmarked on 60 to 74 atoms~\cite{schaerfMinimaHopping2026}.
 A fingerprint bias during local optimization is reported on LJ\(_{38}\)
-and LJ\(_{75}\).
-\cite{taoFingerprint2024}
+and LJ\(_{75}\)~\cite{taoFingerprint2024}.
 Population annealing has been used to estimate the free energy of
 LJ\(_{38}\), and nested sampling of the 7-atom and 36-atom clusters
 recovers known phase transitions; both estimate thermodynamics rather than
-search under a call budget.
-\cite{kowaguchiLj382026,maillardNested2025}
-BEACON searches for novelty rather than for the reference energy.
-\cite{tangBeaconNovelty2026}
+search under a call budget~\cite{kowaguchiLj382026,maillardNested2025}.
+BEACON searches for novelty rather than for the reference energy~\cite{tangBeaconNovelty2026}.
 An adaptive genetic algorithm prints known energies through 20 atoms at
-higher precision.
-\cite{willneckerGenetic2024}
+higher precision~\cite{willneckerGenetic2024}.
 A Python basin-hopping code with an adaptive step is reported to find
 the LJ\(_{38}\) truncated octahedron within a few hundred iterations, and
-an iteration count is not a force-call budget.
-\cite{carmonaBasinHopping2025}
+an iteration count is not a force-call budget~\cite{carmonaBasinHopping2025}.
 Schneider argues from symmetry that a global minimum sits on a
 symmetric stratum, and he attributes the census of symmetric global
 minima to Wales and Doye; that is an argument for symmetrization moves
-and gives no rate.
-\cite{schneiderSymmetry2026,wales1997}
+and gives no rate~\cite{schneiderSymmetry2026,wales1997}.
 Olivier reports energies below two Cambridge tables that are not the
 Lennard-Jones table, for the modified Dzugutov potential and the Z1
-potential.
-\cite{olivierPairTables2026}
-Amore and Wales search Thomson clusters of thousands of particles.
-\cite{amoreThomson2026}
+potential~\cite{olivierPairTables2026}.
+Amore and Wales search Thomson clusters of thousands of particles~\cite{amoreThomson2026}.
 Other Lennard-Jones calculations score a Wasserstein error, an
 adsorbed layer on the 38-atom cluster, or a test function with no named
-size.
-\cite{yallupNested2026,chatbiphoAdsorbate2025,gargLennardJones2025}
+size~\cite{yallupNested2026,chatbiphoAdsorbate2025,gargLennardJones2025}.
 
 GOAT is a global optimization method for molecules and atomic clusters,
-and its paper compares it with CREST.
-\cite{deSouzaGoat2025}
+and its paper compares it with CREST~\cite{deSouzaGoat2025}.
 A bio-inspired Goat Optimization Algorithm on analytic test functions
 is a different method, and so is a proximal basin-hopping guarantee on
-synthetic functions.
-\cite{nozariGoatAlgorithm2025,laugaProximal2026}
+synthetic functions~\cite{nozariGoatAlgorithm2025,laugaProximal2026}.
 g-xTB is a tight-binding method aimed at a hybrid density functional, and it is
-distinct from GFN2-xTB.
-\cite{froitzheimGxtb2025}
+distinct from GFN2-xTB~\cite{froitzheimGxtb2025}.
 MARS samples conformers on machine-learned force fields, and a GFN2-xTB
-audit of the GEOM-DRUGS ensemble finds structures below the released set.
-\cite{suarezDouMars2026,vahediahmarGeomDrugs2026}
+audit of the GEOM-DRUGS ensemble finds structures below the released set~\cite{suarezDouMars2026,vahediahmarGeomDrugs2026}.
 Water clusters have been searched with AIMNet2 under a tabu search and a
 genetic algorithm, with an artificial bee colony on TIP4P reoptimized at
-HCTH, and with random-phase-approximation forces.
+HCTH, and with random-phase-approximation forces~\cite{giriAimnetClusters2025,zhangGmmlp2026,bhattWaterClusters2024,tahirRpaWater2024}.
 Tahir et al. report basis-set dependence in the ordering of
-low-energy isomers for clusters with 21, 22, and 25 waters.
-\cite{giriAimnetClusters2025,zhangGmmlp2026,bhattWaterClusters2024,tahirRpaWater2024}
+low-energy isomers for clusters with 21, 22, and 25 waters~\cite{tahirRpaWater2024}.
 One argon atom, and hydrophobic guests, reorder hexamer-sized water
 topologies on electronic-structure surfaces, and COMPLAX holds a rigid
-solute and compares CREST with other microsolvation tools.
-\cite{rockArgonHexamer2026,baruahWaterSix2026,lauriaComplax2026}
+solute and compares CREST with other microsolvation tools~\cite{rockArgonHexamer2026,baruahWaterSix2026,lauriaComplax2026}.
 A note on geometry optimization separates a tighter convergence inside
-one basin from a jump into another isomer.
-\cite{doustMohammadiBasins2026}
+one basin from a jump into another isomer~\cite{doustMohammadiBasins2026}.
 Further basin-hopping searches sit on other potentials: adaptive
 basin hopping on surfaces from density functional theory,
 Stillinger--Weber silicon, surface-supported clusters, a firefly search,
-minima hopping on ionized gold, and doped boron clusters.
-\cite{carmonaAbhDft2026,shuklaSilicon2026,zhangSgmsc2026,leeNara2026,safaGoldIons2026,rodriguezKesslerYttrium2026,rodriguezKesslerB18ca2026,rodriguezKesslerB7ca2026,rodriguezKesslerB18ag2026}
+minima hopping on ionized gold, and doped boron clusters~\cite{carmonaAbhDft2026,shuklaSilicon2026,zhangSgmsc2026,leeNara2026,safaGoldIons2026,rodriguezKesslerYttrium2026,rodriguezKesslerB18ca2026,rodriguezKesslerB7ca2026,rodriguezKesslerB18ag2026}.
 
 \section{Structure plates}
 Reference plates: \ref{fig:si-structures} and \ref{fig:si-water}.
@@ -1040,8 +1009,7 @@ Reference plates: \ref{fig:si-structures} and \ref{fig:si-water}.
 \caption{TIP4P plates and the hexamer classes.
 The (H\(_2\)O)\(_6\) plate prints the energy \(-197.7805\)~kJ/mol.
 That is the Cambridge Cluster Database value for this TIP4P potential.
-It is not the global minimum of every water model.
-\cite{hernandezRojasWater2026}
+It is not the global minimum of every water model~\cite{hernandezRojasWater2026}.
 It uses the Jorgensen TIP4P constants C6 \(= 2552.24\) and C12
 \(= 2510400\).}
 \label{fig:si-water}
