@@ -5882,3 +5882,43 @@ def test_reverted_intro_cites_are_reported():
         counts, "ABCluster is listed among other searches", 1)
     audit_mod.intro_cites(audit)
     assert audit.drifts()
+
+
+def test_reverted_word_trim_sentences_are_reported():
+    audit = audit_mod.Audit()
+    tex = audit.text(audit_mod.TEX)
+    bound = (
+        "At twelve seeds the two adaptations show no hit-rate change in the tested panels.",
+        "The template-free predecessor hits 7 of 12 on LJ\\(_{98}\\) at this code's ceiling.",
+        "On Au\\(_{55}\\) GMIN runs the Gupta potential with Darby et al.\\ gold parameters",
+        "ASE minima hopping is wall-capped: every run in both tables ended at the cap under the budget.",
+        "It reached the cap on every Morse run, and this code reached none.",
+        "Section~\\ref{sec:knockouts} reports the three on/off runs, and Section~\\siref{sec:priors} defines the structure templates.",
+        "spirit of the compression of Doye \\cite{doye2000}.",
+    )
+    retired = (
+        "At twelve seeds, neither rescaling the preset lengths nor replacing adaptive "
+        "move choice by a uniform draw produces a detectable hit-rate change in the tested panels.",
+        "At this code's ceiling the hit counts of the template-free predecessor revision are 7 of 12 on LJ\\(_{98}\\).",
+        "the gold parameters of Darby et al.",
+        "every one of its runs in both tables ended at the cap with the call count still under the budget.",
+        "35 of the 60 runs of Table~\\ref{tab:ase}",
+        "Three parts of the search have a run with and without them",
+        "following the compression of Doye",
+    )
+    for sentence in bound:
+        assert sentence in tex
+    for sentence in retired:
+        assert sentence not in tex
+    drifted = tex
+    for sentence in bound:
+        drifted = drifted.replace(sentence, "RETIRED WORDING", 1)
+    audit.text_cache[audit_mod.TEX] = drifted
+    for sentence in bound:
+        audit.said(audit_mod.TEX, sentence)
+    assert audit.drifts()
+    banned = audit_mod.Audit()
+    banned.text_cache[audit_mod.TEX] = tex.replace(
+        "Darby et al.\\ gold parameters", "Darby gold parameters", 1)
+    audit_mod.manuscript_followups(banned)
+    assert banned.drifts()
