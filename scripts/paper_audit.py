@@ -1665,7 +1665,162 @@ def gmin_rerun(audit: Audit) -> None:
                        if re.search(r"\\\(p(?:_|=)|McNemar|Newcombe|hits more", sentence)), None)
     audit.record(cover_test is None, COVER, "the GMIN cover prose reports no cross-arm hit test", "absent",
                  "absent" if cover_test is None else cover_test)
+    funnel_shelves(audit, panel, groups, develop)
     gmin_patches(audit)
+
+
+def _count_word(count: int) -> str:
+    """The lowercase count word the manuscript uses for a small integer."""
+    return NUMBER_WORDS[count] if count < len(NUMBER_WORDS) else str(count)
+
+
+def _gmin_shelf_split(
+    rows: list[dict[str, str]], shelf: float
+) -> tuple[list[dict[str, str]], list[dict[str, str]], float]:
+    """GMIN runs on the side of the widest energy gap that sits next to ``shelf``."""
+    ordered = sorted(rows, key=lambda row: float(row["best"]))
+    gaps = [
+        (float(right["best"]) - float(left["best"]), index)
+        for index, (left, right) in enumerate(zip(ordered, ordered[1:]))
+    ]
+    split, index = max(gaps)
+    left, right = ordered[:index + 1], ordered[index + 1:]
+    left_distance = min(abs(float(row["best"]) - shelf) for row in left)
+    right_distance = min(abs(float(row["best"]) - shelf) for row in right)
+    if left_distance <= right_distance:
+        return left, right, split
+    return right, left, split
+
+
+def _funnel_shelf_prose(
+    misses75: list[dict[str, str]],
+    misses98: list[dict[str, str]],
+    gmin75: list[dict[str, str]],
+    near: list[dict[str, str]],
+    far: list[dict[str, str]],
+    shelf75: float,
+    shelf98: float,
+    gap75: float,
+    gap98: float,
+    lo75: float,
+    hi75: float,
+    separation75: float,
+    separation98: float,
+) -> str:
+    """The shelf sentences, with every printed number formatted from the rows."""
+    outlier = far[0]
+    return (
+        f"This code's {_count_word(len(misses75))} misses on LJ\\(_{{75}}\\) end on one shelf at \\({shelf75:.6f}\\). "
+        f"This code's {_count_word(len(misses98))} misses on LJ\\(_{{98}}\\) end on one shelf at \\({shelf98:.6f}\\). "
+        f"The gaps above the Cambridge reference are \\({gap75:.3f}\\) on LJ\\(_{{75}}\\) "
+        f"and \\({gap98:.6f}\\) on LJ\\(_{{98}}\\). "
+        f"The {_count_word(len(gmin75))} GMIN runs on LJ\\(_{{75}}\\) end on the LJ\\(_{{75}}\\) shelf, "
+        f"within \\({separation75:.6f}\\) of \\({shelf75:.6f}\\), from \\({lo75:.6f}\\) to \\({hi75:.6f}\\). "
+        f"{_count_word(len(near)).capitalize()} GMIN runs on LJ\\(_{{98}}\\) end on the LJ\\(_{{98}}\\) shelf, "
+        f"within \\({separation98:.6f}\\) of \\({shelf98:.6f}\\), "
+        f"and seed {outlier['seed']} ends at \\({float(outlier['best']):.3f}\\)."
+    )
+
+
+FUNNEL_WALL_PROSE = (
+    "On LJ\\(_{75}\\) and LJ\\(_{98}\\) at the template-free predecessor revision, "
+    "and on M\\(_{55}\\) at \\(\\rho=14\\) at the submitted revision, "
+    "every wall of this code is below every GMIN wall on the same cluster. "
+    "Each arm has its own stopping rule, so no test is printed."
+)
+
+
+def _stop_pattern(rows: list[dict[str, str]]) -> set[tuple[str, bool]]:
+    return {(row["hit"], int(row["evals_to_hit"]) == int(row["budget"])) for row in rows}
+
+
+def funnel_shelves(audit: Audit, panel: object, groups: dict, develop: dict) -> None:
+    """LJ75 and LJ98 shelves, and the wall order on LJ75, LJ98, and M55 at rho 14."""
+    references = {row[0]: float(row[3]) for row in panel.SYSTEMS}
+    anneal75 = groups[("lj75", "anneal")]
+    gmin75 = groups[("lj75", "gmin")]
+    anneal98 = groups[("lj98", "anneal")]
+    gmin98 = groups[("lj98", "gmin")]
+    misses75 = [row for row in anneal75 if row["hit"] != "1"]
+    misses98 = [row for row in anneal98 if row["hit"] != "1"]
+    shelf75_values = {float(row["best"]) for row in misses75}
+    shelf98_values = {float(row["best"]) for row in misses98}
+    where = f"{GMIN_RERUN} shelves"
+    audit.record(len(shelf75_values) == 1, where, "LJ75 misses share one energy", "1", str(len(shelf75_values)))
+    audit.record(len(shelf98_values) == 1, where, "LJ98 misses share one energy", "1", str(len(shelf98_values)))
+    shelf75 = next(iter(shelf75_values))
+    shelf98 = next(iter(shelf98_values))
+    ref75, ref98 = references["lj75"], references["lj98"]
+    gap75, gap98 = shelf75 - ref75, shelf98 - ref98
+    audit.record(gap75 > 0 and gap98 > 0, where, "both shelves lie above the Cambridge reference", "above",
+                 f"{gap75:.6f} {gap98:.6f}")
+    manuscript = audit.text(TEX)
+    audit.record(
+        f"{ref75:.6f}" in manuscript and f"{ref98:.6f}" in manuscript,
+        TEX,
+        "the shelf gaps use the printed Cambridge references",
+        "printed",
+        "printed",
+    )
+    gmin75_energies = [float(row["best"]) for row in gmin75]
+    lo75, hi75 = min(gmin75_energies), max(gmin75_energies)
+    audit.record(
+        f"{lo75:.6f}" != f"{hi75:.6f}" and all(row["hit"] == "0" for row in gmin75),
+        where,
+        "GMIN LJ75 runs miss across a printed interval",
+        "interval",
+        f"{lo75:.6f} {hi75:.6f}",
+    )
+    near, far, split = _gmin_shelf_split(gmin98, shelf98)
+    near_energies = [float(row["best"]) for row in near]
+    near_width = max(near_energies) - min(near_energies)
+    audit.record(split > near_width and all(row["hit"] == "0" for row in gmin98), where,
+                 "one GMIN LJ98 run is separated from the shelf", "separated",
+                 f"{split:.6f} {near_width:.6f}")
+    audit.record(len(far) == 1, where, "one GMIN LJ98 run leaves the shelf", "1", str(len(far)))
+    separations = {}
+    for system, shelf, energies in (("LJ75", shelf75, gmin75_energies), ("LJ98", shelf98, near_energies)):
+        printed = float(f"{shelf:.6f}")
+        separation = max(abs(energy - printed) for energy in energies)
+        bound = math.ceil(round(separation * 1e6, 3)) / 1e6
+        audit.record(separation <= bound, where, f"the printed {system} separation bounds every shelf run",
+                     f"{bound:.6f}", f"{separation:.8f}")
+        separations[system] = bound
+    if len(shelf75_values) == 1 and len(shelf98_values) == 1 and len(far) == 1:
+        prose = _funnel_shelf_prose(
+            misses75, misses98, gmin75, near, far, shelf75, shelf98, gap75, gap98, lo75, hi75,
+            separations["LJ75"], separations["LJ98"],
+        )
+    else:
+        prose = "the shelf rows do not support the printed sentence"
+    audit.said(TEX, prose)
+    audit.said(TEX, FUNNEL_WALL_PROSE)
+    pairs = (
+        ("lj75", GMIN_RERUN, groups[("lj75", "anneal")], groups[("lj75", "gmin")]),
+        ("lj98", GMIN_RERUN, groups[("lj98", "anneal")], groups[("lj98", "gmin")]),
+        ("m55r14", GMIN_DEVELOP, develop[("m55r14", "anneal")], develop[("m55r14", "gmin")]),
+    )
+    for system, source, anneal_rows, gmin_rows in pairs:
+        anneal_walls = [float(row["wall_s"]) for row in anneal_rows]
+        gmin_walls = [float(row["wall_s"]) for row in gmin_rows]
+        below = max(anneal_walls) < min(gmin_walls)
+        audit.record(
+            len(anneal_rows) == 12 and len(gmin_rows) == 12 and below,
+            f"{source} {system}",
+            f"{system} every anneal wall is below every GMIN wall",
+            "below",
+            "below" if below else f"{max(anneal_walls):.6f} {min(gmin_walls):.6f}",
+        )
+        hosts = {row["host"] for row in anneal_rows + gmin_rows}
+        audit.record(len(hosts) == 1 and "" not in hosts, f"{source} {system}",
+                     f"{system} wall rows share their host", "1", str(len(hosts)))
+        audit.record(
+            _stop_pattern(anneal_rows) != _stop_pattern(gmin_rows),
+            f"{source} {system}",
+            f"{system} arms have different stopping patterns",
+            "different",
+            "different" if _stop_pattern(anneal_rows) != _stop_pattern(gmin_rows) else "shared",
+        )
 
 
 def series(items) -> str:
