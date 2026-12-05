@@ -80,6 +80,9 @@ include       = [
     { path = "vendor/metatensor-sys/**/*", format = "sdist" },
     { path = "vendor/nng/**/*", format = "sdist" },
     { path = "vendor/nng-sys/**/*", format = "sdist" },
+    # build.rs reads this page for the crate-root sample on every source
+    # build that has no Cargo.toml.orig. The sdist has to carry the page.
+    { path = "docs/orgmode/reference/rust-api.org", format = "sdist" },
 ]
 
 [tool.pytest.ini_options]
