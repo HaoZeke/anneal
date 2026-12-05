@@ -59,3 +59,4 @@ paper/jctc/scripts/system_visuals.py	002a9b5a30f54c69c686cce94460a205f062340eec5
 paper/jctc/data/system_visuals/provenance.txt	040ba82d15c30580568992e860842827ca65301c7dad73a5dfa9d81ac1891a69	data	active	supersedes the source hash after the merge of develop
 paper/jctc/scripts/render_all.py	84616f64f9c1b395d729cd36b6481c4f237af2f000d0a5083c5957adb4ca31a8	script	active	supersedes the source hash after develop renamed the contents graphic file
 paper/jctc/scripts/system_visuals.py	ca3d456c5e1e70c2ee84ad74573d45b979c79f781db3c465721528f3bc30ab2d	script	active	the caption quantizes the TIP4P header decimal
+paper/jctc/scripts/system_visuals.py	07d4a29ea38feaece87149cb7d7ff974cff73c879c09c3fb105296a610363053	script	active	the caption f-string parses on Python 3.10
