@@ -1785,22 +1785,25 @@ def knockout_move_a(audit: Audit, cells: dict[str, dict]) -> None:
     pooled = [0, 0, 0, 0]
     for c in cells.values():
         pooled = [a + b for a, b in zip(pooled, c["table"])]
-    pooled_p = mcnemar(pooled[1], pooled[2])
+    pooled_p = paired_stats_module().holm([("pooled", mcnemar(pooled[1], pooled[2]))])["pooled"]
+    adjusted = paired_stats_module().holm([(s, c["p"]) for s, c in cells.items()])
     low, high = newcombe_paired_interval(*pooled)
     n = sum(c["n"] for c in cells.values())
     audit.cell(TEX, "move choice: clusters", "8", float(len(cells)))
     audit.cell(TEX, "move choice: clusters whose McNemar p is not 1", "none",
                " ".join(s for s, c in cells.items() if c["p"] != 1.0) or "none")
-    audit.said(TEX, "Drawing each move from equation~\\ref{eq:uniform} changes the hits on no cluster at \\(p<0.05\\), "
-                    "with a McNemar \\(p\\) of 1 on each of the eight.")
+    audit.cell(TEX, "move choice: clusters whose Holm-adjusted p is below 0.05", "none",
+               " ".join(s for s, p in adjusted.items() if p < 0.05) or "none")
+    audit.said(TEX, "Drawing each move from equation~\\ref{eq:uniform} changes the hits on no cluster at \\(p<0.05\\) "
+                    "under the Holm adjustment, with a McNemar \\(p\\) of 1 on each of the eight.")
     audit.said(TEX, f"Pooled over the eight clusters, the preset hits {pooled[0] + pooled[1]} of {n} seeds and the "
                     f"uniform draw {pooled[0] + pooled[2]} (pooled McNemar \\(p={pp(pooled_p)}\\), interval "
                     f"{show_signed(low)} to {show_signed(high)}).")
     audit.said(TEX, "At twelve seeds, neither rescaling the preset lengths nor replacing adaptive\n"
-                    "move choice by a uniform draw produces a detectable hit-rate change in the\n"
+                    "move choice by a uniform draw produces a Holm-adjusted value below 0.05 in the\n"
                     "tested panels.")
     audit.said(COVER, "Neither rescaling the preset lengths nor replacing adaptive move choice by a\n"
-                      "uniform draw produces a detectable hit-rate change.")
+                      "uniform draw produces a hit-rate change that survives the Holm adjustment.")
     audit.said(SI, "\\texttt{\\seqsplit{50c532253f3ad11e6457a119bb603f05b4f0be79}} of \\path{refs/audit/record/knockout-move-a}, on "
                    "the same develop commit.")
     audit.said(SI, "even seeds run the preset first and odd seeds the uniform draw first.")
@@ -1845,25 +1848,26 @@ def knockout_pairscale(audit: Audit, cells: dict[str, dict]) -> None:
     pooled = [0, 0, 0, 0]
     for c in cells.values():
         pooled = [a + b for a, b in zip(pooled, c["table"])]
-    pooled_p = mcnemar(pooled[1], pooled[2])
+    pooled_p = paired_stats_module().holm([("pooled", mcnemar(pooled[1], pooled[2]))])["pooled"]
+    adjusted = paired_stats_module().holm([(s, c["p"]) for s, c in cells.items()])
     low, high = newcombe_paired_interval(*pooled)
     n = sum(c["n"] for c in cells.values())
-    below = [s for s, c in cells.items() if c["p"] < 0.05]
+    below = [s for s, p in adjusted.items() if p < 0.05]
     audit.cell(TEX, "length unit: clusters whose arms differ at p<0.05", "none", " ".join(below) or "none")
     audit.record(pooled_p >= 0.05, TEX, "length unit: the pooled arms do not differ at p<0.05", ">= 0.05", pp(pooled_p))
     m55, m80 = cells["m55r14"], cells["m80r14"]
     audit.cell(TEX, "length unit: both arms hit M55 and M80 at rho 6 on every seed", "12 12 12 12",
                " ".join(str(x) for s in ("m55r6", "m80r6") for x in hits(cells[s])))
     audit.said(TEX, f"At \\(\\rho=14\\) the preset in the Lennard-Jones diameter hits M\\(_{{55}}\\) on "
-                    f"{hits(m55)[0]} of 12 seeds against {hits(m55)[1]} (\\(p={pp(m55['p'])}\\)) and M\\(_{{80}}\\) on "
-                    f"{hits(m80)[0]} against {hits(m80)[1]} (\\(p={pp(m80['p'])}\\)), and pooled over the four clusters "
+                    f"{hits(m55)[0]} of 12 seeds against {hits(m55)[1]} (McNemar \\(p={pp(m55['p'])}\\)) and M\\(_{{80}}\\) on "
+                    f"{hits(m80)[0]} against {hits(m80)[1]} (McNemar \\(p={pp(m80['p'])}\\)), and pooled over the four clusters "
                     f"it hits {pooled[0] + pooled[1]} of {n} against {pooled[0] + pooled[2]} (pooled McNemar "
                     f"\\(p={pp(pooled_p)}\\), interval {show_signed(low)} to {show_signed(high)}).")
     audit.said(TEX, f"pooled over the four clusters it hits {pooled[0] + pooled[1]} of {n} against "
                     f"{pooled[0] + pooled[2]}\n"
                     f"(pooled McNemar \\(p={pp(pooled_p)}\\), interval {show_signed(low)} to {show_signed(high)}).")
     audit.said(TEX, "Rescaling the preset lengths to the Morse pair minimum changes the hits on no cluster at "
-                    "\\(p<0.05\\).")
+                    "\\(p<0.05\\) under the Holm adjustment.")
     audit.said(TEX, "Table~\\ref{tab:knockouts} gives three paired on/off tests: the former\n"
                     "structure templates, the preset length unit, and adaptive move choice.")
     audit.said(SI, "\\texttt{\\seqsplit{5c37c840ed2e9f9a2d881105363b33762b5cca31}} of "
@@ -1889,7 +1893,7 @@ def manuscript_knockouts(audit: Audit) -> None:
         for line in lines:
             system = by_name.get(line[0])
             where = f"{TEX} tab:knockouts {knockout.key} {line[0]}"
-            if system is None or len(line) != 9:
+            if system is None or len(line) != 10:
                 audit.record(False, where, "a system the rows hold", " & ".join(line), "not in the rows")
                 continue
             printed.append(system)
@@ -1902,7 +1906,9 @@ def manuscript_knockouts(audit: Audit) -> None:
             audit.cell(where, "only with", line[5], float(only_with))
             audit.cell(where, "only without", line[6], float(only_without))
             audit.cell(where, "exact McNemar p", line[7], c["p"])
-            low, high = interval_of(line[8])
+            family = [(name, cells[name]["p"]) for name in knockout.systems if name in cells]
+            audit.cell(where, "Holm-adjusted p", line[8], paired_stats_module().holm(family)[system])
+            low, high = interval_of(line[9])
             audit.cell(where, "Newcombe lower", low, c["interval"][0])
             audit.cell(where, "Newcombe upper", high, c["interval"][1])
         code = KNOCKOUT_CODE[knockout.key]
@@ -1938,13 +1944,15 @@ def manuscript_knockouts(audit: Audit) -> None:
 
     m38 = tem["m38r14"]
     lo, hi = m38["interval"]
+    adjusted = paired_stats_module().holm([(s, c["p"]) for s, c in tem.items()])
     audit.said(TEX, f"the hits on M\\(_{{38}}\\) at \\(\\rho=14\\) fall from {fall(m38)[0]} to {fall(m38)[1]} of 12 "
-                    f"(\\(p={pp(m38['p'])}\\), interval {lo:.2f} to {hi:.2f}), and on the Sutton--Chen 10--8 cluster of "
+                    f"(McNemar \\(p={pp(m38['p'])}\\), Holm-adjusted \\(p={pp(adjusted['m38r14'])}\\), "
+                    f"interval {lo:.2f} to {hi:.2f}), and on the Sutton--Chen 10--8 cluster of "
                     f"38 atoms from {fall(tem['sc108-38'])[0]} to {fall(tem['sc108-38'])[1]} of 12 "
-                    f"(\\(p={pp(tem['sc108-38']['p'])}\\)).")
+                    f"(McNemar \\(p={pp(tem['sc108-38']['p'])}\\), Holm-adjusted \\(p={pp(adjusted['sc108-38'])}\\)).")
     audit.cell(TEX, "both revisions hit M38 at rho 6 and SC 12-6 on every seed", "12 12 12 12",
                " ".join(str(x) for s in ("m38r6", "sc126-38") for x in fall(tem[s])))
-    below = [s for s, c in tem.items() if c["p"] < 0.05]
+    below = [s for s, p in adjusted.items() if p < 0.05]
     audit.cell(TEX, "the one cluster of the template run below 0.05", "m38r14", " ".join(below))
     audit.said(TEX, f"Removing structure templates lowers M\\(_{{38}}\\) hits at \\(\\rho=14\\) from "
                     f"{fall(m38)[0]} of 12 to {fall(m38)[1]}\non a short-ranged Morse cluster.")
@@ -2374,15 +2382,12 @@ TEMPLATE_ERA_PROSE = (
     "\\texttt{1c1b1238}), on seeds 2000--2011 at the same budgets.",
     "Both sessions start each seed from the geometry the driver writes for it.",
     "Au\\(_{55}\\) is left out, since its GMIN build differs between the sessions.",
-    "Against \\texttt{c2de652d}, the later revisions hit M\\(_{80}\\) at \\(\\rho=6\\) on 12 of 12 seeds against 2, "
-    "with \\(p=2.0\\times 10^{-3}\\) and an interval from 0.46 to 0.95, and M\\(_{55}\\) at \\(\\rho=14\\) and "
-    "LJ\\(_{150}\\) on 9 and 8 against 7 and 5.",
-    "They hit LJ\\(_{75}\\) on 5 of 12 against 12, with \\(p=0.016\\), LJ\\(_{98}\\), LJ\\(_{102}\\), "
-    "LJ\\(_{103}\\), and LJ\\(_{104}\\) on 7, 6, 6, and 5 against 10, 9, 8, and 9, and M\\(_{80}\\) at "
-    "\\(\\rho=14\\) on 6 against 9.",
+    "M\\(_{55}\\) at \\(\\rho=14\\) and LJ\\(_{150}\\) are hit on 9 and 8 against 7 and 5.",
+    "LJ\\(_{98}\\), LJ\\(_{102}\\), LJ\\(_{103}\\), and LJ\\(_{104}\\) are hit on 7, 6, 6, and 5 against 10, "
+    "9, 8, and 9, and M\\(_{80}\\) at \\(\\rho=14\\) on 6 against 9.",
     "LJ\\(_{38}\\), LJ\\(_{55}\\), and M\\(_{55}\\) at \\(\\rho=6\\) are hit on every seed at both, with medians "
     "of 127839.5 against 10615.5, 5722 against 12242, and 22596 against 563 calls.",
-    "Apart from M\\(_{80}\\) at \\(\\rho=6\\) and LJ\\(_{75}\\), every McNemar \\(p\\) is above 0.2.",
+    "Apart from M\\(_{80}\\) at \\(\\rho=6\\) and LJ\\(_{75}\\), every raw McNemar \\(p\\) is above 0.2.",
 )
 TEMPLATE_ERA_GONE = ("c2de652d", "template-era", "template-assisted rows", "instead of 2", "instead of 12",
                      "from 2 to 12", "from 12 to 5")
@@ -2401,9 +2406,19 @@ def template_era(audit: Audit) -> None:
     audit.cell(path, "revision of every row of this code", era.TEMPLATES,
                " ".join(sorted({r["code_revision"] for r in audit.rows(path) if r["code"] == "anneal"})))
     lines = {}
+    families = {}
     for revision, block in era.compared():
+        adjusted = paired_stats_module().holm([(line["system"], line["mcnemar_p"]) for line in block])
+        families[revision[:8]] = adjusted
         for line in block:
+            audit.cell(path, f"{revision[:8]} {line['system']} Holm-adjusted p",
+                       f"{line['holm_p']:.12g}", adjusted[line["system"]])
             lines.setdefault(line["system"], line)
+    wins = {rev: sorted(name for name, p in adjusted.items() if p < 0.05) for rev, adjusted in families.items()}
+    audit.cell(path, "Holm-adjusted p below 0.05", "61fa67cf m80r6 eeec8e2c m80r6",
+               " ".join(f"{rev} {' '.join(names)}" for rev, names in sorted(wins.items())))
+    audit.record(families["eeec8e2c"]["lj75"] >= 0.05, path, "LJ75 Holm-adjusted p stays at or above 0.05",
+                 ">= 0.05", f"{families['eeec8e2c']['lj75']:.6g}")
     audit.cell(path, "clusters compared", " ".join(sorted([*TEMPLATE_ERA_HITS, "lj55", "m55r6"])),
                " ".join(sorted(lines)))
     for system, (before, now) in TEMPLATE_ERA_HITS.items():
@@ -2433,9 +2448,20 @@ def template_era(audit: Audit) -> None:
                      "absent" if said not in source else "present")
     for fragment in TEMPLATE_ERA_PROSE:
         audit.said(SI, fragment)
-    audit.said(TEX, "An earlier template-assisted revision also hits LJ\\(_{75}\\) on 12 of 12\n"
-                    "seeds, against 5 of 12 for the later template-free revision\n"
-                    "\\((p=0.016\\), interval \\(-\\)0.81 to \\(-\\)0.22).")
+    m80_raw = lines["m80r6"]["mcnemar_p"]
+    audit.said(SI, f"Against \\texttt{{c2de652d}}, the later revisions hit M\\(_{{80}}\\) at \\(\\rho=6\\) on 12 of 12 "
+                    f"seeds against 2, with a McNemar \\(p={pp(m80_raw)}\\). The Holm-adjusted \\(p\\) is "
+                    f"\\({pp(families['eeec8e2c']['m80r6'])}\\) in the block against \\texttt{{eeec8e2c}} and "
+                    f"\\({pp(families['61fa67cf']['m80r6'])}\\) in the block against \\texttt{{61fa67cf}}, and the interval "
+                    "runs from 0.46 to 0.95.")
+    audit.said(SI, f"They hit LJ\\(_{{75}}\\) on 5 of 12 against 12, with a McNemar \\(p={pp(lines['lj75']['mcnemar_p'])}\\) "
+                    f"and a Holm-adjusted \\(p={pp(families['eeec8e2c']['lj75'])}\\).")
+    audit.said(SI, "The Holm-adjusted \\(p\\) is below 0.05 for M\\(_{80}\\) at \\(\\rho=6\\) and stays above 0.05 "
+                   "for LJ\\(_{75}\\).")
+    audit.said(TEX, f"An earlier template-assisted revision also hits LJ\\(_{{75}}\\) on 12 of 12\n"
+                    f"seeds, against 5 of 12 for the later template-free revision\n"
+                    f"(McNemar \\(p={pp(lines['lj75']['mcnemar_p'])}\\), Holm-adjusted "
+                    f"\\(p={pp(families['eeec8e2c']['lj75'])}\\), interval \\(-\\)0.81 to \\(-\\)0.22).")
     audit.said(TEX, "On LJ\\(_{38}\\), both revisions hit every seed, but their median call costs\n"
                     "are 10615.5 and 127839.5 combined energy-and-gradient passes\n"
                     "\\((p=4.9\\times 10^{-4})\\).")
@@ -6040,13 +6066,18 @@ def science_claims(audit: Audit) -> None:
     audit.record(trail_on_origin, TEX, "the trail record is on origin", "present", "checked")
     audit.said(TEX, "Among comparisons that report tests, every test is two-sided and exact, so\n"
                     "no continuity correction enters.")
-    audit.said(TEX, "Hit-rate tests against one competitor form one Holm family")
+    audit.said(TEX, "Hit-rate tests of one comparison form one Holm family")
     audit.said(TEX, "only a test whose two arms share one stopping rule enters that family.")
+    audit.said(TEX, "Paired arms use the McNemar \\(p\\), and arms that take no seed use the Fisher \\(p\\).")
     audit.said(TEX, "A one-member family leaves its \\(p\\) unchanged.")
+    audit.said(TEX, "A pooled test of one block stands as its own family.")
     audit.said(TEX, "A win is a Holm-adjusted value below 0.05.")
+    audit.said(TEX, "A table prints the raw \\(p\\) and the Holm-adjusted \\(p\\) of its family.")
     audit.said(TEX, "The Supporting Information lists each record that is not printed and why.")
-    audit.said(SI, "Hit-rate tests against one competitor form one Holm family, and only a "
-                   "test whose two arms share one stopping rule enters that family.")
+    audit.said(SI, "Hit-rate tests of one comparison form one Holm family, and only a "
+                   "test whose two arms share one stopping rule enters that family")
+    audit.said(SI, "A pooled test of one block stands as its own family.")
+    audit.said(SI, "A table prints the raw \\(p\\) and the Holm-adjusted \\(p\\) of its family.")
     audit.said(SI, "An unadjusted \\(p\\) from a test outside that family is not a win.")
     audit.record("The authors reviewed the text and take responsibility for it." not in text,
                  TEX, "the acknowledgments contain no AI-declaration tail", "absent",
@@ -7557,26 +7588,6 @@ def removed_crest_arms(audit: Audit) -> None:
     audit.said(SI, "the Si\\(_{13}\\) record has no valid reference.")
 
 
-def holm(named: list[tuple[str, float]]) -> dict[str, float]:
-    """Step-down Holm adjustment. Equal raw values keep the name order."""
-    ordered = sorted(named, key=lambda item: (item[1], item[0]))
-    adjusted: dict[str, float] = {}
-    running = 0.0
-    size = len(ordered)
-    for index, (name, raw) in enumerate(ordered):
-        running = max(running, min(1.0, (size - index) * raw))
-        adjusted[name] = running
-    return adjusted
-
-
-def holm_text(value: float) -> str:
-    if value >= 0.999:
-        return "1"
-    if value >= 0.1:
-        return f"{value:.3f}"
-    return f"{value:.4f}"
-
-
 def _normalise_claim(text: str) -> str:
     """Fold TeX spacing, comments, and number markup into one readable sentence."""
     text = text.replace("\\allowbreak", "")
@@ -8025,7 +8036,8 @@ def crest_table(audit: Audit) -> None:
     for path in (TEX, SI):
         audit.said(path, "On C\\(_{10}\\) the target is the lowest energy any run reached.")
         audit.said(path, "at the stop recorded for that arm.")
-    audit.said(SI, "For a family of \\(m\\) tests, order the Fisher \\(p\\) values")
+    audit.said(SI, "For a family of \\(m\\) tests, order the \\(p\\) values of those tests")
+    audit.said(SI, "Paired arms use the McNemar \\(p\\), and arms that take no seed use the Fisher \\(p\\).")
     octamer_records(audit)
     audit.said(SI, "An aborted CREST run, which made no call, is dropped from its pair.")
     for path in (TEX, SI, COVER):

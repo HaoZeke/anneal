@@ -25,6 +25,11 @@ and the two-sided p sums every table no more probable than the one seen, with
 a relative tolerance of 1e-12 so that ties to rounding count.
 
 Z95 is the 0.975 quantile of the standard normal, so every interval is 95%.
+
+Holm's step-down adjustment orders the named raw p values of one family by
+value, then by name. The adjusted value at rank i, counting from 1, is the
+running maximum of min(1, (m-i+1) times the raw p). A family of one test
+returns that raw p.
 """
 
 from __future__ import annotations
@@ -118,6 +123,18 @@ def wilcoxon_exact(differences: list[float]) -> tuple[int, float, float]:
     return len(nonzero), t_plus, float(min(Fraction(1), Fraction(as_far, 2 ** len(doubled))))
 
 
+def holm(named: list[tuple[str, float]]) -> dict[str, float]:
+    """Step-down Holm adjustment. Equal raw values keep the name order."""
+    ordered = sorted(named, key=lambda item: (item[1], item[0]))
+    adjusted: dict[str, float] = {}
+    running = 0.0
+    size = len(ordered)
+    for index, (name, raw) in enumerate(ordered):
+        running = max(running, min(1.0, (size - index) * raw))
+        adjusted[name] = running
+    return adjusted
+
+
 def fisher_exact(hits_first: int, n_first: int, hits_second: int, n_second: int) -> float:
     """Two-sided exact p for two unpaired arms."""
     hits = hits_first + hits_second
@@ -156,6 +173,14 @@ def self_test() -> None:
         raise SystemExit(f"z {Z95}")
     if fisher_exact(12, 12, 0, 12) != math.comb(24, 12) ** -1 * 2:
         raise SystemExit("fisher")
+    adjusted = holm([("b", 0.03), ("a", 0.01), ("c", 0.04)])
+    if adjusted != {"a": 0.03, "b": 0.06, "c": 0.06}:
+        raise SystemExit(f"holm {adjusted}")
+    if holm([("only", 0.04)]) != {"only": 0.04}:
+        raise SystemExit("holm one member")
+    tied = holm([("b", 0.2), ("a", 0.2)])
+    if tied != {"a": 0.4, "b": 0.4}:
+        raise SystemExit(f"holm ties {tied}")
 
 
 if __name__ == "__main__":

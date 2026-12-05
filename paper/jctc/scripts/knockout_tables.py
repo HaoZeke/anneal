@@ -6,7 +6,8 @@ Each knockout is one switch of the search, run with and without it on the same s
 from the same starts. Its rows are copied unchanged from the record named in the
 PROVENANCE file beside them, and the blob of the copy is that of the record. The arms
 pair by seed: the paired outcome table, the exact McNemar test and the 95% interval of
-method 10 of Newcombe, all from scripts/paired_stats.py. The TIP4P table pairs this
+method 10 of Newcombe, all from scripts/paired_stats.py. Each block is one Holm
+family, and the table prints the raw McNemar p and the Holm-adjusted p. The TIP4P table pairs this
 code with GMIN by seed in the same way and adds the exact Wilcoxon test on calls and wall.
 Both arms of the template block are revisions that are ancestors of HEAD. The length-unit
 block and the move-choice block ran the tree their rows name. That tree is the submitted
@@ -94,7 +95,7 @@ NAMES = {
     "au55": "Au\\(_{55}\\)", "cu6au32": "Cu\\(_{6}\\)Au\\(_{32}\\)", "cu19au19": "Cu\\(_{19}\\)Au\\(_{19}\\)",
     "cu27au28": "Cu\\(_{27}\\)Au\\(_{28}\\)", "cu10au45": "Cu\\(_{10}\\)Au\\(_{45}\\)",
     "cu30au8": "Cu\\(_{30}\\)Au\\(_{8}\\)", "cu12au26": "Cu\\(_{12}\\)Au\\(_{26}\\)",
-    "pt12cu11": "Pt\\(_{12}\\)Cu\\(_{11}\\)", "sc126-38": "SC 12--6, \\(N=38\\)", "sc108-38": "SC 10--8, \\(N=38\\)",
+    "pt12cu11": "Pt\\(_{12}\\)Cu\\(_{11}\\)", "sc126-38": "SC 12-6, \\(N=38\\)", "sc108-38": "SC 10-8, \\(N=38\\)",
 }
 
 
@@ -240,26 +241,30 @@ def knockout_table() -> str:
         "The Supporting Information gives the provenance, drivers, switches, and row records.",
         "With and Without are the hits of the two arms, Only with and Only without the seeds that",
         "one arm alone hits.",
-        "\\(p_\\mathrm{M}\\) is the two-sided exact McNemar test on those seeds, and \\(\\Delta\\) the 95\\%",
-        "interval of Newcombe's method 10 for paired data, for the hit rate of With less that of Without.",
+        "\\(p_\\mathrm{M}\\) is the raw two-sided exact McNemar \\(p\\) on those seeds.",
+        "\\(p_\\mathrm{H}\\) is the Holm-adjusted \\(p\\) within that block, and each block is one family.",
+        "\\(\\Delta\\) is the 95\\% interval of Newcombe's method 10 for paired data, for the hit rate of With less that of Without.",
         "A budget counts one call per combined energy and gradient pass.}",
         "\\label{tab:knockouts}",
         "\\centering",
         "\\scriptsize",
-        "\\begin{tabular}{@{}lrrrrrrrc@{}}",
+        "\\setlength{\\tabcolsep}{5.5pt}",
+        "\\begin{tabular}{@{}lrrrrrrrrc@{}}",
         "\\toprule",
         "System & Budget & Seeds & With & Without & Only with & Only without & \\(p_\\mathrm{M}\\) & "
-        "\\(\\Delta\\), 95\\% \\\\",
+        "\\(p_\\mathrm{H}\\) & \\(\\Delta\\), 95\\% \\\\",
     ]
     for knockout in KNOCKOUTS:
-        lines += ["\\midrule", f"\\multicolumn{{9}}{{@{{}}l}}{{\\emph{{{knockout.title}}}}} \\\\"]
-        for system, cell in knockout_summary(knockout).items():
+        lines += ["\\midrule", f"\\multicolumn{{10}}{{@{{}}l}}{{\\emph{{{knockout.title}}}}} \\\\"]
+        summary = knockout_summary(knockout)
+        adjusted = paired_stats.holm([(system, cell["p"]) for system, cell in summary.items()])
+        for system, cell in summary.items():
             both, only_with, only_without, _ = cell["table"]
             n = cell["n"]
             lines.append(
                 f"{name(system)} & {budget(cell['budget'])} & {n} & {both + only_with}/{n} & "
                 f"{both + only_without}/{n} & {only_with} & {only_without} & {show_p(cell['p'])} & "
-                f"{show_interval(*cell['interval'])} \\\\")
+                f"{show_p(adjusted[system])} & {show_interval(*cell['interval'])} \\\\")
     lines += ["\\bottomrule", "\\end{tabular}", "\\end{table*}"]
     return "\n".join(lines)
 

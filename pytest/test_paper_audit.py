@@ -4846,7 +4846,7 @@ def test_a_missing_octamer_phrase_does_not_raise():
 def test_a_drifted_newcombe_interval_is_reported():
     audit = audit_mod.Audit()
     tex = audit.text(audit_mod.TEX)
-    old = "& 12/12 & 4/12 & 8 & 0 & \\(7.8\\times 10^{-3}\\) & 0.30 to 0.86 \\\\"
+    old = "& 12/12 & 4/12 & 8 & 0 & \\(7.8\\times 10^{-3}\\) & 0.031 & 0.30 to 0.86 \\\\"
     assert old in tex
     audit.text_cache[audit_mod.TEX] = tex.replace(old, old.replace("0.86", "0.87"))
     audit_mod.manuscript_knockouts(audit)
@@ -5468,6 +5468,27 @@ def test_agox_summary_keeps_hits_when_ratio_columns_go():
     ]
     changed = text.replace("anneal,2,6,", "anneal,3,6,", 1)
     assert audit_mod._kept_summary_fields(changed) != kept
+
+
+def test_shared_holm_step_down_uses_the_rank_multiplier():
+    adjusted = audit_mod.paired_stats_module().holm([("b", 0.03), ("a", 0.01), ("c", 0.04)])
+    assert adjusted == {"a": 0.03, "b": 0.06, "c": 0.06}
+
+
+def test_shared_holm_adjusted_values_rise_with_the_ordered_raw_values():
+    named = [("c", 0.5), ("a", 0.125), ("b", 0.25)]
+    adjusted = audit_mod.paired_stats_module().holm(named)
+    ordered = [name for name, _ in sorted(named, key=lambda item: (item[1], item[0]))]
+    values = [adjusted[name] for name in ordered]
+    assert values == [0.375, 0.5, 0.5]
+    assert values == sorted(values)
+    assert all(adjusted[name] + 1e-15 >= raw for name, raw in named)
+
+
+def test_shared_holm_caps_the_adjusted_value_at_one():
+    adjusted = audit_mod.paired_stats_module().holm([("a", 0.4), ("b", 0.5), ("c", 0.6)])
+    assert adjusted == {"a": 1.0, "b": 1.0, "c": 1.0}
+    assert all(value <= 1.0 for value in adjusted.values())
 
 
 def test_a_main_text_equation_without_its_name_is_reported():

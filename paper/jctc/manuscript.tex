@@ -497,10 +497,14 @@ Within a cluster every arm has the same numeric call ceiling and wall cap.
 A run that reaches the wall cap stops at that cap.
 Among comparisons that report tests, every test is two-sided and exact, so
 no continuity correction enters.
-Hit-rate tests against one competitor form one Holm family~\cite{holm1979},
+Hit-rate tests of one comparison form one Holm family~\cite{holm1979},
 and only a test whose two arms share one stopping rule enters that family.
+Paired arms use the McNemar \(p\), and arms that take no seed use the
+Fisher \(p\).
 A one-member family leaves its \(p\) unchanged.
+A pooled test of one block stands as its own family.
 A win is a Holm-adjusted value below 0.05.
+A table prints the raw \(p\) and the Holm-adjusted \(p\) of its family.
 The Supporting Information lists each record that is not printed and why.
 With fewer than six discordant seeds the exact McNemar test cannot fall below
 0.05, so at 12 seeds the test reports a difference only when at least six seeds are discordant, and the
@@ -548,37 +552,39 @@ the uniform draw of equation~\ref{eq:uniform}.
 The Supporting Information gives the provenance, drivers, switches, and row records.
 With and Without are the hits of the two arms, Only with and Only without the seeds that
 one arm alone hits.
-\(p_\mathrm{M}\) is the two-sided exact McNemar test on those seeds, and \(\Delta\) the 95\%
-interval of Newcombe's method 10 for paired data, for the hit rate of With less that of Without.
+\(p_\mathrm{M}\) is the raw two-sided exact McNemar \(p\) on those seeds.
+\(p_\mathrm{H}\) is the Holm-adjusted \(p\) within that block, and each block is one family.
+\(\Delta\) is the 95\% interval of Newcombe's method 10 for paired data, for the hit rate of With less that of Without.
 A budget counts one call per combined energy and gradient pass.}
 \label{tab:knockouts}
 \centering
 \scriptsize
-\begin{tabular}{@{}lrrrrrrrc@{}}
+\setlength{\tabcolsep}{5.5pt}
+\begin{tabular}{@{}lrrrrrrrrc@{}}
 \toprule
-System & Budget & Seeds & With & Without & Only with & Only without & \(p_\mathrm{M}\) & \(\Delta\), 95\% \\
+System & Budget & Seeds & With & Without & Only with & Only without & \(p_\mathrm{M}\) & \(p_\mathrm{H}\) & \(\Delta\), 95\% \\
 \midrule
-\multicolumn{9}{@{}l}{\emph{Former structure templates against the template-free child}} \\
-M\(_{38}\), \(\rho=6\) & \(4\times 10^{5}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & \(-\)0.24 to 0.24 \\
-M\(_{38}\), \(\rho=14\) & \(4\times 10^{5}\) & 12 & 12/12 & 4/12 & 8 & 0 & \(7.8\times 10^{-3}\) & 0.30 to 0.86 \\
-SC 12--6, \(N=38\) & \(4\times 10^{5}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & \(-\)0.24 to 0.24 \\
-SC 10--8, \(N=38\) & \(4\times 10^{5}\) & 12 & 12/12 & 7/12 & 5 & 0 & 0.0625 & 0.09 to 0.68 \\
+\multicolumn{10}{@{}l}{\emph{Former structure templates against the template-free child}} \\
+M\(_{38}\), \(\rho=6\) & \(4\times 10^{5}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & 1 & \(-\)0.24 to 0.24 \\
+M\(_{38}\), \(\rho=14\) & \(4\times 10^{5}\) & 12 & 12/12 & 4/12 & 8 & 0 & \(7.8\times 10^{-3}\) & 0.031 & 0.30 to 0.86 \\
+SC 12-6, \(N=38\) & \(4\times 10^{5}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & 1 & \(-\)0.24 to 0.24 \\
+SC 10-8, \(N=38\) & \(4\times 10^{5}\) & 12 & 12/12 & 7/12 & 5 & 0 & 0.0625 & 0.1875 & 0.09 to 0.68 \\
 \midrule
-\multicolumn{9}{@{}l}{\emph{Length unit, the Lennard-Jones diameter against the Morse minimum}} \\
-M\(_{55}\), \(\rho=6\) & \(1\times 10^{6}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & \(-\)0.24 to 0.24 \\
-M\(_{55}\), \(\rho=14\) & \(1\times 10^{6}\) & 12 & 9/12 & 7/12 & 4 & 2 & 0.6875 & \(-\)0.21 to 0.49 \\
-M\(_{80}\), \(\rho=6\) & \(4\times 10^{6}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & \(-\)0.24 to 0.24 \\
-M\(_{80}\), \(\rho=14\) & \(4\times 10^{6}\) & 12 & 7/12 & 4/12 & 6 & 3 & 0.51 & \(-\)0.21 to 0.61 \\
+\multicolumn{10}{@{}l}{\emph{Length unit, the Lennard-Jones diameter against the Morse minimum}} \\
+M\(_{55}\), \(\rho=6\) & \(1\times 10^{6}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & 1 & \(-\)0.24 to 0.24 \\
+M\(_{55}\), \(\rho=14\) & \(1\times 10^{6}\) & 12 & 9/12 & 7/12 & 4 & 2 & 0.6875 & 1 & \(-\)0.21 to 0.49 \\
+M\(_{80}\), \(\rho=6\) & \(4\times 10^{6}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & 1 & \(-\)0.24 to 0.24 \\
+M\(_{80}\), \(\rho=14\) & \(4\times 10^{6}\) & 12 & 7/12 & 4/12 & 6 & 3 & 0.51 & 1 & \(-\)0.21 to 0.61 \\
 \midrule
-\multicolumn{9}{@{}l}{\emph{Choice among the moves, equation~\ref{eq:thompson} against equation~\ref{eq:uniform}}} \\
-LJ\(_{38}\) & \(4\times 10^{5}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & \(-\)0.24 to 0.24 \\
-LJ\(_{55}\) & \(1\times 10^{6}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & \(-\)0.24 to 0.24 \\
-LJ\(_{75}\) & \(4\times 10^{6}\) & 12 & 5/12 & 6/12 & 3 & 4 & 1 & \(-\)0.44 to 0.31 \\
-Au\(_{55}\) & \(1\times 10^{6}\) & 12 & 4/12 & 5/12 & 2 & 3 & 1 & \(-\)0.41 to 0.27 \\
-M\(_{55}\), \(\rho=6\) & \(1\times 10^{6}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & \(-\)0.24 to 0.24 \\
-M\(_{55}\), \(\rho=14\) & \(1\times 10^{6}\) & 12 & 9/12 & 8/12 & 4 & 3 & 1 & \(-\)0.32 to 0.46 \\
-M\(_{80}\), \(\rho=6\) & \(4\times 10^{6}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & \(-\)0.24 to 0.24 \\
-M\(_{80}\), \(\rho=14\) & \(4\times 10^{6}\) & 12 & 7/12 & 8/12 & 3 & 4 & 1 & \(-\)0.45 to 0.31 \\
+\multicolumn{10}{@{}l}{\emph{Choice among the moves, equation~\ref{eq:thompson} against equation~\ref{eq:uniform}}} \\
+LJ\(_{38}\) & \(4\times 10^{5}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & 1 & \(-\)0.24 to 0.24 \\
+LJ\(_{55}\) & \(1\times 10^{6}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & 1 & \(-\)0.24 to 0.24 \\
+LJ\(_{75}\) & \(4\times 10^{6}\) & 12 & 5/12 & 6/12 & 3 & 4 & 1 & 1 & \(-\)0.44 to 0.31 \\
+Au\(_{55}\) & \(1\times 10^{6}\) & 12 & 4/12 & 5/12 & 2 & 3 & 1 & 1 & \(-\)0.41 to 0.27 \\
+M\(_{55}\), \(\rho=6\) & \(1\times 10^{6}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & 1 & \(-\)0.24 to 0.24 \\
+M\(_{55}\), \(\rho=14\) & \(1\times 10^{6}\) & 12 & 9/12 & 8/12 & 4 & 3 & 1 & 1 & \(-\)0.32 to 0.46 \\
+M\(_{80}\), \(\rho=6\) & \(4\times 10^{6}\) & 12 & 12/12 & 12/12 & 0 & 0 & 1 & 1 & \(-\)0.24 to 0.24 \\
+M\(_{80}\), \(\rho=14\) & \(4\times 10^{6}\) & 12 & 7/12 & 8/12 & 3 & 4 & 1 & 1 & \(-\)0.45 to 0.31 \\
 \bottomrule
 \end{tabular}
 \end{table*}
@@ -588,14 +594,14 @@ M\(_{80}\), \(\rho=14\) & \(4\times 10^{6}\) & 12 & 7/12 & 8/12 & 3 & 4 & 1 & \(
 With the structure templates against their template-free child, the
 hits on
 M\(_{38}\) at \(\rho=14\) fall from 12 to 4 of 12
-(\(p=7.8\times 10^{-3}\), interval 0.30 to 0.86), and on the Sutton--Chen
-10--8 cluster of 38 atoms from 12 to 7 of 12 (\(p=0.0625\)).
+(McNemar \(p=7.8\times 10^{-3}\), Holm-adjusted \(p=0.031\), interval 0.30 to 0.86), and on the Sutton--Chen
+10--8 cluster of 38 atoms from 12 to 7 of 12 (McNemar \(p=0.0625\), Holm-adjusted \(p=0.1875\)).
 Both revisions hit M\(_{38}\) at \(\rho=6\) and the Sutton--Chen 12--6
 cluster of 38 atoms on every seed.
 
 An earlier template-assisted revision also hits LJ\(_{75}\) on 12 of 12
 seeds, against 5 of 12 for the later template-free revision
-\((p=0.016\), interval \(-\)0.81 to \(-\)0.22).
+(McNemar \(p=0.016\), Holm-adjusted \(p=0.125\), interval \(-\)0.81 to \(-\)0.22).
 On LJ\(_{38}\), both revisions hit every seed, but their median call costs
 are 10615.5 and 127839.5 combined energy-and-gradient passes
 \((p=4.9\times 10^{-4})\).
@@ -604,18 +610,18 @@ The complete panel is in the Supporting Information.
 
 \subsection{No detected effect from two adaptations}
 At twelve seeds, neither rescaling the preset lengths nor replacing adaptive
-move choice by a uniform draw produces a detectable hit-rate change in the
+move choice by a uniform draw produces a Holm-adjusted value below 0.05 in the
 tested panels.
 Rescaling the preset lengths to the Morse pair minimum changes the hits on no
-cluster at \(p<0.05\).
+cluster at \(p<0.05\) under the Holm adjustment.
 Both arms hit M\(_{55}\) and M\(_{80}\) at \(\rho=6\) on every seed.
 At \(\rho=14\) the preset in the Lennard-Jones diameter hits M\(_{55}\) on 9
-of 12 seeds against 7 (\(p=0.6875\)) and M\(_{80}\) on 7 against 4
-(\(p=0.51\)), and pooled over the four clusters it hits 40 of 48 against 35
+of 12 seeds against 7 (McNemar \(p=0.6875\)) and M\(_{80}\) on 7 against 4
+(McNemar \(p=0.51\)), and pooled over the four clusters it hits 40 of 48 against 35
 (pooled McNemar \(p=0.30\), interval \(-\)0.06 to 0.26).
 
 Drawing each move from equation~\ref{eq:uniform} changes the hits on no
-cluster at \(p<0.05\), with a McNemar \(p\) of 1 on each of the eight.
+cluster at \(p<0.05\) under the Holm adjustment, with a McNemar \(p\) of 1 on each of the eight.
 Pooled over the eight clusters, the preset hits 73 of 96 seeds and the uniform
 draw 75 (pooled McNemar \(p=0.85\), interval \(-\)0.13 to 0.09).
 
