@@ -1132,6 +1132,83 @@ def test_a_gmin_row_without_a_machine_is_reported():
     assert [(r[1], r[2]) for r in audit.drifts()] == [(path, "every GMIN row names its machine")]
 
 
+def test_a_radius_study_hit_count_is_checked_against_summary_radius():
+    audit = audit_mod.Audit()
+    si = audit.text(audit_mod.SI)
+    old = "container records 1 of 6 hits and the enlarged container records 0 of 6"
+    assert si.count(old) == 1
+    audit.text_cache[audit_mod.SI] = si.replace(old, old.replace("1 of 6", "2 of 6", 1), 1)
+    audit_mod.manuscript_knockouts(audit)
+    hits = [(r[1], r[2], r[3], r[4]) for r in audit.drifts() if r[2] == "hits"]
+    assert hits == [("paper/jctc/si.tex tip4p15 gmin-control", "hits", "2 of 6", "1 of 6")]
+
+
+def _radius_hits(audit):
+    return [(r[1], r[2], r[3], r[4]) for r in audit.drifts() if r[2] == "hits"]
+
+
+def test_a_missing_radius_container_clause_is_reported():
+    audit = audit_mod.Audit()
+    si = audit.text(audit_mod.SI)
+    clause = " and the enlarged container records 0 of 6"
+    assert si.count(clause) == 1
+    audit.text_cache[audit_mod.SI] = si.replace(clause, "", 1)
+    audit_mod.radius_study_hits(audit)
+    assert _radius_hits(audit) == [
+        ("paper/jctc/si.tex tip4p15 gmin-radius", "hits", "absent", "0 of 6"),
+    ]
+
+
+def test_a_reworded_radius_sentence_drops_its_rows():
+    audit = audit_mod.Audit()
+    si = audit.text(audit_mod.SI)
+    old = (
+        "At 15 molecules the default\n"
+        "container records 1 of 6 hits and the enlarged container records 0 of 6,\n"
+        "and at 20 molecules both record 0 of 6 hits."
+    )
+    assert si.count(old) == 1
+    audit.text_cache[audit_mod.SI] = si.replace(
+        old,
+        "At 15 molecules the default\n"
+        "container records one hit and the enlarged container records none,\n"
+        "and at 20 molecules both record none.",
+        1,
+    )
+    audit_mod.radius_study_hits(audit)
+    assert _radius_hits(audit) == [
+        ("paper/jctc/si.tex tip4p15 gmin-control", "hits", "absent", "1 of 6"),
+        ("paper/jctc/si.tex tip4p15 gmin-radius", "hits", "absent", "0 of 6"),
+        ("paper/jctc/si.tex tip4p20 gmin-control", "hits", "absent", "0 of 6"),
+        ("paper/jctc/si.tex tip4p20 gmin-radius", "hits", "absent", "0 of 6"),
+    ]
+
+
+def test_an_unattributed_radius_count_is_reported():
+    audit = audit_mod.Audit()
+    si = audit.text(audit_mod.SI)
+    old = "(H\\(_2\\)O)\\(_8\\) hits from 1 of 6 to 6 of 6"
+    assert si.count(old) == 1
+    audit.text_cache[audit_mod.SI] = si.replace(
+        old, "eight waters hits from 9 of 6 to 8 of 6 " + old, 1,
+    )
+    audit_mod.radius_study_hits(audit)
+    assert _radius_hits(audit) == []
+    assert [r[3] for r in audit.drifts() if r[2] == "unattributed"] == ["9 of 6", "8 of 6"]
+
+
+def test_a_duplicate_radius_summary_row_is_reported():
+    audit = audit_mod.Audit()
+    text = audit.text(audit_mod.RADIUS_SUMMARY)
+    line = next(row for row in text.splitlines() if row.startswith("tip4p15,gmin-control,"))
+    assert text.splitlines().count(line) == 1
+    audit.text_cache[audit_mod.RADIUS_SUMMARY] = text.rstrip("\n") + "\n" + line + "\n"
+    audit_mod.radius_study_hits(audit)
+    assert _radius_hits(audit) == [
+        ("bench/tip4p-h2h/summary-radius.csv tip4p15 gmin-control", "hits", "duplicated", "2 rows"),
+    ]
+
+
 def test_a_tip4p_gmin_row_of_another_source_is_reported():
     audit = audit_mod.Audit()
     path = "paper/jctc/data/tip4p_gmin/rows.csv"
