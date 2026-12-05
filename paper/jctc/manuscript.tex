@@ -42,8 +42,8 @@ Indian Institute of Technology Kanpur, Kanpur, India}
 \begin{abstract}
 We present a template-free basin-hopping search that uses one recommended
 preset for atomic clusters and one for rigid water.
-One step draws a move, quenches the proposal, applies the acceptance
-rule, and records the depth of that quench in the move weights.
+One step draws a move, quenches the proposal, and applies the acceptance
+rule. The atomic preset records the depth of that quench in the move weights.
 The template-free predecessor reaches the minimum on 5 of 12 seeds at LJ\(_{75}\)
 and on 7 of 12 seeds at LJ\(_{98}\).
 The presets reach the minimum on 9 of 12 seeds at M\(_{55}\) with \(\rho=14\).
@@ -101,15 +101,20 @@ detectable effect at 12 seeds.
 \section{The search}
 \label{sec:search}
 A chain stores a minimum \(x\) with energy \(E(x)\).
-One step draws a move, quenches the proposal, and applies the acceptance
-rule of Section~\ref{sec:accept}.
+One step draws a move and quenches the proposal.
+The atomic preset applies the acceptance rule of Section~\ref{sec:accept}.
 The search uses no structure templates.
-The reported runs are single chains, and every constant below is that of the
-preset in the reduced units of the Lennard-Jones pair, its diameter and its
-well depth.
-The preset is \texttt{Config::recommended} for atomic clusters and
-\texttt{Config::recommended\_tip4p} for rigid TIP4P water, at the revision
-that each table names; no table reports \texttt{Config::default}.
+The reported runs are single chains.
+Each table names its revision and its preset, \texttt{Config::recommended}
+for atomic clusters or \texttt{Config::recommended\_tip4p} for rigid TIP4P
+water; no table reports \texttt{Config::default}.
+\texttt{Config::recommended\_tip4p} uses energies in kJ/mol.
+It accepts a quenched rigid proposal by raw-energy Metropolis on
+\(E(y)-E(x)\) at \(T = 2.0\) kJ/mol.
+The merge radius is \(0.6\) on the descriptor distance.
+Depth reward, stall tabu, the return screen, and the Bayes screen are off.
+The move weight is the binary improved reward, paid when the quench lowers
+the incumbent.
 The Supporting Information names the revision, driver, host, and record of
 every row.
 Every comparison against another code follows the removal of the structure
@@ -125,7 +130,7 @@ See Figure~\ref{fig:algorithm} and Figure~\ref{fig:moves}.
 \begin{figure}
 \centering
 \includegraphics[width=\linewidth]{algorithm_stack.pdf}
-\caption{One hop.
+\caption{One hop of the atomic preset.
 The arm is drawn from equation~\ref{eq:thompson}, the proposal is
 quenched, and equation~\ref{eq:metropolis} runs at \(T=0.8\).
 The depth in equation~\ref{eq:depth} updates the arm that played.
@@ -147,6 +152,8 @@ equation~\ref{eq:metropolis}.}
 
 \subsection{Moves}
 \label{sec:moves}
+The atomic preset \texttt{Config::recommended} states these moves in the
+reduced units of the Lennard-Jones pair, its diameter and its well depth.
 The library has one displacement move and four that rearrange the shell or
 the lattice.
 
@@ -226,8 +233,8 @@ The alternate quench surface penalizes extended clusters in the spirit of
 Doye's compression, so compact funnels receive proposals without imposing a
 structure template \cite{doye2000}.
 
-After quenching, the depth of the quench updates the weight of the move that played.
-The well-tempered bias makes repeated descriptor regions progressively less
+On the atomic preset, the depth of the quench updates the weight of the move that played.
+There the well-tempered bias makes repeated descriptor regions progressively less
 attractive, while tabu rejects a return to a basin the chain has repeatedly
 failed to leave.
 When progress stops, the climb and trail arms attempt different exits from
@@ -242,9 +249,9 @@ The evidence below reports the components with paired on/off records.
 Many global minima of clusters are symmetric \cite{wales1997}, and
 Oakley, Johnston, and Wales proposed symmetric structures inside basin
 hopping \cite{oakley2013}.
-The preset proposes symmetry in three ways.
+The atomic preset proposes symmetry in three ways.
 A symmetrization move looks for axes of order \(2, 3, 4, 5,\) and \(6\)
-inside a pair cutoff of \(2.5\), projects the cluster onto the group
+inside a pair cutoff of \(2.5\), in reduced units, projects the cluster onto the group
 those axes generate, and quenches the image.
 Equation~\sieqref{eq:symmetrize} defines the projection.
 If the projection leaves the coordinates unchanged, the move falls back
@@ -266,7 +273,7 @@ A call plateau is due when
 S - S_{\star} \ge 5000.
 \label{eq:plateau}
 \end{equation}
-On that plateau the chain takes one climb, of amplitude \(0.25\) in reduced
+On that plateau the atomic preset takes one climb, of amplitude \(0.25\) in reduced
 units, and continues from the quenched result; it does not draw a new random
 cluster.
 
@@ -282,16 +289,16 @@ Section~\ref{sec:symmetry} is quenched and kept when its energy is lower than
 the energy the chain is standing on.
 The branch is withheld only for a calculation with an active region or
 frozen atoms.
-The preset enables two responses to a stuck chain.
-One is a climb of amplitude \(0.25\).
+The atomic preset enables two responses to a stuck chain.
+One is a climb of amplitude \(0.25\) in reduced units.
 The other starts at the recorded basin entry, continues outward along the
 direction from the current minimum to that entry with a random displacement
-of amplitude \(0.25\), and quenches.
+of amplitude \(0.25\) in reduced units, and quenches.
 A depth-rewarded Thompson draw chooses between the climb and this trail
 response, and the quenched result becomes the chain state at any energy.
 When no basin entry is recorded, a trail draw leaves the chain where it is;
 the climb is a separate choice of the same draw, not a fallback.
-Tabu stores the descriptors of up to eight basins the chain has failed
+Tabu on that preset stores the descriptors of up to eight basins the chain has failed
 to leave.
 
 In the revisions with the structure priors on, lattice growth on a plateau is
@@ -310,7 +317,7 @@ At 98 atoms and above, the eighth idle leave is the last wait, and the next
 leave proposes the crossing growth again, including the pentagonal order, and
 \(m\) returns to \(0\).
 While equation~\ref{eq:hold} holds, the proposal is a displacement of every
-coordinate by an independent draw from \((-0.38,0.38)\).
+coordinate by an independent draw from \((-0.38,0.38)\) in reduced units.
 
 A rigid walker, such as a TIP4P chain, uses a different stall.
 Let \(h\) be the hop count and \(h_{\star}\) the hop of the last new
@@ -333,7 +340,7 @@ vacant contact, unless a new lowest minimum comes first.
 
 \subsection{Basin bias, tabu, and screens}
 \label{sec:accept}
-The preset remembers basins, as regions of a descriptor space
+The atomic preset remembers basins, as regions of a descriptor space
 (equation~\sieqref{eq:descriptor}).
 Let \(y\) be the quenched proposal and let \(V\) be any basin bias that
 has been deposited.
@@ -342,7 +349,7 @@ The rise that the acceptance test sees is
 \Delta = \bigl(E(y)+V(y)\bigr) - \bigl(E(x)+V(x)\bigr).
 \label{eq:delta}
 \end{equation}
-With \(T=0.8\) in reduced units the chain accepts \(y\) when
+With \(T=0.8\) in reduced units the atomic preset accepts \(y\) when
 \begin{equation}
 \Delta < 0
 \quad\text{or}\quad
@@ -362,11 +369,11 @@ Both act on regions of the descriptor space around the minima the quench
 reaches, and two structures whose distance multisets nearly coincide share a
 region (Section~\siref{sec:definitions}).
 
-Two checks can withhold the full quench.
+Two checks of the atomic preset can withhold the full quench.
 A proposal whose descriptor distance from \(x\) is below the merge
 radius \(0.7\) is treated as a return to the occupied basin, and the
 partial relaxation is what enters equation~\ref{eq:metropolis}.
-For every other proposal, the preset uses the Bayesian screen of
+For every other proposal, the atomic preset uses the Bayesian screen of
 equation~\sieqref{eq:bayes-screen}.
 A linear model learns the fully quenched energy from the partial energy,
 the descriptor displacement, and their product.
@@ -382,7 +389,7 @@ equation~\ref{eq:metropolis}; neither check redraws the cluster.
 
 \subsection{Choosing among the moves}
 \label{sec:posterior}
-Each move \(k\) carries a normal-gamma posterior on the depth it reaches.
+On the atomic preset, each move \(k\) carries a normal-gamma posterior on the depth it reaches.
 \cite{thompson1933}
 The depth that updates the posterior is the drop from the best energy
 the chain has stored to the energy of the quench just finished,
