@@ -5480,3 +5480,167 @@ def test_a_main_text_equation_without_its_name_is_reported():
               if label == "a manuscript equation reference names the main text"]
     assert drifts
     assert all(where.startswith("paper/jctc/si.tex:") for where in drifts)
+
+
+def _prose_after_swap(path, current, previous):
+    """Drifts printed_definitions reports after one corrected sentence is put back."""
+    audit = audit_mod.Audit()
+    text = audit.text(path)
+    assert current in text
+    assert previous not in text
+    audit.text_cache[path] = text.replace(current, previous, 1)
+    audit_mod.printed_definitions(audit)
+    return [shown for _, _, label, shown, _ in audit.drifts() if label == "prose"]
+
+
+def test_printed_symmetrisation_sentences_match_the_operators():
+    audit = audit_mod.Audit()
+    audit_mod.printed_definitions(audit)
+    assert not audit.drifts(), "\n".join(
+        f"{where} {label} {shown}" for _, where, label, shown, _ in audit.drifts())
+
+
+def test_the_old_library_blend_sentence_is_reported():
+    current = (
+        "one order from\n"
+        "\\(2, 3, 4, 5,\\) and \\(6\\), and pulls each atom toward the nearest image\n"
+        "of that rotation by the blend weight \\(0.3+0.4U\\)"
+    )
+    previous = (
+        "axes of order \\(2, 3, 4, 5,\\) and \\(6\\)\n"
+        "inside a pair cutoff of \\(2.5\\), projects the cluster onto the group\n"
+        "those axes generate, and quenches the image"
+    )
+    drifts = _prose_after_swap(audit_mod.TEX, current, previous)
+    assert any("blend weight \\(0.3+0.4U\\)" in shown for shown in drifts)
+
+
+def test_the_old_pair_cutoff_sentence_is_reported():
+    current = "when the image lies inside a pair cutoff of \\(2.5\\)"
+    previous = "inside a pair cutoff of \\(2.5\\), projects the cluster onto the group"
+    drifts = _prose_after_swap(audit_mod.TEX, current, previous)
+    assert any("when the image lies inside a pair cutoff of \\(2.5\\)" in shown for shown in drifts)
+
+
+def test_the_old_stall_projection_sentence_is_reported():
+    current = (
+        "axes of order\n"
+        "\\(2, 3, 4, 5,\\) and \\(6\\), projects onto the group those axes generate\n"
+        "at merge radius \\(0.7\\), quenches that image, and keeps it only when\n"
+        "the energy falls."
+    )
+    previous = (
+        "the symmetry projection of\n"
+        "Section~\\ref{sec:symmetry} is quenched and kept when its energy is lower than\n"
+        "the energy the chain is standing on."
+    )
+    drifts = _prose_after_swap(audit_mod.TEX, current, previous)
+    assert any("merge radius \\(0.7\\)" in shown for shown in drifts)
+
+
+def test_the_old_continuous_symmetry_sentence_is_reported():
+    current = "is attempted on every tenth quench\nindex, and only while a new lowest minimum is waiting."
+    previous = "runs every ten quenches."
+    drifts = _prose_after_swap(audit_mod.TEX, current, previous)
+    assert any("every tenth quench index" in shown for shown in drifts)
+
+
+def test_the_old_si_continuous_symmetry_sentence_is_reported():
+    current = (
+        "It is attempted on every tenth quench index, and only while a new lowest\n"
+        "minimum is waiting."
+    )
+    previous = "It runs every ten quenches."
+    drifts = _prose_after_swap(audit_mod.SI, current, previous)
+    assert any("every tenth quench index" in shown for shown in drifts)
+
+
+def test_the_old_symmetrisation_order_sentence_is_reported():
+    current = "\\(m\\in\\{2,\\ldots,6\\}\\) be a drawn order"
+    previous = "\\(m\\in\\{2,\\ldots,6\\}\\), and let \\(R\\) turn by \\(2\\pi/m\\) about \\(a\\)."
+    drifts = _prose_after_swap(audit_mod.SI, current, previous)
+    assert any("be a drawn order" in shown for shown in drifts)
+
+
+def test_the_old_symmetrisation_blend_equation_is_reported():
+    current = "\\alpha = 0.3+0.4U"
+    previous = "\\bar u_i = \\frac1m\\sum_{l=0}^{m-1} R^{-l}\\,(x_{i_l}-c),"
+    drifts = _prose_after_swap(audit_mod.SI, current, previous)
+    assert any("0.3+0.4U" in shown for shown in drifts)
+
+
+def test_the_old_symmetrisation_cutoff_equation_is_reported():
+    current = "\\lVert v_i-w_i\\rVert < 2.5"
+    previous = "every such nearest distance is at most\n\\(2.5\\)"
+    drifts = _prose_after_swap(audit_mod.SI, current, previous)
+    assert any("v_i-w_i" in shown for shown in drifts)
+
+
+def test_the_old_lattice_draw_sentence_is_reported():
+    current = (
+        "fewer than 12 neighbors within the bond cutoff.\n"
+        "The move weighs the four highest-energy atoms of \\(M\\) and keeps the eight\n"
+        "smallest unrelaxed rises"
+    )
+    previous = (
+        "fewer than 12 neighbors within the bond cutoff, and\n"
+        "let \\(\\Delta_{is}\\) be the unrelaxed energy rise of moving \\(i\\in M\\) to\n"
+        "\\(s\\in\\mathcal{S}(x)\\).\n"
+        "The move draws one of the offers"
+    )
+    drifts = _prose_after_swap(audit_mod.SI, current, previous)
+    assert any("four highest-energy" in shown for shown in drifts)
+    assert any("eight smallest" in shown for shown in drifts)
+
+
+def test_the_old_trail_displacement_sentence_is_reported():
+    current = (
+        "adds \\(0.125\\) times the\n"
+        "outward unit vector from the current minimum to that entry, plus an\n"
+        "independent draw from \\(U(-0.125,0.125)\\)"
+    )
+    previous = (
+        "continues outward along the\n"
+        "direction from the current minimum to that entry with a random displacement\n"
+        "of amplitude \\(0.25\\)"
+    )
+    drifts = _prose_after_swap(audit_mod.TEX, current, previous)
+    assert any("0.125" in shown for shown in drifts)
+
+
+def _source_drifts_after_edit(path, current, edited):
+    """Drift labels printed_definitions reports after one source line is edited."""
+    audit = audit_mod.Audit()
+    text = audit.text(path)
+    assert text.count(current) == 1
+    audit.text_cache[path] = text.replace(current, edited, 1)
+    audit_mod.printed_definitions(audit)
+    return [label for _, _, label, _, _ in audit.drifts()]
+
+
+def test_a_changed_trail_coefficient_is_reported():
+    current = "*value += cfg.escape_amplitude * (0.5 * along + rng.random::<f64>() - 0.5);"
+    edited = "*value += cfg.escape_amplitude * (0.75 * along + rng.random::<f64>() - 0.5);"
+    labels = _source_drifts_after_edit("src/methods/cluster_hopping.rs", current, edited)
+    assert "prose" in labels
+
+
+def test_a_changed_stall_order_list_is_reported():
+    current = "for order in [2usize, 3, 4, 5, 6] {"
+    edited = "for order in [2usize, 3, 4, 5] {"
+    labels = _source_drifts_after_edit("src/methods/cluster_hopping.rs", current, edited)
+    assert "prose" in labels
+
+
+def test_a_stall_symmetrisation_kept_at_any_energy_is_reported():
+    current = "if es < e && quench_is_sane(cfg, es, xs.view()) {"
+    edited = "if quench_is_sane(cfg, es, xs.view()) {"
+    labels = _source_drifts_after_edit("src/methods/cluster_hopping.rs", current, edited)
+    assert "the stall symmetrisation is kept only when its quench is lower" in labels
+
+
+def test_an_ungated_continuous_symmetry_projection_is_reported():
+    current = "if !new_incumbent {"
+    edited = "if false {"
+    labels = _source_drifts_after_edit("src/methods/cluster_hopping.rs", current, edited)
+    assert "the continuous-symmetry projection waits for its quench index and a new lowest" in labels

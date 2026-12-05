@@ -6141,7 +6141,7 @@ def printed_definitions(audit: Audit) -> None:
     audit.said(TEX, f"at the reduced temperature\n\\({temperature:g}\\).")
     cutoff = literal(preset, "NEIGHBOUR_CUTOFF")
     audit.said(TEX, f"separation is below \\({cutoff:g}\\).")
-    audit.said(TEX, f"cutoff of \\({literal(preset, 'SYMMETRISE_CUTOFF'):g}\\),")
+    audit.said(TEX, f"when the image lies inside a pair cutoff of \\({literal(preset, 'SYMMETRISE_CUTOFF'):g}\\)")
     radius = literal(preset, "MERGE_RADIUS")
     audit.said(TEX, f"radius \\({radius:g}\\) is treated as a return")
     audit.said(SI, f"radius \\(\\rho_m={radius:g}\\).")
@@ -6150,6 +6150,19 @@ def printed_definitions(audit: Audit) -> None:
     height = literal(preset, "BIAS_HEIGHT")
     audit.said(TEX, f"of amplitude \\({height:g}\\)")
     audit.said(SI, f"w_0 = {height:g}")
+    escape = literal(preset, "ESCAPE_AMPLITUDE")
+    trail = re.search(r"\*value \+= cfg\.escape_amplitude \* \(([0-9.]+) \* along "
+                      r"\+ rng\.random::<f64>\(\) - ([0-9.]+)\);", hop)
+    centred = trail is not None and float(trail.group(2)) == 0.5
+    audit.record(centred, "src/methods/cluster_hopping.rs",
+                 "the trail adds a scaled outward unit vector and a centred uniform draw",
+                 "0.5 * along + U - 0.5", trail.group(0) if trail else "absent")
+    if centred:
+        outward = escape * float(trail.group(1))
+        half = escape * float(trail.group(2))
+        audit.said(TEX, f"adds \\({outward:g}\\) times the outward unit vector from the current "
+                        f"minimum to that entry, plus an independent draw from "
+                        f"\\(U(-{half:g},{half:g})\\)")
     shell = re.search(r"shell \* \(([0-9.]+) \+ ([0-9.]+) \* rng", kernel)
     audit.record(shell is not None, "src/movekernel.rs", "the shell radius is two literals",
                  "0.85 + 0.20", shell.group(0) if shell else "absent")
@@ -6178,9 +6191,19 @@ def printed_definitions(audit: Audit) -> None:
     if matched(tabu, "src/methods/cluster_hopping/config.rs", "tabu_capacity is printed"):
         audit.said(TEX, f"up to {NUMBER_WORDS[int(tabu.group(1))]} basins")
         audit.said(TEX, f"m < {tabu.group(1)}")
-    interval = re.search(r"interval: (\d+)", config)
-    if matched(interval, "src/methods/cluster_hopping/config.rs", "the bias interval is printed"):
-        audit.said(TEX, f"runs every {NUMBER_WORDS[int(interval.group(1))]} quenches.")
+    interval = re.search(r"cfg\.continuous_symmetry = ContinuousSymmetry::Measure \{ interval: (\d+) \};", config)
+    gated = ("quench_index.is_multiple_of(interval)" in hop
+             and "if !new_incumbent {" in hop and "new_incumbent = false;" in hop)
+    audit.record(gated, "src/methods/cluster_hopping.rs",
+                 "the continuous-symmetry projection waits for its quench index and a new lowest",
+                 "gated", "gated" if gated else "ungated")
+    if matched(interval, "src/methods/cluster_hopping/config.rs",
+               "the continuous-symmetry interval is printed") and gated:
+        count = int(interval.group(1))
+        ordinal = "tenth" if count == 10 else str(count)
+        gate = f"every {ordinal} quench index, and only while a new lowest minimum is waiting"
+        audit.said(TEX, gate)
+        audit.said(SI, gate)
     gamma = re.search(r"bias_gamma: ([0-9.]+),", config)
     if matched(gamma, "src/methods/cluster_hopping/config.rs", "bias_gamma is printed"):
         audit.said(SI, f"\\gamma = {float(gamma.group(1)):g}")
@@ -6247,16 +6270,43 @@ def printed_definitions(audit: Audit) -> None:
     margin = literal(preset, "SCREEN_MARGIN")
     audit.said(SI, f"\\Delta_s={margin:g}")
     orders = re.search(r"orders: vec!\[([0-9, ]+)\]", moves)
+    blend = re.search(r"let blend = ([0-9.]+) \+ ([0-9.]+) \* rng\.random::<f64>\(\);", kernel)
+    audit.record(blend is not None, "src/movekernel.rs", "the symmetrisation blend weight is two literals",
+                 "0.3 + 0.4", blend.group(0) if blend else "absent")
     if matched(orders, "src/methods/cluster_hopping/moves.rs", "the move orders are printed"):
         listed = ", ".join(part.strip() for part in orders.group(1).split(",") if part.strip())
         head, last = listed.rsplit(", ", 1)
-        audit.said(TEX, f"order \\({head},\\) and \\({last}\\)")
-        audit.said(SI, f"m\\in\\{{{orders.group(1).split(',')[0].strip()},\\ldots,{orders.group(1).split(',')[-1].strip()}\\}}")
+        if blend is not None:
+            audit.said(TEX, f"one order from \\({head},\\) and \\({last}\\), and pulls each atom "
+                            f"toward the nearest image of that rotation by the blend weight "
+                            f"\\({blend.group(1)}+{blend.group(2)}U\\)")
+            audit.said(SI, f"\\alpha = {blend.group(1)}+{blend.group(2)}U")
+        audit.said(SI, f"m\\in\\{{{orders.group(1).split(',')[0].strip()},\\ldots,"
+                       f"{orders.group(1).split(',')[-1].strip()}\\}}\\) be a drawn order")
+    stall_orders = re.search(r"for order in \[([0-9usize, ]+)\] \{\s*"
+                             r"if let Some\(c\) = crate::symmetrise::detect_crystallographic\(", hop)
+    kept_lower = "if es < e && quench_is_sane(cfg, es, xs.view()) {" in hop
+    audit.record(kept_lower, "src/methods/cluster_hopping.rs",
+                 "the stall symmetrisation is kept only when its quench is lower", "es < e",
+                 "es < e" if kept_lower else "absent")
+    if matched(stall_orders, "src/methods/cluster_hopping.rs", "the stall detection orders are printed") and kept_lower:
+        stall_head, stall_last = ", ".join(re.findall(r"\d+", stall_orders.group(1))).rsplit(", ", 1)
+        sym_merge = literal(preset, "SYMMETRY_MERGE_RADIUS")
+        audit.said(TEX, f"axes of order \\({stall_head},\\) and \\({stall_last}\\), projects onto the group "
+                        f"those axes generate at merge radius \\({sym_merge:g}\\), quenches that image, "
+                        f"and keeps it only when the energy falls.")
     coordination = re.search(r"interior_coordination: (\d+),", lattice)
-    if matched(coordination, "src/methods/lattice_search.rs", "interior_coordination is printed"):
-        audit.said(SI, f"fewer than {coordination.group(1)} neighbors")
+    candidates = re.search(r"candidates: (\d+),", lattice)
+    pool = re.search(r"const ENERGY_EXCHANGE_POOL: usize = (\d+);", lattice)
+    audit.record(candidates is not None and pool is not None, "src/methods/lattice_search.rs",
+                 "the lattice draw names its candidate count and its rise pool",
+                 "candidates and pool", "present" if candidates is not None and pool is not None else "absent")
+    if matched(coordination, "src/methods/lattice_search.rs", "interior_coordination is printed") and candidates and pool:
+        audit.said(SI, f"fewer than {coordination.group(1)} neighbors within the bond cutoff. "
+                       f"The move weighs the {spelled(int(candidates.group(1)))} highest-energy atoms of \\(M\\) "
+                       f"and keeps the {spelled(int(pool.group(1)))} smallest unrelaxed rises")
     audit.said(SI, f"root-mean-square displacement \\({literal(preset, 'SOAP_RMSD'):g}\\)")
-    audit.said(SI, f"at most \\({literal(preset, 'SYMMETRISE_CUTOFF'):g}\\)")
+    audit.said(SI, f"\\lVert v_i-w_i\\rVert < {literal(preset, 'SYMMETRISE_CUTOFF'):g}")
     if tabu:
         audit.said(SI, f"at most {tabu.group(1)} descriptors")
     audit.record("self.alpha[arm] += 0.5;" in allocate, "src/allocate.rs", "one observation adds half a shape",

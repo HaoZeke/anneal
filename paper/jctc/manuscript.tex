@@ -243,17 +243,17 @@ Many global minima of clusters are symmetric \cite{wales1997}, and
 Oakley, Johnston, and Wales proposed symmetric structures inside basin
 hopping \cite{oakley2013}.
 The preset proposes symmetry in three ways.
-A symmetrization move looks for axes of order \(2, 3, 4, 5,\) and \(6\)
-inside a pair cutoff of \(2.5\), projects the cluster onto the group
-those axes generate, and quenches the image.
-Equation~\sieqref{eq:symmetrize} defines the projection.
-If the projection leaves the coordinates unchanged, the move falls back
-to equation~\ref{eq:single}.
+A symmetrization move draws one axis uniformly and one order from
+\(2, 3, 4, 5,\) and \(6\), and pulls each atom toward the nearest image
+of that rotation by the blend weight \(0.3+0.4U\), with \(U\) uniform on
+\((0,1)\), when the image lies inside a pair cutoff of \(2.5\).
+Equation~\sieqref{eq:symmetrize} defines the blend.
 When the accepted minimum is a new basin, the chain quenches the images
 of a symmetric core and offers the lowest image to
 equation~\ref{eq:metropolis}.
 A continuous-symmetry projection onto \(C_i\), \(C_5\), or \(D_{5h}\), as
-equation~\sieqref{eq:csm} defines, runs every ten quenches.
+equation~\sieqref{eq:csm} defines, is attempted on every tenth quench
+index, and only while a new lowest minimum is waiting.
 \cite{oakley2013}
 
 \subsection{Stall rules}
@@ -277,16 +277,17 @@ The chain is stuck when
 q \ge \max(5000,\, 2\, q_{\mathrm{long}}).
 \label{eq:stuck}
 \end{equation}
-While a free atomic cluster is stuck, the symmetry projection of
-Section~\ref{sec:symmetry} is quenched and kept when its energy is lower than
-the energy the chain is standing on.
+While a free atomic cluster is stuck, the chain detects axes of order
+\(2, 3, 4, 5,\) and \(6\), projects onto the group those axes generate
+at merge radius \(0.7\), quenches that image, and keeps it only when
+the energy falls.
 The branch is withheld only for a calculation with an active region or
 frozen atoms.
 The preset enables two responses to a stuck chain.
 One is a climb of amplitude \(0.25\).
-The other starts at the recorded basin entry, continues outward along the
-direction from the current minimum to that entry with a random displacement
-of amplitude \(0.25\), and quenches.
+The other starts at the recorded basin entry and adds \(0.125\) times the
+outward unit vector from the current minimum to that entry, plus an
+independent draw from \(U(-0.125,0.125)\) on each coordinate, and quenches.
 A depth-rewarded Thompson draw chooses between the climb and this trail
 response, and the quenched result becomes the chain state at any energy.
 When no basin entry is recorded, a trail draw leaves the chain where it is;
