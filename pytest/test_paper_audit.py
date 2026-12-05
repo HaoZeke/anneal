@@ -1842,6 +1842,20 @@ def test_reverted_covalent_si_counts_are_reported():
         assert "prose" in [r[2] for r in audit.drifts()]
 
 
+def test_covalent_si_hit_flags_that_disagree_with_energy_are_reported():
+    for path, system, reference_miss in (
+        ("bench/covalent-h2h/gfn2/seeds.csv", "c10", "-566.0"),
+        ("bench/covalent-h2h/gfn2/rows.csv", "si10", "-440.0"),
+    ):
+        audit = audit_mod.Audit()
+        row = next(r for r in audit.rows(path)
+                   if r["system"] == system and r["code"] == "crest" and r["hit"] == "true")
+        row["best"] = reference_miss
+        audit_mod.covalent_si_counts(audit)
+        labels = [r[2] for r in audit.drifts()]
+        assert any("hit flag disagrees" in label for label in labels), labels
+
+
 def test_an_unnamed_gfn2_false_hit_is_reported():
     audit = audit_mod.Audit()
     audit.rows("bench/covalent-h2h/gfn2/false-hits.csv").clear()
