@@ -1522,6 +1522,31 @@ fn the_sdist_packs_explicit_bench_and_example_targets() {
     );
 }
 
+// build.rs reads docs/orgmode/reference/rust-api.org unless the tree is an
+// unpacked crates.io crate (Cargo.toml.orig). A maturin sdist has no
+// Cargo.toml.orig, so the page has to be in the sdist or the wheel build
+// panics.
+#[test]
+fn the_sdist_packs_the_rust_api_sample_build_rs_reads() {
+    let pyproject = include_str!("../pyproject.toml");
+    assert!(
+        pyproject
+            .contains("{ path = \"docs/orgmode/reference/rust-api.org\", format = \"sdist\" }"),
+        "pyproject.toml does not pack docs/orgmode/reference/rust-api.org into the sdist"
+    );
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    if root.join("Cargo.toml.orig").is_file() {
+        use std::io::Write;
+        let msg = "warning: skipped Rust API page check in packaged release contract: the published crate omits docs/orgmode/reference/rust-api.org\n";
+        let _ = std::io::stderr().write_all(msg.as_bytes());
+        return;
+    }
+    assert!(
+        root.join("docs/orgmode/reference/rust-api.org").is_file(),
+        "docs/orgmode/reference/rust-api.org is missing from the checkout"
+    );
+}
+
 // cluster_search(ras=True) is compiled only with graphkey. A wheel feature
 // list without it publishes a module that refuses the documented search.
 #[test]
