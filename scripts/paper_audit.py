@@ -5144,6 +5144,9 @@ def covalent_si_counts(audit: Audit) -> None:
     audit.record(abs(ring - reference) <= 1e-12, seeds_path,
                  "the lowest C10 energy is the driver ring reference", ring_text, f"{reference:.8f}")
     audit.said(driver_path, "the C10 minimum is the cumulenic ring")
+    off = [f"{r['code']} {r['seed']}" for r in c10_anneal + c10_crest
+           if (hits_of([r]) == 1) != energy_hits(float(r["best"]), reference, DEFAULT_HIT_TOL)]
+    audit.cell(seeds_path, "C10 rows whose hit flag disagrees with the ring window", "none", ", ".join(off) or "none")
     audit.cell(seeds_path, "C10 anneal hits", f"{hits_of(c10_anneal)}/{len(c10_anneal)}", frac(c10_anneal))
     audit.cell(seeds_path, "C10 CREST hits", f"{hits_of(c10_crest)}/{len(c10_crest)}", frac(c10_crest))
     audit.cell(seeds_path, "C10 ring energy", ring_text, ring)
@@ -5167,11 +5170,17 @@ def covalent_si_counts(audit: Audit) -> None:
               if r["code_revision"] == named["code_revision"]]
     key = (named["system"], named["code"], named["code_revision"], named["seed"])
     si_anneal = [
-        dict(r, hit="false") if (r["system"], r["code"], r["code_revision"], r["seed"]) == key else r
+        dict(r, hit="false", best=named["xtb_eV"])
+        if (r["system"], r["code"], r["code_revision"], r["seed"]) == key else r
         for r in si_raw
     ]
     si_crest = [r for r in pick(seeds, system="si10", code="crest") + pick(rows, system="si10", code="crest")
                 if float(r["charged"]) > 0]
+    si_ref = float(re.search(r'"si10": (-?[0-9.]+)', driver).group(1))
+    off = [f"{r['code']} {r['seed']}" for r in si_anneal + si_crest
+           if (hits_of([r]) == 1) != energy_hits(float(r["best"]), si_ref, DEFAULT_HIT_TOL)]
+    audit.cell(rows_path, "Si10 rows whose hit flag disagrees with the reference window", "none",
+               ", ".join(off) or "none")
     recorded = [r for r in si_raw if r["seed"] == named["seed"]]
     audit.record(len(recorded) == 1 and hits_of(recorded) == 1 and hits_of(si_anneal) == len(si_anneal) - 1,
                  false_path, "the false-hit row is a miss in the Si10 count",
