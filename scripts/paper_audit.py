@@ -1803,7 +1803,7 @@ def knockout_move_a(audit: Audit, cells: dict[str, dict]) -> None:
                     "move choice by a uniform draw produces a Holm-adjusted value below 0.05 in the\n"
                     "tested panels.")
     audit.said(COVER, "Neither rescaling the preset lengths nor replacing adaptive move choice by a\n"
-                      "uniform draw produces a Holm-adjusted hit-rate change.")
+                      "uniform draw produces a hit-rate change that survives the Holm adjustment.")
     audit.said(SI, "\\texttt{\\seqsplit{50c532253f3ad11e6457a119bb603f05b4f0be79}} of \\path{refs/audit/record/knockout-move-a}, on "
                    "the same develop commit.")
     audit.said(SI, "even seeds run the preset first and odd seeds the uniform draw first.")
@@ -1947,7 +1947,7 @@ def manuscript_knockouts(audit: Audit) -> None:
     adjusted = paired_stats_module().holm([(s, c["p"]) for s, c in tem.items()])
     audit.said(TEX, f"the hits on M\\(_{{38}}\\) at \\(\\rho=14\\) fall from {fall(m38)[0]} to {fall(m38)[1]} of 12 "
                     f"(McNemar \\(p={pp(m38['p'])}\\), Holm-adjusted \\(p={pp(adjusted['m38r14'])}\\), "
-                    f"interval {lo:.2f} to {hi:.2f}), and on the Sutton-Chen 10-8 cluster of "
+                    f"interval {lo:.2f} to {hi:.2f}), and on the Sutton--Chen 10--8 cluster of "
                     f"38 atoms from {fall(tem['sc108-38'])[0]} to {fall(tem['sc108-38'])[1]} of 12 "
                     f"(McNemar \\(p={pp(tem['sc108-38']['p'])}\\), Holm-adjusted \\(p={pp(adjusted['sc108-38'])}\\)).")
     audit.cell(TEX, "both revisions hit M38 at rho 6 and SC 12-6 on every seed", "12 12 12 12",

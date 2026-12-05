@@ -242,7 +242,7 @@ def knockout_table() -> str:
         "With and Without are the hits of the two arms, Only with and Only without the seeds that",
         "one arm alone hits.",
         "\\(p_\\mathrm{M}\\) is the raw two-sided exact McNemar \\(p\\) on those seeds.",
-        "\\(p_\\mathrm{H}\\) is the Holm-adjusted \\(p\\) of that block, one family of the rows that share its stopping rule.",
+        "\\(p_\\mathrm{H}\\) is the Holm-adjusted \\(p\\) within that block, and each block is one family.",
         "\\(\\Delta\\) is the 95\\% interval of Newcombe's method 10 for paired data, for the hit rate of With less that of Without.",
         "A budget counts one call per combined energy and gradient pass.}",
         "\\label{tab:knockouts}",
