@@ -1474,7 +1474,7 @@ def gmin_develop_data(audit: Audit, panel: object) -> None:
                    "container radius, \\texttt{NEWRESTART 40}, and an energy difference of 0.003.")
     audit.said(TEX, "On Au\\(_{55}\\) GMIN runs the Gupta potential with Darby et al.\\ gold parameters "
                     "\\cite{darbyCuAu2002} at \\(T=0.1\\)~eV. "
-                    "The step and the taboo radius scale by \\(r_0/2^{1/6}\\) and by GMIN's container radius. "
+                    "The step and the taboo radius scale by \\(r_0/2^{1/6}\\), with GMIN's container radius. "
                     "This code's gold driver applies the basin bias of equation~\\ref{eq:delta} on a stride of 8.")
     audit.record("H2H_" not in audit.text(TEX) and "h2h\\_" not in audit.text(TEX),
                  TEX, "driver switches stay in the Supporting Information", "absent",
