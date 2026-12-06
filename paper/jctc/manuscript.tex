@@ -111,6 +111,7 @@ Every comparison against another code follows the removal of the structure
 templates; the one run with them is the With arm of the knockout in
 Section~\ref{sec:knockouts}.
 Section~\ref{sec:knockouts} reports the three on/off runs, and Section~\siref{sec:priors} defines the structure templates.
+See Figure~\ref{fig:algorithm} and Figure~\ref{fig:moves}.
 
 \begin{figure}
 \centering
@@ -413,14 +414,14 @@ This is the cut the scorer used.
 The references are the Wales--Hodges minima and the Cambridge Cluster
 Database headers \cite{walesGlobalMinimaWater1998,jorgensen1983}.
 Those geometries are the TIP4P minima.
-Other water models place the global minimum elsewhere \cite{hernandezRojasWater2026}.
+Some other water models place the global minimum elsewhere \cite{hernandezRojasWater2026}.
 
 \subsection{Statistics}
 \label{sec:stats}
 Arms that share seeds and starts pair by seed.
 For hits, the table counts seeds both hit, one hits, and neither hits.
 The exact McNemar test \cite{mcnemarNoteSamplingError1947} uses only the seeds one arm alone hits.
-Newcombe method 10 for paired data gives the 95\% hit-rate interval
+Newcombe method 10 for paired data gives the 95\% hit-rate difference interval
 \cite{newcombeImprovedConfidenceIntervals1998}, built from Wilson intervals
 \cite{wilsonProbableInferenceLaw1927}.
 For calls and wall, the exact Wilcoxon signed-rank test
@@ -566,7 +567,7 @@ last \(20\) minima within \(4.0\), and a restart after \(40\) steps without a
 new lowest minimum; the Morse rows add GMIN's native \texttt{MORSE} keyword
 and \(\rho\).
 On Au\(_{55}\) GMIN runs the Gupta potential with Darby et al.\ gold parameters \cite{darbyCuAu2002} at \(T=0.1\)~eV.
-The step and the taboo radius scale by \(r_0/2^{1/6}\) and by GMIN's container radius.
+The step and the taboo radius scale by \(r_0/2^{1/6}\), with GMIN's container radius.
 This code's gold driver applies the basin bias of equation~\ref{eq:delta} on a stride of 8.
 Section~\siref{sec:si-gmin} and Section~\siref{sec:host} give the inputs, source pin, revisions, hosts, records, and commands.
 
