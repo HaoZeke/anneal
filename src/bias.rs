@@ -2211,17 +2211,15 @@ impl<F: Fingerprint> BasinBias<F> {
             return;
         }
         match self.lookup(descriptor.view()) {
-            Some(i) => {
-                if height > self.v[i] {
-                    self.v[i] = height;
-                }
+            Some(i) if height > self.v[i] => {
+                self.v[i] = height;
             }
             None if !self.index.seats_full() => {
                 self.index.push(descriptor);
                 self.v.push(height);
                 self.deposit_counts.push(0);
             }
-            None => {}
+            Some(_) | None => {}
         }
     }
 }
