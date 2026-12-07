@@ -23,12 +23,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # cog verify takes the custom commit types from cog.toml.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
 
       - name: Install Cocogitto
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:
           tool: cocogitto
 

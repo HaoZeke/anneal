@@ -216,3 +216,52 @@ fn the_sdist_packs_every_vendored_path_the_manifest_names() {
     assert!(workflow.contains("python -m maturin sdist --out dist"));
     assert!(workflow.contains("pip install dist/anneal-*.tar.gz pytest"));
 }
+
+#[test]
+fn all_github_workflow_actions_are_pinned_to_commit_shas() {
+    let workflows_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(".github")
+        .join("workflows");
+    let mut checked = 0usize;
+    for entry in std::fs::read_dir(&workflows_dir).expect("workflows directory") {
+        let path = entry.expect("workflow entry").path();
+        if path
+            .extension()
+            .is_none_or(|ext| ext != "yml" && ext != "yaml")
+        {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("workflow source");
+        for (line_no, raw) in text.lines().enumerate() {
+            let trimmed = raw.trim();
+            if trimmed.starts_with('#') {
+                continue;
+            }
+            let Some(rest) = trimmed
+                .strip_prefix("uses:")
+                .or_else(|| trimmed.strip_prefix("- uses:"))
+            else {
+                continue;
+            };
+            let target = rest.split('#').next().unwrap_or_default().trim();
+            if target.starts_with("./") || target.starts_with("docker://") {
+                continue;
+            }
+            let (_repo, rev) = target.split_once('@').unwrap_or_else(|| {
+                panic!(
+                    "{}:{} missing @<sha> in `{target}`",
+                    path.display(),
+                    line_no + 1
+                )
+            });
+            assert!(
+                rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit()),
+                "{}:{} uses mutable ref `{target}` instead of a 40-char commit SHA",
+                path.display(),
+                line_no + 1
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0, "expected at least one pinned workflow action");
+}
