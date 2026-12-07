@@ -22,16 +22,16 @@ towncrier-draft = { cmd = "uvx --from 'towncrier==26.9.0' towncrier build --draf
 towncrier-build = { cmd = "uvx --from 'towncrier==26.9.0' towncrier build", description = "Incorporate newsfragments into CHANGELOG.md for release preparation" }
 
 [dependencies]
-rust       = ">=1.88"
-uv         = ">=0.6.0"
+rust       = ">=1.88,<2"
+uv         = ">=0.6.0,<1"
 capnproto  = ">=1,<2"
 
 [feature.python.dependencies]
-python  = ">=3.10"
-maturin = ">=1.5"
-pytest  = "*"
-pip     = "*"
-array-api-compat = ">=1.12"
+python  = ">=3.10,<3.15"
+maturin = ">=1.5,<2"
+pytest  = ">=8,<10"
+pip     = ">=24,<27"
+array-api-compat = ">=1.12,<2"
 
 [feature.python.tasks]
 # The testing extra goes in through pip, as numpy does. As a pixi dependency,
@@ -49,7 +49,7 @@ cupy-cuda12x = ">=13,<15"
 gpu-test = { cmd = "pytest pytest/test_device.py -q -m gpu", depends-on = ["python-build"] }
 
 [feature.docs.dependencies]
-python = ">=3.10"
+python = ">=3.10,<3.15"
 emacs  = "*"
 sphinx = ">=7,<9"
 pandoc = ">=3.1,<4"
@@ -90,20 +90,20 @@ docs-clean = "rm -rf docs/build docs/source/*.rst docs/source/*/*.rst"
 #   proofs-test (pytest) -> proofs-derive (4 thm scripts + occupancy) ->
 #   tlc-small (TLC on small.cfg) -> apalache-check (apalache.cfg).
 [feature.verify.dependencies]
-python      = ">=3.11"
-sympy       = "*"
-pytest      = "*"
-pytest-cov  = "*"
+python      = ">=3.11,<3.15"
+sympy       = ">=1.12,<2"
+pytest      = ">=8,<10"
+pytest-cov  = ">=4.1,<8"
 numpy       = ">=1.24,<2"
-matplotlib  = ">=3.6"
-scipy       = ">=1.11"
-openjdk     = ">=17"
+matplotlib  = ">=3.6,<4"
+scipy       = ">=1.11,<2"
+openjdk     = ">=17,<26"
 curl        = "*"
 
 [feature.verify.pypi-dependencies]
-chemparseplot = ">=1.9.17"
-cma = ">=4.4"
-pdfo = ">=2.1"
+chemparseplot = ">=1.9.17,<2"
+cma = ">=4.4,<5"
+pdfo = ">=2.1,<3"
 pycutest = ">=1.8.1, <2"
 
 [feature.verify.tasks]
@@ -145,23 +145,23 @@ platforms = ["linux-64"]
 # conda-forge (pinned below 2025 for the glibc of the cluster login nodes,
 # libint pinned to the SONAME that build links); featomic and matplotlib for
 # the sketch-map projections; pip for the agox baseline.
-ase = ">=3.23,<3.28"
-xtb = ">=6.6"
-xtb-python = ">=22.1"
-numpy = "<2.3"
+ase = ">=3.23,<3.30"
+xtb = ">=6.6,<7"
+xtb-python = ">=22.1,<25"
+numpy = ">=1.24,<2.3"
 cp2k = "<2025"
 libint = "<2.10"
-pip = "*"
-matplotlib = "*"
-scipy = "*"
-cmcrameri = "*"
-click = "*"
+pip = ">=24,<27"
+matplotlib = ">=3.6,<4"
+scipy = ">=1.11,<2"
+cmcrameri = ">=1.7,<2"
+click = ">=8,<9"
 
 [feature.chem.pypi-dependencies]
-featomic = "*"
-agox = "*"
-chemparseplot = ">=1.10.2"
-xyzrender = ">=0.3"
+featomic = ">=0.6,<1"
+agox = ">=3,<4"
+chemparseplot = ">=1.10.2,<2"
+xyzrender = ">=0.3,<1"
 
 # conda compilers and cmake so nng-sys sees a sysroot with headers.
 [feature.cluster]

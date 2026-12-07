@@ -1,0 +1,80 @@
+# anneal — Complete Documentation Index
+
+> Bound-constrained global optimization and simulated annealing components in Rust with Python (`anneal._core`) and C bindings, built on typed ND objective primitives from `eindir`.
+
+- Documentation: https://anneal.rgoswami.me/
+- Concise index: https://anneal.rgoswami.me/llms.txt
+- Sitemap: https://anneal.rgoswami.me/sitemap.xml
+- Repository: https://github.com/HaoZeke/anneal
+- Software DOI: https://zenodo.org/doi/10.5281/zenodo.10672746
+- License: MIT
+
+## Overview
+
+`anneal` provides composable global optimizers obeying a five-component algebra (`Obj` / `Cool` / `Neigh` / `Move` / `Accept`) and four construction-time composition laws:
+
+- Classical simulated-annealing presets (Boltzmann, Fast, Cauchy, Tsallis/GSA)
+- Bayesian pilot + mixer annealing (`BGSA`)
+- Generalized Langevin Equation (GLE) colored-noise escape
+- Bound-constrained ensemble hopping with projected L-BFGS / `rgmin` local polishing and descriptor coverage
+- Molecular and atomic cluster hopping (LJ, Morse, Sutton-Chen, TIP4P rigid water, `rgpot` / ASE / `chemfit` potentials)
+- Array API and CUDA device batch execution (`array-api-compat`, `numpy>=1.24.1,<3`, optional `cupy-cuda12x`)
+
+## Documentation Sections
+
+### Getting Started & Architecture
+- [Quickstart](https://anneal.rgoswami.me/quickstart.html)
+- [Installation](https://anneal.rgoswami.me/howto/install.html)
+- [Architecture](https://anneal.rgoswami.me/architecture.html)
+- [Specification](https://anneal.rgoswami.me/spec.html)
+- [Language Bindings (Rust, Python, C)](https://anneal.rgoswami.me/bindings.html)
+- [Device & Array API Support](https://anneal.rgoswami.me/device.html)
+
+### Tutorials
+- [Classical & Preset Annealers](https://anneal.rgoswami.me/tutorials/classical-and-presets.html)
+- [Box Search](https://anneal.rgoswami.me/tutorials/box-search.html)
+- [Bayesian Pilot Mixer](https://anneal.rgoswami.me/tutorials/bayesian-pilot-mixer.html)
+- [GLE Colored Noise](https://anneal.rgoswami.me/tutorials/gle-colored-noise.html)
+- [Cluster Search](https://anneal.rgoswami.me/tutorials/cluster-search.html)
+- [Sutton-Chen Shelf](https://anneal.rgoswami.me/tutorials/sutton-chen-shelf.html)
+- [Water Hopping](https://anneal.rgoswami.me/tutorials/water-hopping.html)
+- [ChemFit Potential Fitting](https://anneal.rgoswami.me/tutorials/chemfit.html)
+- [Polish & Device Scale](https://anneal.rgoswami.me/tutorials/polish-device-scale.html)
+
+### How-To Guides
+- [Choose a Driver](https://anneal.rgoswami.me/howto/choose-driver.html)
+- [Box Langevin Escape](https://anneal.rgoswami.me/howto/box-langevin-escape.html)
+- [Precision Policy](https://anneal.rgoswami.me/howto/precision-policy.html)
+- [rgmin L-BFGS Polishing](https://anneal.rgoswami.me/howto/rgmin-lbfgs.html)
+- [Morse Clusters](https://anneal.rgoswami.me/howto/morse-clusters.html)
+- [Sutton-Chen Head-to-Head](https://anneal.rgoswami.me/howto/sutton-chen-head-to-head.html)
+- [TIP4P Cycle Reversal](https://anneal.rgoswami.me/howto/tip4p-cycle-reversal.html)
+- [Landfold Survey Integration](https://anneal.rgoswami.me/howto/landfold.html)
+- [FAQ](https://anneal.rgoswami.me/howto/faq.html)
+
+### Explanation & Theory
+- [Five-Component Algebra](https://anneal.rgoswami.me/explanation/algebra.html)
+- [Bayesian Pilot Details](https://anneal.rgoswami.me/explanation/bayesian-details.html)
+- [GLE Mechanics](https://anneal.rgoswami.me/explanation/gle-mechanics.html)
+- [Cooperative Communication Contract](https://anneal.rgoswami.me/explanation/communication.html)
+- [Automatic Regime Selection](https://anneal.rgoswami.me/explanation/regime_auto.html)
+- [Water Cycle Reversal](https://anneal.rgoswami.me/explanation/water-cycle-reversal.html)
+- [Landfold Survey](https://anneal.rgoswami.me/explanation/landfold-survey.html)
+
+### Reference
+- [Methods Catalog](https://anneal.rgoswami.me/methods/catalog.html)
+- [Method Composition](https://anneal.rgoswami.me/methods/composition.html)
+- [Rust API (`anneal-core`)](https://anneal.rgoswami.me/reference/rust-api.html)
+- [Presets & Advanced Options](https://anneal.rgoswami.me/reference/presets-and-advanced.html)
+- [Cargo Feature Flags](https://anneal.rgoswami.me/reference/features.html)
+- [Rigid Water Moves](https://anneal.rgoswami.me/reference/rigid-water-moves.html)
+- [Glossary](https://anneal.rgoswami.me/reference/glossary.html)
+- [Changelog](https://anneal.rgoswami.me/changelog.html)
+
+## Ecosystem
+
+- [eindir](https://eindir.rgoswami.me) — Typed primitives for ND objectives and sampling
+- [rgmin](https://rgmin.rgoswami.me) — Local continuous minimization in Rust
+- [rgpot](https://rgpot.rgoswami.me) — Potential energy surface RPC and C/Rust/Python interface
+- [rgpycrumbs](https://rgpycrumbs.rgoswami.me) — Chemical physics utilities and visualization
+- [chemparseplot](https://chemparseplot.rgoswami.me) — Parsing and plotting chemical physics outputs
