@@ -105,3 +105,6 @@ html_sidebars = {
 }
 
 html_baseurl = "https://anneal.rgoswami.me/"
+
+sitemap_url_scheme = "{link}"
+html_extra_path = ["robots.txt", "llms.txt", "llms-full.txt"]

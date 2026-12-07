@@ -1,0 +1,12 @@
+# anneal
+
+> High-performance Rust simulated annealing and global optimization library with C, Fortran, and Python bindings.
+
+## Documentation
+
+- [Overview](https://anneal.rgoswami.me/): Algorithms, cooling schedules, move proposals, and parallel tempering
+- [Bindings](https://anneal.rgoswami.me/): Rust crate, C/Fortran ABI, and Python extension modules
+
+## Full Context
+
+- [llms-full.txt](https://anneal.rgoswami.me/llms-full.txt): Extended reference for anneal schedules, objective contracts, and bindings

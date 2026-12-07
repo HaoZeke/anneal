@@ -1,0 +1,15 @@
+# anneal — Full Documentation Index
+
+`anneal` is a Rust global optimization and simulated annealing library built on the `eindir` objective contract, with C, Fortran, and Python interfaces.
+
+## Key Capabilities
+
+- Classical, adaptive, and parallel-tempering simulated annealing schedules
+- Basin-hopping and potential-energy-surface exploration hooks
+- Deterministic seeding and structured telemetry outputs
+- Multi-language bindings (Rust, C ABI, Fortran, Python via PyO3/maturin)
+
+## Links
+
+- Site: https://anneal.rgoswami.me/
+- Repository: https://github.com/HaoZeke/anneal
