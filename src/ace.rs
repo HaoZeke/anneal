@@ -33,7 +33,29 @@ pub fn dim(n_max: usize, l_max: usize) -> usize {
     n_max * triples(l_max).len()
 }
 
-fn fact(n: i32) -> f64 {
+/// Maximum `l_max` accepted by checked ACE entry points.
+///
+/// Even though `wigner_3j` routes `l1 + l2 + l3 + 1 > 20` through exact
+/// arbitrary-precision integer arithmetic (`Nat`/`Rat`) so high-`l` couplings
+/// never overflow `f64`, the number of triples grows as `O(l_max^3)` and
+/// configurations beyond `MAX_L_MAX` are almost certainly misconfigured.
+pub const MAX_L_MAX: usize = 32;
+
+/// Validate that `l_max` lies within the supported ACE range.
+pub fn validate_l_max(l_max: usize) -> Result<(), String> {
+    if l_max > MAX_L_MAX {
+        return Err(format!(
+            "ACE l_max={l_max} exceeds supported maximum {MAX_L_MAX}"
+        ));
+    }
+    Ok(())
+}
+
+/// Fast table of exact `n!` for `0 <= n <= 20`.
+///
+/// All entries fit cleanly in `f64` with `<= 1` ULP and for `l1 + l2 + l3 + 1 <= 20`
+/// every intermediate product in `wigner_3j` stays well below `f64::MAX`.
+fn fast_fact_le_20(n: i32) -> Option<f64> {
     const F: [f64; 21] = [
         1.0,
         1.0,
@@ -57,23 +79,233 @@ fn fact(n: i32) -> f64 {
         121_645_100_408_832_000.0,
         2_432_902_008_176_640_000.0,
     ];
-    if n < 0 {
-        return 0.0;
-    }
-    let n = n as usize;
-    if n < F.len() {
-        return F[n];
-    }
-    // The cached tables reach l = 8, where the 3j prefactor divides by
-    // (l1 + l2 + l3 + 1)! = 25!.
-    (F.len()..=n).fold(F[F.len() - 1], |product, k| product * k as f64)
+    usize::try_from(n).ok().and_then(|idx| F.get(idx).copied())
 }
 
-fn wigner_3j(l1: i32, l2: i32, l3: i32, m1: i32, m2: i32, m3: i32) -> f64 {
-    if m1 + m2 + m3 != 0 {
-        return 0.0;
+/// Little-endian base-`2^64` unsigned integer for exact Racah sums past `20!`.
+#[derive(Clone)]
+struct Nat {
+    limbs: Vec<u64>,
+}
+
+impl Nat {
+    fn zero() -> Self {
+        Self { limbs: vec![0] }
     }
-    if l3 < (l1 - l2).abs() || l3 > l1 + l2 {
+
+    fn from_u64(value: u64) -> Self {
+        Self { limbs: vec![value] }
+    }
+
+    fn normalized(mut limbs: Vec<u64>) -> Self {
+        while limbs.len() > 1 && limbs.last() == Some(&0) {
+            limbs.pop();
+        }
+        if limbs.is_empty() {
+            limbs.push(0);
+        }
+        Self { limbs }
+    }
+
+    fn is_zero(&self) -> bool {
+        self.limbs.iter().all(|limb| *limb == 0)
+    }
+
+    fn bits(&self) -> u32 {
+        if self.is_zero() {
+            return 0;
+        }
+        let top = *self.limbs.last().expect("a non-zero integer has a limb");
+        (self.limbs.len() as u32 - 1) * 64 + (64 - top.leading_zeros())
+    }
+
+    fn mul(&self, other: &Self) -> Self {
+        if self.is_zero() || other.is_zero() {
+            return Self::zero();
+        }
+        let mut out = vec![0u64; self.limbs.len() + other.limbs.len()];
+        for (i, &left) in self.limbs.iter().enumerate() {
+            let mut carry = 0u128;
+            for (j, &right) in other.limbs.iter().enumerate() {
+                carry += u128::from(out[i + j]) + u128::from(left) * u128::from(right);
+                out[i + j] = carry as u64;
+                carry >>= 64;
+            }
+            let mut k = i + other.limbs.len();
+            while carry > 0 {
+                carry += u128::from(out[k]);
+                out[k] = carry as u64;
+                carry >>= 64;
+                k += 1;
+            }
+        }
+        Self::normalized(out)
+    }
+
+    fn mul_u64(&self, factor: u64) -> Self {
+        self.mul(&Self::from_u64(factor))
+    }
+
+    fn add(&self, other: &Self) -> Self {
+        let width = self.limbs.len().max(other.limbs.len());
+        let mut out = Vec::with_capacity(width + 1);
+        let mut carry = 0u128;
+        for i in 0..width {
+            carry += u128::from(self.limbs.get(i).copied().unwrap_or(0))
+                + u128::from(other.limbs.get(i).copied().unwrap_or(0));
+            out.push(carry as u64);
+            carry >>= 64;
+        }
+        if carry > 0 {
+            out.push(carry as u64);
+        }
+        Self::normalized(out)
+    }
+
+    fn cmp_nat(&self, other: &Self) -> std::cmp::Ordering {
+        let a_len = if self.is_zero() { 0 } else { self.limbs.len() };
+        let b_len = if other.is_zero() {
+            0
+        } else {
+            other.limbs.len()
+        };
+        match a_len.cmp(&b_len) {
+            std::cmp::Ordering::Equal => self.limbs[..a_len]
+                .iter()
+                .rev()
+                .cmp(other.limbs[..b_len].iter().rev()),
+            order => order,
+        }
+    }
+
+    fn sub(&self, other: &Self) -> Self {
+        let mut out = Vec::with_capacity(self.limbs.len());
+        let mut borrow = 0i128;
+        for i in 0..self.limbs.len() {
+            let mut difference = self.limbs[i] as i128
+                - i128::from(other.limbs.get(i).copied().unwrap_or(0))
+                - borrow;
+            if difference < 0 {
+                difference += 1i128 << 64;
+                borrow = 1;
+            } else {
+                borrow = 0;
+            }
+            out.push(difference as u64);
+        }
+        assert_eq!(borrow, 0, "subtracting a larger integer");
+        Self::normalized(out)
+    }
+
+    /// The integer formed by the bits at and above `shift`, low 64 of them.
+    fn shr_u64(&self, shift: u32) -> u64 {
+        let limb = (shift / 64) as usize;
+        let bit = shift % 64;
+        let low = self.limbs.get(limb).copied().unwrap_or(0);
+        if bit == 0 {
+            return low;
+        }
+        let high = self.limbs.get(limb + 1).copied().unwrap_or(0);
+        (low >> bit) | (high << (64 - bit))
+    }
+}
+
+struct Rat {
+    sign: i8,
+    num: Nat,
+    den: Nat,
+}
+
+impl Rat {
+    fn zero() -> Self {
+        Self {
+            sign: 0,
+            num: Nat::zero(),
+            den: Nat::from_u64(1),
+        }
+    }
+
+    fn add_recip(&mut self, negative: bool, den_term: Nat) {
+        let term = if negative { -1 } else { 1 };
+        if self.sign == 0 {
+            *self = Self {
+                sign: term,
+                num: Nat::from_u64(1),
+                den: den_term,
+            };
+            return;
+        }
+        let left = self.num.mul(&den_term);
+        let (sign, num) = add_signed(self.sign, &left, term, &self.den);
+        let den = self.den.mul(&den_term);
+        *self = if sign == 0 {
+            Self::zero()
+        } else {
+            Self { sign, num, den }
+        };
+    }
+}
+
+fn add_signed(sign_a: i8, a: &Nat, sign_b: i8, b: &Nat) -> (i8, Nat) {
+    if sign_a == sign_b {
+        return (sign_a, a.add(b));
+    }
+    match a.cmp_nat(b) {
+        std::cmp::Ordering::Equal => (0, Nat::zero()),
+        std::cmp::Ordering::Greater => (sign_a, a.sub(b)),
+        std::cmp::Ordering::Less => (sign_b, b.sub(a)),
+    }
+}
+
+fn factorials_through(max: u32) -> Vec<Nat> {
+    let mut facts = Vec::with_capacity(max as usize + 1);
+    let mut running = Nat::from_u64(1);
+    facts.push(running.clone());
+    for k in 1..=max {
+        running = running.mul_u64(u64::from(k));
+        facts.push(running.clone());
+    }
+    facts
+}
+
+fn cached_nat_factorials() -> &'static [Nat] {
+    use std::sync::OnceLock;
+    // Covers up to l1 = l2 = l3 = MAX_L_MAX (3 * 32 + 1 = 97).
+    static NAT_FACTS: OnceLock<Vec<Nat>> = OnceLock::new();
+    NAT_FACTS
+        .get_or_init(|| factorials_through((3 * MAX_L_MAX + 1) as u32))
+        .as_slice()
+}
+
+fn nat_product(facts: &[Nat], args: &[i32]) -> Option<Nat> {
+    let mut acc = Nat::from_u64(1);
+    for &arg in args {
+        if arg < 0 {
+            return None;
+        }
+        acc = acc.mul(facts.get(arg as usize)?);
+    }
+    Some(acc)
+}
+
+/// Top 53 bits and the power of two they were shifted by.
+fn mant_exp(value: &Nat) -> (u64, i32) {
+    const KEEP: u32 = 53;
+    let bits = value.bits();
+    if bits <= KEEP {
+        return (value.limbs.first().copied().unwrap_or(0), 0);
+    }
+    (value.shr_u64(bits - KEEP), (bits - KEEP) as i32)
+}
+
+fn ratio_f64(num: &Nat, den: &Nat) -> f64 {
+    let (numerator, num_exp) = mant_exp(num);
+    let (denominator, den_exp) = mant_exp(den);
+    (numerator as f64 / denominator as f64) * 2.0f64.powi(num_exp - den_exp)
+}
+
+fn exact_wigner(facts: &[Nat], l1: i32, l2: i32, l3: i32, m1: i32, m2: i32, m3: i32) -> f64 {
+    if m1 + m2 + m3 != 0 || l3 < (l1 - l2).abs() || l3 > l1 + l2 {
         return 0.0;
     }
     if m1.abs() > l1 || m2.abs() > l2 || m3.abs() > l3 {
@@ -87,30 +319,109 @@ fn wigner_3j(l1: i32, l2: i32, l3: i32, m1: i32, m2: i32, m3: i32) -> f64 {
     if tmin > tmax {
         return 0.0;
     }
+    let mut sum = Rat::zero();
+    for t in tmin..=tmax {
+        let Some(den) = nat_product(
+            facts,
+            &[
+                t,
+                l1 + l2 - l3 - t,
+                l1 - m1 - t,
+                l2 + m2 - t,
+                l3 - l2 + m1 + t,
+                l3 - l1 - m2 + t,
+            ],
+        ) else {
+            continue;
+        };
+        sum.add_recip(t % 2 != 0, den);
+    }
+    if sum.sign == 0 {
+        return 0.0;
+    }
+    let Some(numerator) = nat_product(
+        facts,
+        &[
+            l1 + l2 - l3,
+            l1 - l2 + l3,
+            -l1 + l2 + l3,
+            l1 - m1,
+            l1 + m1,
+            l2 - m2,
+            l2 + m2,
+            l3 - m3,
+            l3 + m3,
+        ],
+    ) else {
+        return 0.0;
+    };
+    let Some(denominator) = facts.get((l1 + l2 + l3 + 1) as usize) else {
+        return 0.0;
+    };
+    let square_num = sum.num.mul(&sum.num).mul(&numerator);
+    let square_den = sum.den.mul(&sum.den).mul(denominator);
+    let phase = if (l1 - l2 - m3) % 2 == 0 { 1.0 } else { -1.0 };
+    phase * f64::from(sum.sign) * ratio_f64(&square_num, &square_den).sqrt()
+}
+
+fn wigner_3j(l1: i32, l2: i32, l3: i32, m1: i32, m2: i32, m3: i32) -> f64 {
+    if l1 < 0 || l2 < 0 || l3 < 0 {
+        return 0.0;
+    }
+    if m1 + m2 + m3 != 0 {
+        return 0.0;
+    }
+    if l3 < (l1 - l2).abs() || l3 > l1 + l2 {
+        return 0.0;
+    }
+    if m1.abs() > l1 || m2.abs() > l2 || m3.abs() > l3 {
+        return 0.0;
+    }
+    if (l1 + l2 + l3) % 2 != 0 && m1 == 0 && m2 == 0 && m3 == 0 {
+        return 0.0;
+    }
+    let Some(max_fact) = l1
+        .checked_add(l2)
+        .and_then(|s| s.checked_add(l3))
+        .and_then(|s| s.checked_add(1))
+    else {
+        panic!("wigner_3j angular momentum sum overflowed i32");
+    };
+    if max_fact > 20 {
+        let cached = cached_nat_factorials();
+        if (max_fact as usize) < cached.len() {
+            return exact_wigner(cached, l1, l2, l3, m1, m2, m3);
+        }
+        let extended = factorials_through(max_fact as u32);
+        return exact_wigner(&extended, l1, l2, l3, m1, m2, m3);
+    }
+    let tmin = 0.max(l2 - l3 - m1).max(l1 - l3 + m2);
+    let tmax = (l1 + l2 - l3).min(l1 - m1).min(l2 + m2);
+    if tmin > tmax {
+        return 0.0;
+    }
+    let f = |k: i32| fast_fact_le_20(k).expect("validated 0 <= k <= 20");
     let mut sum = 0.0;
     let mut t = tmin;
     while t <= tmax {
-        let denom = fact(t)
-            * fact(l1 + l2 - l3 - t)
-            * fact(l1 - m1 - t)
-            * fact(l2 + m2 - t)
-            * fact(l3 - l2 + m1 + t)
-            * fact(l3 - l1 - m2 + t);
-        if denom != 0.0 {
-            let sgn = if t % 2 == 0 { 1.0 } else { -1.0 };
-            sum += sgn / denom;
-        }
+        let denom = f(t)
+            * f(l1 + l2 - l3 - t)
+            * f(l1 - m1 - t)
+            * f(l2 + m2 - t)
+            * f(l3 - l2 + m1 + t)
+            * f(l3 - l1 - m2 + t);
+        let sgn = if t % 2 == 0 { 1.0 } else { -1.0 };
+        sum += sgn / denom;
         t += 1;
     }
-    let pref =
-        fact(l1 + l2 - l3) * fact(l1 - l2 + l3) * fact(-l1 + l2 + l3) / fact(l1 + l2 + l3 + 1);
+    let pref = f(l1 + l2 - l3) * f(l1 - l2 + l3) * f(-l1 + l2 + l3) / f(max_fact);
     let pref = (pref
-        * fact(l1 - m1)
-        * fact(l1 + m1)
-        * fact(l2 - m2)
-        * fact(l2 + m2)
-        * fact(l3 - m3)
-        * fact(l3 + m3))
+        * f(l1 - m1)
+        * f(l1 + m1)
+        * f(l2 - m2)
+        * f(l2 + m2)
+        * f(l3 - m3)
+        * f(l3 + m3))
     .sqrt();
     let phase = if (l1 - l2 - m3) % 2 == 0 { 1.0 } else { -1.0 };
     phase * pref * sum
@@ -578,270 +889,31 @@ mod tests {
         );
     }
 
-    /// Little-endian base 2^64.
-    #[derive(Clone)]
-    struct Nat {
-        limbs: Vec<u64>,
-    }
-
-    impl Nat {
-        fn zero() -> Self {
-            Self { limbs: vec![0] }
+    #[test]
+    fn high_l_couplings_avoid_f64_factorial_overflow() {
+        // Past l = 10, f64 factorial products lose precision and past l = 21
+        // they overflow f64::MAX (1e308) to NaN/Inf. Exact Nat/Rat arithmetic
+        // keeps stretched states exact and Clebsch-Gordan rows unit-normalised.
+        for (l1, l2, l3) in [(10, 10, 10), (12, 12, 12), (20, 20, 20)] {
+            let stretched = cg(l1, l1, l2, l2, l1 + l2, l1 + l2);
+            assert!(
+                (stretched - 1.0).abs() < 1e-12,
+                "stretched ({l1},{l2}): {stretched}"
+            );
+            let sum: f64 = (-l1..=l1)
+                .map(|m1| cg(l1, m1, l2, -m1, l3, 0).powi(2))
+                .sum();
+            assert!((sum - 1.0).abs() < 1e-10, "({l1} {l2} {l3}): {sum}");
         }
-
-        fn from_u64(value: u64) -> Self {
-            Self { limbs: vec![value] }
-        }
-
-        fn normalized(mut limbs: Vec<u64>) -> Self {
-            while limbs.len() > 1 && limbs.last() == Some(&0) {
-                limbs.pop();
-            }
-            if limbs.is_empty() {
-                limbs.push(0);
-            }
-            Self { limbs }
-        }
-
-        fn is_zero(&self) -> bool {
-            self.limbs.iter().all(|limb| *limb == 0)
-        }
-
-        fn bits(&self) -> u32 {
-            if self.is_zero() {
-                return 0;
-            }
-            let top = *self.limbs.last().expect("a non-zero integer has a limb");
-            (self.limbs.len() as u32 - 1) * 64 + (64 - top.leading_zeros())
-        }
-
-        fn mul(&self, other: &Self) -> Self {
-            if self.is_zero() || other.is_zero() {
-                return Self::zero();
-            }
-            let mut out = vec![0u64; self.limbs.len() + other.limbs.len()];
-            for (i, &left) in self.limbs.iter().enumerate() {
-                let mut carry = 0u128;
-                for (j, &right) in other.limbs.iter().enumerate() {
-                    carry += u128::from(out[i + j]) + u128::from(left) * u128::from(right);
-                    out[i + j] = carry as u64;
-                    carry >>= 64;
-                }
-                let mut k = i + other.limbs.len();
-                while carry > 0 {
-                    carry += u128::from(out[k]);
-                    out[k] = carry as u64;
-                    carry >>= 64;
-                    k += 1;
-                }
-            }
-            Self::normalized(out)
-        }
-
-        fn mul_u64(&self, factor: u64) -> Self {
-            self.mul(&Self::from_u64(factor))
-        }
-
-        fn add(&self, other: &Self) -> Self {
-            let width = self.limbs.len().max(other.limbs.len());
-            let mut out = Vec::with_capacity(width + 1);
-            let mut carry = 0u128;
-            for i in 0..width {
-                carry += u128::from(self.limbs.get(i).copied().unwrap_or(0))
-                    + u128::from(other.limbs.get(i).copied().unwrap_or(0));
-                out.push(carry as u64);
-                carry >>= 64;
-            }
-            if carry > 0 {
-                out.push(carry as u64);
-            }
-            Self::normalized(out)
-        }
-
-        fn cmp_nat(&self, other: &Self) -> std::cmp::Ordering {
-            // Leading zeros are already stripped, except the zero value's one limb.
-            let a_len = if self.is_zero() { 0 } else { self.limbs.len() };
-            let b_len = if other.is_zero() {
-                0
-            } else {
-                other.limbs.len()
-            };
-            match a_len.cmp(&b_len) {
-                std::cmp::Ordering::Equal => self.limbs[..a_len]
-                    .iter()
-                    .rev()
-                    .cmp(other.limbs[..b_len].iter().rev()),
-                order => order,
-            }
-        }
-
-        fn sub(&self, other: &Self) -> Self {
-            let mut out = Vec::with_capacity(self.limbs.len());
-            let mut borrow = 0i128;
-            for i in 0..self.limbs.len() {
-                let mut difference = self.limbs[i] as i128
-                    - i128::from(other.limbs.get(i).copied().unwrap_or(0))
-                    - borrow;
-                if difference < 0 {
-                    difference += 1i128 << 64;
-                    borrow = 1;
-                } else {
-                    borrow = 0;
-                }
-                out.push(difference as u64);
-            }
-            assert_eq!(borrow, 0, "subtracting a larger integer");
-            Self::normalized(out)
-        }
-
-        /// The integer formed by the bits at and above `shift`, low 64 of them.
-        fn shr_u64(&self, shift: u32) -> u64 {
-            let limb = (shift / 64) as usize;
-            let bit = shift % 64;
-            let low = self.limbs.get(limb).copied().unwrap_or(0);
-            if bit == 0 {
-                return low;
-            }
-            let high = self.limbs.get(limb + 1).copied().unwrap_or(0);
-            (low >> bit) | (high << (64 - bit))
-        }
-    }
-
-    struct Rat {
-        sign: i8,
-        num: Nat,
-        den: Nat,
-    }
-
-    impl Rat {
-        fn zero() -> Self {
-            Self {
-                sign: 0,
-                num: Nat::zero(),
-                den: Nat::from_u64(1),
-            }
-        }
-
-        fn add_recip(&mut self, negative: bool, den_term: Nat) {
-            let term = if negative { -1 } else { 1 };
-            if self.sign == 0 {
-                *self = Self {
-                    sign: term,
-                    num: Nat::from_u64(1),
-                    den: den_term,
-                };
-                return;
-            }
-            let left = self.num.mul(&den_term);
-            let (sign, num) = add_signed(self.sign, &left, term, &self.den);
-            let den = self.den.mul(&den_term);
-            *self = if sign == 0 {
-                Self::zero()
-            } else {
-                Self { sign, num, den }
-            };
-        }
-    }
-
-    fn add_signed(sign_a: i8, a: &Nat, sign_b: i8, b: &Nat) -> (i8, Nat) {
-        if sign_a == sign_b {
-            return (sign_a, a.add(b));
-        }
-        match a.cmp_nat(b) {
-            std::cmp::Ordering::Equal => (0, Nat::zero()),
-            std::cmp::Ordering::Greater => (sign_a, a.sub(b)),
-            std::cmp::Ordering::Less => (sign_b, b.sub(a)),
-        }
-    }
-
-    fn factorials_through(max: u32) -> Vec<Nat> {
-        let mut facts = Vec::with_capacity(max as usize + 1);
-        let mut running = Nat::from_u64(1);
-        facts.push(running.clone());
-        for k in 1..=max {
-            running = running.mul_u64(u64::from(k));
-            facts.push(running.clone());
-        }
-        facts
-    }
-
-    fn product(facts: &[Nat], args: &[i32]) -> Option<Nat> {
-        let mut acc = Nat::from_u64(1);
-        for &arg in args {
-            if arg < 0 {
-                return None;
-            }
-            acc = acc.mul(facts.get(arg as usize)?);
-        }
-        Some(acc)
-    }
-
-    /// Top 53 bits and the power of two they were shifted by.
-    fn mant_exp(value: &Nat) -> (u64, i32) {
-        const KEEP: u32 = 53;
-        let bits = value.bits();
-        if bits <= KEEP {
-            return (value.limbs.first().copied().unwrap_or(0), 0);
-        }
-        (value.shr_u64(bits - KEEP), (bits - KEEP) as i32)
-    }
-
-    fn ratio_f64(num: &Nat, den: &Nat) -> f64 {
-        let (numerator, num_exp) = mant_exp(num);
-        let (denominator, den_exp) = mant_exp(den);
-        (numerator as f64 / denominator as f64) * 2.0f64.powi(num_exp - den_exp)
-    }
-
-    fn exact_wigner(facts: &[Nat], l1: i32, l2: i32, l3: i32, m1: i32, m2: i32, m3: i32) -> f64 {
-        if m1 + m2 + m3 != 0 || l3 < (l1 - l2).abs() || l3 > l1 + l2 {
-            return 0.0;
-        }
-        let tmin = 0.max(l2 - l3 - m1).max(l1 - l3 + m2);
-        let tmax = (l1 + l2 - l3).min(l1 - m1).min(l2 + m2);
-        if tmin > tmax {
-            return 0.0;
-        }
-        let mut sum = Rat::zero();
-        for t in tmin..=tmax {
-            let Some(den) = product(
-                facts,
-                &[
-                    t,
-                    l1 + l2 - l3 - t,
-                    l1 - m1 - t,
-                    l2 + m2 - t,
-                    l3 - l2 + m1 + t,
-                    l3 - l1 - m2 + t,
-                ],
-            ) else {
-                continue;
-            };
-            sum.add_recip(t % 2 != 0, den);
-        }
-        if sum.sign == 0 {
-            return 0.0;
-        }
-        let Some(numerator) = product(
-            facts,
-            &[
-                l1 + l2 - l3,
-                l1 - l2 + l3,
-                -l1 + l2 + l3,
-                l1 - m1,
-                l1 + m1,
-                l2 - m2,
-                l2 + m2,
-                l3 - m3,
-                l3 + m3,
-            ],
-        ) else {
-            return 0.0;
-        };
-        let denominator = facts[(l1 + l2 + l3 + 1) as usize].clone();
-        let square_num = sum.num.mul(&sum.num).mul(&numerator);
-        let square_den = sum.den.mul(&sum.den).mul(&denominator);
-        let phase = if (l1 - l2 - m3) % 2 == 0 { 1.0 } else { -1.0 };
-        phase * f64::from(sum.sign) * ratio_f64(&square_num, &square_den).sqrt()
+        assert!(validate_l_max(MAX_L_MAX).is_ok());
+        assert!(validate_l_max(MAX_L_MAX + 1).is_err());
+        let l_max = 10usize;
+        let n_lm = (l_max + 1) * (l_max + 1);
+        let c: Vec<f64> = (0..n_lm).map(|i| ((i * 13 + 3) % 11) as f64 * 0.05).collect();
+        let out = from_c(&c, 1, l_max);
+        assert_eq!(out.len(), dim(1, l_max));
+        assert!(out.iter().all(|v| v.is_finite()));
+        assert!(out.iter().any(|v| v.abs() > 1e-12));
     }
 
     fn exact_cg(facts: &[Nat], l1: i32, m1: i32, l2: i32, m2: i32, l3: i32, m3: i32) -> f64 {
