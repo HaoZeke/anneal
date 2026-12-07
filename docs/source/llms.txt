@@ -1,0 +1,13 @@
+# anneal
+
+> Simulated annealing and global optimization library in Rust with Python bindings, built on typed ND objective primitives from eindir.
+
+- Documentation: https://anneal.rgoswami.me/
+- Repository: https://github.com/HaoZeke/anneal
+- Crate: `anneal-core` / `anneal`
+- Python package: `anneal`
+
+## Ecosystem
+
+- [eindir](https://eindir.rgoswami.me) — Typed primitives for ND objectives and sampling
+- [rgpycrumbs](https://rgpycrumbs.rgoswami.me) — Chemical physics utilities and visualization
