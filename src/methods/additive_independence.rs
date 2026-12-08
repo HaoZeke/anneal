@@ -74,10 +74,12 @@ pub fn additive_independence_sa<O: Objective<f64>>(
     }
     let mut n_evals = n_pilot;
 
-    // Best pilot point seeds the incumbent.
-    let mut best_idx = 0usize;
-    for i in 1..n_pilot {
-        if y[i] < y[best_idx] {
+    // Best finite pilot point seeds the incumbent.
+    let mut best_idx = (0..n_pilot)
+        .find(|&i| y[i].is_finite())
+        .unwrap_or(0);
+    for i in 0..n_pilot {
+        if y[i].is_finite() && (!y[best_idx].is_finite() || y[i] < y[best_idx]) {
             best_idx = i;
         }
     }
@@ -94,12 +96,41 @@ pub fn additive_independence_sa<O: Objective<f64>>(
         };
     }
 
-    let surrogate = AdditiveSurrogate::fit(pilot.view(), y.view(), bounds.clone(), degree);
+    let finite_rows: Vec<usize> = (0..n_pilot).filter(|&i| y[i].is_finite()).collect();
+    let surrogate = if finite_rows.len() > degree {
+        if finite_rows.len() == n_pilot {
+            Some(AdditiveSurrogate::fit(
+                pilot.view(),
+                y.view(),
+                bounds.clone(),
+                degree,
+            ))
+        } else {
+            let mut x_fin = Array2::<f64>::zeros((finite_rows.len(), dim));
+            let mut y_fin = Array1::<f64>::zeros(finite_rows.len());
+            for (dst, &src) in finite_rows.iter().enumerate() {
+                x_fin.row_mut(dst).assign(&pilot.row(src));
+                y_fin[dst] = y[src];
+            }
+            Some(AdditiveSurrogate::fit(
+                x_fin.view(),
+                y_fin.view(),
+                bounds.clone(),
+                degree,
+            ))
+        }
+    } else {
+        None
+    };
 
     let remaining = max_fevals - n_evals;
     let n_epochs = n_epochs.clamp(1, remaining);
     let block = (remaining / n_epochs).max(1);
-    let t_hi = fx.abs().max(1.0);
+    let t_hi = if fx.is_finite() {
+        fx.abs().max(1.0)
+    } else {
+        1.0
+    };
     let t_lo = 1e-3 * t_hi;
     let step: Array1<f64> = (0..dim)
         .map(|j| 0.1 * (bounds.high[j] - bounds.low[j]))
@@ -115,13 +146,24 @@ pub fn additive_independence_sa<O: Objective<f64>>(
         let n_local = (local_frac * n_block as f64).round() as usize;
         let n_global = n_block.saturating_sub(n_local);
 
-        // Global independence proposals from the tempered surrogate, plus a
-        // few local random-walk proposals around the incumbent. Collect both
-        // streams as candidate rows, then Metropolis-accept each against truth.
-        let global = surrogate.sample(n_global, temperature, grid_m, &mut rng);
+        // Global independence proposals from the tempered surrogate (or uniform
+        // box draws if too few finite pilot rows existed to fit a surrogate),
+        // plus local random-walk proposals around the incumbent.
         let mut candidates: Vec<Array1<f64>> = Vec::with_capacity(n_global + n_local);
-        for s in 0..n_global {
-            candidates.push(global.row(s).to_owned());
+        if let Some(surr) = &surrogate {
+            let global = surr.sample(n_global, temperature, grid_m, &mut rng);
+            for s in 0..n_global {
+                candidates.push(global.row(s).to_owned());
+            }
+        } else {
+            for _ in 0..n_global {
+                let mut cand = Array1::<f64>::zeros(dim);
+                for j in 0..dim {
+                    cand[j] =
+                        bounds.low[j] + rng.random::<f64>() * (bounds.high[j] - bounds.low[j]);
+                }
+                candidates.push(cand);
+            }
         }
         let rw_scale = 0.2 + 0.8 * (1.0 - frac);
         for _ in 0..n_local {
@@ -136,12 +178,15 @@ pub fn additive_independence_sa<O: Objective<f64>>(
         for cand in candidates {
             let fy = obj.eval(cand.view());
             n_evals += 1;
-            let accept = fy <= fx || rng.random::<f64>() < (-(fy - fx) / temperature).exp();
+            let accept = fy.is_finite()
+                && (!fx.is_finite()
+                    || fy <= fx
+                    || rng.random::<f64>() < (-(fy - fx) / temperature).exp());
             if accept {
                 x = cand.clone();
                 fx = fy;
             }
-            if fy < best_val {
+            if fy.is_finite() && (!best_val.is_finite() || fy < best_val) {
                 best_val = fy;
                 best_pos = cand;
             }
@@ -204,5 +249,62 @@ mod tests {
             }
         }
         assert!(hits >= 4, "expected >=4/5 global-basin hits, got {hits}");
+    }
+
+    #[test]
+    fn high_dim_underdetermined_pilot_and_tiny_budget_degrade_gracefully() {
+        let dim = 2048;
+        let bounds = Bounds::new(
+            Array1::from_elem(dim, -1.0),
+            Array1::from_elem(dim, 1.0),
+            0.0,
+        );
+        let obj = Styb { bounds };
+        // Underdetermined pilot (n_pilot=32 << 1 + dim*degree) completes cleanly.
+        let res = additive_independence_sa(&obj, 7, 64, 8, 17, 0.2, 4, 32);
+        assert!(res.n_evals <= 64);
+        assert!(res.best_val.is_finite());
+        assert_eq!(res.best_pos.len(), dim);
+
+        // Budget smaller than degree+1 returns best pilot without panicking.
+        let tiny = additive_independence_sa(&obj, 7, 4, 8, 17, 0.2, 4, 32);
+        assert_eq!(tiny.n_evals, 4);
+        assert!(tiny.best_val.is_finite());
+    }
+
+    #[test]
+    fn nonfinite_pilot_rows_do_not_poison_incumbent_or_surrogate() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct FirstNanObj {
+            bounds: Bounds<f64>,
+            calls: AtomicUsize,
+        }
+        impl Objective<f64> for FirstNanObj {
+            fn eval(&self, x: ArrayView1<f64>) -> f64 {
+                let k = self.calls.fetch_add(1, Ordering::Relaxed);
+                if k == 0 || k == 3 {
+                    return f64::NAN;
+                }
+                x.iter().map(|v| v * v).sum()
+            }
+            fn bounds(&self) -> &Bounds<f64> {
+                &self.bounds
+            }
+            fn dim(&self) -> usize {
+                self.bounds.dims
+            }
+        }
+        let dim = 6;
+        let obj = FirstNanObj {
+            bounds: Bounds::new(
+                Array1::from_elem(dim, -2.0),
+                Array1::from_elem(dim, 2.0),
+                0.0,
+            ),
+            calls: AtomicUsize::new(0),
+        };
+        let res = additive_independence_sa(&obj, 5, 80, 6, 17, 0.2, 5, 24);
+        assert!(res.best_val.is_finite());
+        assert!(res.n_evals <= 80);
     }
 }

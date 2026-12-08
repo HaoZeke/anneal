@@ -218,3 +218,26 @@ def test_additive_surrogate_from_points_recovers_separable():
     # Low-temperature draws concentrate near the separable minimum at 0.
     assert float(np.median(np.abs(samples))) < 0.5
     assert surr.pilot_work_units() == 0.0
+
+
+def test_additive_surrogate_high_dim_underdetermined_degrades_gracefully():
+    """High-dimensional underdetermined pilots (e.g. BA-L21LS, d=34134) never raise ValueError."""
+    rng = np.random.default_rng(11)
+    dim = 34134
+    low = np.full(dim, -1.0)
+    high = np.full(dim, 1.0)
+    X = rng.uniform(low, high, size=(32, dim))
+    y = np.sum(X[:, :8] ** 2, axis=1)
+    y[0] = float("nan")
+    surr = AdditiveSurrogate.from_points(X, y, low, high, degree=8)
+    assert surr.coeffs.shape == (dim, 8)
+    assert np.all(np.isfinite(surr.coeffs))
+    draws = surr.sample(4, 1.0, rng, grid_m=17)
+    assert draws.shape == (4, dim)
+    assert np.all(np.isfinite(draws))
+    assert np.all(draws >= low) and np.all(draws <= high)
+
+    # Fewer finite rows than degree+1 degrades to a flat finite surrogate.
+    flat = AdditiveSurrogate.from_points(X[:4], np.array([1.0, np.inf, np.nan, 2.0]), low, high, degree=8)
+    assert np.all(flat.coeffs == 0.0)
+    assert np.isfinite(flat.intercept)

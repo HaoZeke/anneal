@@ -124,8 +124,30 @@ def panel_tokens(system):
     return hits, wall
 
 
+def need_audit_history():
+    """Skip checkout-wide paper audit tests off CI when git history or audit refs are absent."""
+    if os.environ.get("CI"):
+        return
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed on this test host")
+    inside = subprocess.run(
+        ["git", "rev-parse", "--is-inside-work-tree"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if inside.returncode != 0:
+        pytest.skip("paper audit requires a git checkout with paper history")
+    audit_mod.fetch_audit_bench_refs()
+    problems = audit_mod.unauditable()
+    if problems:
+        pytest.skip(f"checkout lacks paper audit refs/history: {'; '.join(problems[:2])}")
+
+
 @pytest.fixture(scope="module")
 def audited():
+    need_audit_history()
     # run() fetches these before it builds the revision index. The checks
     # below build that index too, so they take the same fetch first.
     audit_mod.fetch_audit_bench_refs()
@@ -250,10 +272,12 @@ def test_untraced_numbers_are_still_quoted(audited):
 
 
 def test_script_exits_zero():
+    need_audit_history()
     assert audit_mod.run() == 0
 
 
 def test_paper_audit_has_no_drift(capsys):
+    need_audit_history()
     assert [(path, why) for path, _fragment, why in audit_mod.UNTRACED] == [
         ("bench/water-h2o20-goat/README.md", "the seed 16001 rows were not committed")]
     assert audit_mod.run() == 0
@@ -473,6 +497,7 @@ def _bench_fetch_git(tips, on_fetch):
 
 
 def test_a_moved_bench_ref_fails_its_pin(monkeypatch):
+    need_origin()
     pins = dict(audit_mod.bench_ref_pins())
     ref = "refs/audit/bench/crest-gaps"
     pins[ref] = "b" * 40

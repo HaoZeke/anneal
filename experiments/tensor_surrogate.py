@@ -164,6 +164,23 @@ class AdditiveSurrogate:
     coeffs: np.ndarray  # (dim, degree) per-coordinate Chebyshev coeffs
     degree: int
     pilot_work: float
+    col_means: np.ndarray | None = None  # (dim, degree) pilot basis column means
+
+    @staticmethod
+    def _solve_ridged(design: np.ndarray, rhs: np.ndarray) -> np.ndarray:
+        """Solve (D^T D + lambda I) c = D^T rhs via ridged Cholesky with lstsq fallback."""
+        deg = design.shape[1]
+        gram = design.T @ design
+        scale = float(np.trace(gram)) / max(deg, 1)
+        ridge = 1e-10 * max(scale, 1.0)
+        gram[np.diag_indices(deg)] += ridge
+        try:
+            chol = np.linalg.cholesky(gram)
+            y_tmp = np.linalg.solve(chol, rhs)
+            sol = np.linalg.solve(chol.T, y_tmp)
+        except np.linalg.LinAlgError:
+            sol, *_ = np.linalg.lstsq(gram, rhs, rcond=None)
+        return np.where(np.isfinite(sol), sol, 0.0)
 
     @classmethod
     def fit(cls, fn, low, high, dim, *, degree=8, n_pilot=None, rng=None):
@@ -171,43 +188,131 @@ class AdditiveSurrogate:
         low = np.asarray(low, float).reshape(-1)
         high = np.asarray(high, float).reshape(-1)
         if n_pilot is None:
-            n_pilot = max(256, 16 * dim)
+            # Backfitting reuses every pilot point across all coordinates, so
+            # the pilot scales with per-coordinate degree rather than dim.
+            n_pilot = max(256, 32 * degree)
         X = rng.uniform(low, high, size=(n_pilot, dim))
         y = np.array([fn(x) for x in X], dtype=float)
-        span = np.where(high > low, high - low, 1.0)
-        # block design: [1 | per-coordinate Chebyshev features], one LS solve
-        blocks = [np.ones((n_pilot, 1))]
-        for j in range(dim):
-            t = 2.0 * (X[:, j] - low[j]) / span[j] - 1.0
-            blocks.append(_cheb_design(t, degree))
-        design = np.concatenate(blocks, axis=1)
-        sol, *_ = np.linalg.lstsq(design, y, rcond=None)
-        intercept = float(sol[0])
-        coeffs = sol[1:].reshape(dim, degree)
-        return cls(low, high, intercept, coeffs, degree, float(n_pilot))
+        surr = cls.from_points(X, y, low, high, degree=degree)
+        surr.pilot_work = float(n_pilot)
+        return surr
 
     @classmethod
-    def from_points(cls, X, y, low, high, *, degree=8):
-        """Fit from already-evaluated points; charges no objective work."""
+    def from_points(cls, X, y, low, high, *, degree=8, n_passes: int = 12):
+        """Fit from already-evaluated points via O(d) backfitting; charges no objective work."""
         X = np.asarray(X, float)
         y = np.asarray(y, float).reshape(-1)
         low = np.asarray(low, float).reshape(-1)
         high = np.asarray(high, float).reshape(-1)
+        if X.ndim != 2 or X.shape[0] != y.shape[0]:
+            raise ValueError("X must be 2D with row count matching y")
         n, dim = X.shape
+        if dim == 0 or degree < 1:
+            return cls(
+                low,
+                high,
+                0.0,
+                np.zeros((dim, max(degree, 1))),
+                max(degree, 1),
+                0.0,
+                np.zeros((dim, max(degree, 1))),
+            )
+
+        # Keep only rows with finite objective values; degrade cleanly to a flat
+        # constant surrogate when too few finite pilot rows exist.
+        finite_mask = np.isfinite(y)
+        if int(np.count_nonzero(finite_mask)) <= degree:
+            finite_y = y[finite_mask]
+            intercept = float(np.median(finite_y)) if finite_y.size > 0 else 0.0
+            zeros = np.zeros((dim, degree), dtype=float)
+            return cls(low, high, intercept, zeros, degree, 0.0, zeros.copy())
+
+        X_fin = X[finite_mask]
+        y_fin = y[finite_mask]
+        n_fin = X_fin.shape[0]
         span = np.where(high > low, high - low, 1.0)
-        blocks = [np.ones((n, 1))]
-        for j in range(dim):
-            t = np.clip(2.0 * (X[:, j] - low[j]) / span[j] - 1.0, -1.0, 1.0)
-            blocks.append(_cheb_design(t, degree))
-        design = np.concatenate(blocks, axis=1)
-        sol, *_ = np.linalg.lstsq(design, y, rcond=None)
-        intercept = float(sol[0])
-        coeffs = sol[1:].reshape(dim, degree)
-        return cls(low, high, intercept, coeffs, degree, 0.0)
+        mean_y = float(np.mean(y_fin))
+        target = y_fin - mean_y
+
+        coeffs = np.zeros((dim, degree), dtype=float)
+        col_means = np.zeros((dim, degree), dtype=float)
+
+        # For moderate dimensions, cache per-coordinate centred designs and
+        # Cholesky factors for exact Gauss-Seidel backfitting (matches
+        # eindir_core::AdditiveSurrogate::fit_backfit). For very high dimensions
+        # (e.g., native CUTEst bundle adjustment at dim > 1024), stream passes
+        # to keep memory O(n * degree + dim * degree) and avoid O(n * d * deg)
+        # dense allocations or underdetermined joint-lstsq failures.
+        if dim <= 1024:
+            designs: list[np.ndarray] = []
+            chols: list[np.ndarray | None] = []
+            grams: list[np.ndarray] = []
+            for j in range(dim):
+                t = np.clip(2.0 * (X_fin[:, j] - low[j]) / span[j] - 1.0, -1.0, 1.0)
+                dj = _cheb_design(t, degree)
+                mj = dj.mean(axis=0)
+                col_means[j] = mj
+                dj = dj - mj
+                gram = dj.T @ dj
+                scale = float(np.trace(gram)) / degree
+                gram[np.diag_indices(degree)] += 1e-10 * max(scale, 1.0)
+                try:
+                    chol = np.linalg.cholesky(gram)
+                except np.linalg.LinAlgError:
+                    chol = None
+                designs.append(dj)
+                chols.append(chol)
+                grams.append(gram)
+
+            fitted = [np.zeros(n_fin, dtype=float) for _ in range(dim)]
+            total = np.zeros(n_fin, dtype=float)
+            for _ in range(max(1, n_passes)):
+                for j in range(dim):
+                    partial = target - (total - fitted[j])
+                    rhs = designs[j].T @ partial
+                    chol = chols[j]
+                    if chol is not None:
+                        c = np.linalg.solve(chol.T, np.linalg.solve(chol, rhs))
+                    else:
+                        c, *_ = np.linalg.lstsq(grams[j], rhs, rcond=None)
+                    c = np.where(np.isfinite(c), c, 0.0)
+                    new_fit = designs[j] @ c
+                    total = total - fitted[j] + new_fit
+                    fitted[j] = new_fit
+                    coeffs[j] = c
+        else:
+            # Streaming O(d) coordinate backfitting with bounded memory:
+            # when 1 + dim * degree >> n_fin, 2 damped Gauss-Seidel passes
+            # extract per-coordinate structure cleanly without dense Gram blowup.
+            total = np.zeros(n_fin, dtype=float)
+            prev_fit = np.zeros((dim, n_fin), dtype=float) if dim * n_fin <= 4_000_000 else None
+            passes = 2 if prev_fit is not None else 1
+            for _ in range(passes):
+                for j in range(dim):
+                    t = np.clip(2.0 * (X_fin[:, j] - low[j]) / span[j] - 1.0, -1.0, 1.0)
+                    dj = _cheb_design(t, degree)
+                    mj = dj.mean(axis=0)
+                    col_means[j] = mj
+                    dj = dj - mj
+                    if prev_fit is not None:
+                        partial = target - (total - prev_fit[j])
+                        c = cls._solve_ridged(dj, dj.T @ partial)
+                        new_fit = dj @ c
+                        total = total - prev_fit[j] + new_fit
+                        prev_fit[j] = new_fit
+                        coeffs[j] = c
+                    else:
+                        # Single-pass marginal fit when dim * n_fin exceeds memory budget.
+                        c = cls._solve_ridged(dj, dj.T @ target)
+                        coeffs[j] = c
+
+        return cls(low, high, mean_y, coeffs, degree, 0.0, col_means)
 
     def _coord_grid_energy(self, j: int, grid_m: int):
         t = np.linspace(-1.0, 1.0, grid_m)
         feats = _cheb_design(t, self.degree)  # (grid_m, degree)
+        if self.col_means is not None:
+            feats = feats - self.col_means[j]
         g = feats @ self.coeffs[j]  # energy contribution g_j
         xs = self.low[j] + 0.5 * (t + 1.0) * (self.high[j] - self.low[j])
         return xs, g
@@ -385,7 +490,10 @@ def additive_independence_sa(
     high = np.asarray(prob.high, float).reshape(-1)
     dim = int(prob.dim)
 
-    surr = AdditiveSurrogate.fit(prob.fn, low, high, dim, degree=degree, rng=rng)
+    n_pilot = min(max(256, 32 * degree), max(degree + 2, max_fevals // 2), max_fevals)
+    surr = AdditiveSurrogate.fit(
+        prob.fn, low, high, dim, degree=degree, n_pilot=n_pilot, rng=rng
+    )
     n_evals = int(round(surr.pilot_work_units()))
     if n_evals >= max_fevals:
         return float("inf"), max_fevals

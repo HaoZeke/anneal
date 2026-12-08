@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,25 @@ import tarfile
 from pathlib import Path
 
 import pytest
+
+_SANDBOX_REQUIRED_TOOLS = (
+    "awk",
+    "bash",
+    "bzip2",
+    "chmod",
+    "cp",
+    "dirname",
+    "grep",
+    "mkdir",
+    "mktemp",
+    "mv",
+    "paste",
+    "readlink",
+    "realpath",
+    "rm",
+    "sh",
+    "tar",
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "scripts" / "gmin_panel" / "build_gmin.sh"
@@ -171,6 +191,9 @@ def test_a_local_tarball_with_the_wrong_sha256_is_refused(tmp_path: Path, how: s
 
 
 def _make_builder_sandbox(tmp_path: Path) -> tuple[Path, Path, dict[str, str], Path]:
+    missing = [name for name in _SANDBOX_REQUIRED_TOOLS if shutil.which(name) is None]
+    if missing:
+        pytest.skip(f"missing host tools required by GMIN builder sandbox: {', '.join(missing)}")
     repo = tmp_path / "repo"
     for rel in (
         "scripts/gmin_pin.py",
@@ -276,8 +299,18 @@ def _make_builder_sandbox(tmp_path: Path) -> tuple[Path, Path, dict[str, str], P
         (stubs / tool).chmod(0o755)
 
     env = os.environ.copy()
-    for flag_var in ("FFLAGS", "FCFLAGS", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS"):
-        env.pop(flag_var, None)
+    for env_var in (
+        "FC",
+        "CC",
+        "CXX",
+        "FFLAGS",
+        "FCFLAGS",
+        "CFLAGS",
+        "CXXFLAGS",
+        "CPPFLAGS",
+        "LDFLAGS",
+    ):
+        env.pop(env_var, None)
     env["PATH"] = f"{stubs}:{env['PATH']}"
     env["GMIN_TARBALL"] = str(tarball)
     return repo, tarball, env, counter
@@ -614,31 +647,17 @@ def test_gmin_builders_work_without_gnu_sha256sum_or_nproc(
     filtered = tmp_path / "no-gnu-bin"
     filtered.mkdir()
     stubs_dir = Path(base_env["PATH"].split(os.pathsep)[0])
-    for name in (
-        "awk",
-        "bash",
-        "bzip2",
-        "chmod",
-        "cp",
-        "dirname",
-        "getconf",
-        "grep",
-        "mkdir",
-        "mktemp",
-        "mv",
-        "paste",
-        "python3",
-        "readlink",
-        "realpath",
-        "rm",
-        "sh",
-        "shasum",
-        "sysctl",
-        "tar",
-    ):
+    for name in (*_SANDBOX_REQUIRED_TOOLS, "getconf", "shasum", "sysctl"):
         found = shutil.which(name)
         if found is not None:
             (filtered / name).symlink_to(found)
+    # Wrap sys.executable instead of symlinking python3 so virtualenv
+    # interpreters retain pyvenv.cfg discovery under the restricted PATH.
+    python_shim = filtered / "python3"
+    python_shim.write_text(
+        f"#!/usr/bin/env bash\nexec {shlex.quote(sys.executable)} \"$@\"\n"
+    )
+    python_shim.chmod(0o755)
     env = dict(base_env)
     env["PATH"] = f"{stubs_dir}{os.pathsep}{filtered}"
     work = tmp_path / "work"
@@ -652,3 +671,23 @@ def test_gmin_builders_work_without_gnu_sha256sum_or_nproc(
         cmd.append(str(lib))
     subprocess.run(cmd, cwd=repo, env=env, check=True)
     assert any((work / "bin").iterdir())
+
+
+def test_builder_sandbox_ignores_inherited_compiler_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FC", "/nonexistent/gfortran")
+    monkeypatch.setenv("CC", "/nonexistent/gcc")
+    monkeypatch.setenv("CXX", "/nonexistent/g++")
+    repo, _tarball, base_env, _counter = _make_builder_sandbox(tmp_path)
+    sc_work = tmp_path / "sc-work"
+    darby_work = tmp_path / "darby-work"
+    env = dict(base_env, GMIN_SC_WORK=str(sc_work), GMIN_DARBY_WORK=str(darby_work))
+    subprocess.run(
+        ["bash", str(repo / "scripts/metal_h2h/build_gmin_sc.sh")],
+        cwd=repo,
+        env=env,
+        check=True,
+    )
+    note_lines = (sc_work / "gmin-source.txt").read_text().splitlines()
+    assert "fc=gfortran" in note_lines
