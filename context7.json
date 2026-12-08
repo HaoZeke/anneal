@@ -1,0 +1,22 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "anneal",
+  "description": "Typed simulated annealing, basin hopping, minima hopping, and cooperative global optimization in Rust with C, C++, and Python bindings.",
+  "excludeFolders": [
+    "benches",
+    "benchmarks",
+    "changelog.d",
+    "paper",
+    "scripts",
+    "tests",
+    ".github"
+  ],
+  "excludeFiles": [
+    "CHANGELOG.md",
+    "CODE_OF_CONDUCT.md",
+    "Cargo.lock",
+    "LICENSE",
+    "pixi.lock"
+  ],
+  "rules": []
+}

@@ -35,9 +35,9 @@ jobs:
     outputs:
       test-os: ${{ steps.matrix.outputs.test-os }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
         id: paths
         with:
           filters: |
@@ -68,12 +68,12 @@ jobs:
     name: Lint (fmt + clippy)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
 
@@ -140,7 +140,7 @@ jobs:
       - name: Checkout Vesin
         id: vesin
         if: ${{ !cancelled() }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: Luthaf/vesin
           ref: 5ac39b6e57a8f00c717f08c83f93ee4746d6e471
@@ -150,7 +150,7 @@ jobs:
       - name: Checkout IRA
         id: ira
         if: ${{ !cancelled() }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mammasmias/IterativeRotationsAssignments
           ref: 2b2fc312569a5a50183ca82b2f260ebaaf87c508
@@ -195,7 +195,7 @@ jobs:
       - name: Install Cocogitto
         id: cocogitto
         if: ${{ !cancelled() }}
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:
           tool: cocogitto
 
@@ -329,14 +329,14 @@ jobs:
       # pytest/test_paper_audit.py looks up the revision every committed row
       # cites, and checks that each entry of bench/revision-aliases.csv is
       # on a branch fetched from GitHub. A shallow clone has neither.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -347,7 +347,7 @@ jobs:
         run: bash scripts/ci_free_disk.sh
 
       - name: Checkout Vesin
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: Luthaf/vesin
           ref: 5ac39b6e57a8f00c717f08c83f93ee4746d6e471
@@ -355,7 +355,7 @@ jobs:
           persist-credentials: false
 
       - name: Checkout IRA
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           repository: mammasmias/IterativeRotationsAssignments
           ref: 2b2fc312569a5a50183ca82b2f260ebaaf87c508
@@ -406,7 +406,7 @@ jobs:
       # when PATH names another interpreter, so a cell rebuilds only the
       # pyo3 crates. Pull requests read the entries that main and develop
       # pushes save.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ". -> ../tmp/anneal-target"
           key: features-${{ matrix.os }}
@@ -512,16 +512,16 @@ jobs:
         os: [ubuntu-latest, macos-15, macos-26]
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Free disk space
         if: runner.os == 'Linux'
         run: bash scripts/ci_free_disk.sh
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ". -> ../tmp/anneal-target"
           key: default-${{ matrix.os }}
@@ -538,12 +538,12 @@ jobs:
     name: Build and install the sdist
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
 
@@ -570,10 +570,10 @@ jobs:
     name: FFI smoke (linux + cargo-c + valgrind)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Install system dependencies
         run: |
@@ -582,12 +582,12 @@ jobs:
             pkg-config libssl-dev valgrind libc6-dbg
 
       - name: Install cargo-c
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:
           tool: cargo-c
 
       - name: Install cbindgen
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2
         with:
           tool: cbindgen
 
@@ -659,9 +659,9 @@ jobs:
     name: Version source of truth
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.12"
 
