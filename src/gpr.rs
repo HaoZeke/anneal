@@ -207,7 +207,10 @@ pub struct GpConfig {
     pub tp_hyperprior_b: f64,
     /// Whether to use a residual screened-Coulomb prior mean.
     pub use_zbl_prior_mean: c_int,
-    /// Solver backend: 1 for the HS-SVD stable basis, 0 for Cholesky.
+    /// Whether to use a Teng Morse force-field prior mean.
+    pub use_ff_prior_mean: c_int,
+    /// Solver backend: `gpr_hssvd_backend_t` (ABI 1.19: 0 = default HS-SVD,
+    /// 1 = HS-SVD stable basis, 2 = Cholesky).
     ///
     /// See [`Solve`] for what the two are and why both are reachable.
     pub use_hssvd_backend: c_int,
@@ -247,11 +250,11 @@ pub enum Solve {
 }
 
 impl Solve {
-    /// The flag the C API wants.
+    /// The `gpr_hssvd_backend_t` value the C API wants (ABI 1.19).
     fn flag(self) -> c_int {
         match self {
             Solve::StableBasis => 1,
-            Solve::Cholesky => 0,
+            Solve::Cholesky => 2,
         }
     }
 }
@@ -548,10 +551,10 @@ impl GpSurrogate {
         if unsafe { gpr_model_get_hssvd_backend(self.model, &mut v) } != 0 {
             return None;
         }
-        Some(if v != 0 {
-            Solve::StableBasis
-        } else {
+        Some(if v == 2 {
             Solve::Cholesky
+        } else {
+            Solve::StableBasis
         })
     }
 }
@@ -731,6 +734,355 @@ impl GpSurrogate {
             }
         }
         pick
+    }
+}
+
+/// Covariance kernel family for [`GprScalarSurrogate`] (`gpr_bq_kernel_t`, ABI 1.17).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BqKernel {
+    /// Squared-exponential (Gaussian RBF) kernel.
+    #[default]
+    SquaredExponential = 0,
+    /// Product Matérn-3/2 kernel.
+    Matern32Product = 1,
+    /// Product Matérn-5/2 kernel.
+    Matern52Product = 2,
+    /// Isotropic Matérn-3/2 kernel.
+    Matern32Isotropic = 3,
+    /// Isotropic Matérn-5/2 kernel.
+    Matern52Isotropic = 4,
+}
+
+/// Hyperparameter inference mode for [`GprScalarSurrogate`] (`gpr_bq_hyper_mode_t`, ABI 1.17).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BqHyperMode {
+    /// Hold configured hyperparameters fixed.
+    Fixed = 0,
+    /// Maximum marginal likelihood.
+    #[default]
+    MaxLikelihood = 1,
+    /// Maximum a posteriori under the Student-t / log-normal prior.
+    Map = 2,
+    /// Student-t marginalization.
+    TpMarginal = 3,
+    /// Full hyperparameter marginalization.
+    Marginalized = 4,
+}
+
+/// Configuration mirroring `gpr_bq_config_t` (ABI 1.17) field for field.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct BqConfig {
+    /// Input descriptor dimension.
+    pub dimension: c_int,
+    /// Kernel family (`gpr_bq_kernel_t`).
+    pub kernel: c_int,
+    /// Automatic relevance determination (0 = isotropic, 1 = ARD).
+    pub ard: c_int,
+    /// Hyperparameter treatment (`gpr_bq_hyper_mode_t`).
+    pub hyper_mode: c_int,
+    /// Signal variance (0 = auto-initialised).
+    pub magn_sigma2: f64,
+    /// Shared initial length scale (0 = auto-initialised).
+    pub lengthscale: f64,
+    /// Extra isotropic observation-noise variance.
+    pub extra_sigma2: f64,
+    /// Whether to optimize `extra_sigma2` during hyperparameter fitting.
+    pub optimize_extra_sigma2: c_int,
+    /// Numerical diagonal jitter variance.
+    pub jitter_sigma2: f64,
+    /// Condition-number cap for adaptive jitter.
+    pub kappa_max: f64,
+    /// Constant prior mean profile switch (1 = enabled, 0 = zero mean).
+    pub use_prior_mean: c_int,
+    /// Length-scale prior location.
+    pub ls_prior_mu: f64,
+    /// Length-scale prior scale squared.
+    pub ls_prior_s2: f64,
+    /// Length-scale prior degrees of freedom.
+    pub ls_prior_nu: f64,
+    /// Student-t inverse-gamma shape.
+    pub tp_hyperprior_a: f64,
+    /// Student-t inverse-gamma scale.
+    pub tp_hyperprior_b: f64,
+    /// Quadrature nodes (Bayesian quadrature mode).
+    pub quad_nodes: c_int,
+    /// Gauss-Legendre panel limit.
+    pub gl_max_panels: c_int,
+    /// Hyperparameter optimizer iteration cap.
+    pub max_iter: c_int,
+    /// Optimizer function tolerance.
+    pub tol_func: f64,
+    /// Optimizer step tolerance.
+    pub tol_sol: f64,
+    /// Verbosity level (0 = silent).
+    pub report_level: c_int,
+    /// Candidate noise interpolation flag.
+    pub interpolate_candidate_noise: c_int,
+}
+
+unsafe extern "C" {
+    fn gpr_bq_config_defaults() -> BqConfig;
+    fn gpr_bq_create(config: *const BqConfig) -> *mut c_void;
+    fn gpr_bq_destroy(bq: *mut c_void);
+    fn gpr_bq_dimension(bq: *mut c_void) -> c_int;
+    fn gpr_bq_n_observations(bq: *mut c_void) -> c_int;
+    fn gpr_bq_train_checked(
+        bq: *mut c_void,
+        x: *const f64,
+        x_len: usize,
+        y: *const f64,
+        y_len: usize,
+        noise_var: *const f64,
+        noise_var_len: usize,
+        n_obs: c_int,
+        n_dims: c_int,
+    ) -> c_int;
+    fn gpr_bq_append_checked(
+        bq: *mut c_void,
+        x_new: *const f64,
+        x_len: usize,
+        y_new: *const f64,
+        y_len: usize,
+        noise_var_new: *const f64,
+        noise_var_len: usize,
+        n_new: c_int,
+        n_dims: c_int,
+        refit: c_int,
+    ) -> c_int;
+    fn gpr_bq_predict_batch_checked(
+        bq: *mut c_void,
+        x_queries: *const f64,
+        x_len: usize,
+        mean_out: *mut f64,
+        mean_len: usize,
+        var_out: *mut f64,
+        var_len: usize,
+        n_queries: c_int,
+        n_dims: c_int,
+    ) -> c_int;
+    fn gpr_bq_get_extra_sigma2(bq: *mut c_void, out: *mut f64) -> c_int;
+}
+
+impl BqConfig {
+    /// Library defaults for a `dimension`-dimensional descriptor-space GP.
+    pub fn for_descriptors(dimension: usize) -> Self {
+        let mut cfg = unsafe { gpr_bq_config_defaults() };
+        cfg.dimension = dimension as c_int;
+        cfg.kernel = BqKernel::Matern52Isotropic as c_int;
+        cfg.ard = 0;
+        cfg.hyper_mode = BqHyperMode::MaxLikelihood as c_int;
+        cfg.extra_sigma2 = 1e-4;
+        cfg.jitter_sigma2 = 1e-8;
+        cfg.max_iter = 40;
+        cfg.report_level = 0;
+        cfg
+    }
+}
+
+/// Scalar Gaussian process over invariant descriptor vectors (`gpr_bq_t`, ABI 1.17).
+///
+/// Unlike [`GpSurrogate`], whose joint gradient-enhanced matrix scales as
+/// `O((M (3N + 1))^3)` in labeled Cartesian coordinates and breaks under atom
+/// permutation, `GprScalarSurrogate` models scalar basin energies `E(phi)` over
+/// arbitrary `d`-dimensional invariant descriptors `phi(x)` in `O(M^3)` time
+/// independent of system size `N`. Distinct handles are thread-safe under
+/// `gpr_optim` ABI 1.17 without requiring the global [`LIVE`] singleton lock.
+pub struct GprScalarSurrogate {
+    handle: *mut c_void,
+    dim: usize,
+    capacity: usize,
+    features: Vec<f64>,
+    values: Vec<f64>,
+    noise: Vec<f64>,
+    trained: bool,
+}
+
+unsafe impl Send for GprScalarSurrogate {}
+
+impl GprScalarSurrogate {
+    /// Create a descriptor-space scalar GP holding at most `capacity` points.
+    pub fn new(dim: usize, capacity: usize, config: &BqConfig) -> Option<Self> {
+        if dim == 0 || capacity == 0 || config.dimension as usize != dim {
+            return None;
+        }
+        let handle = unsafe { gpr_bq_create(config) };
+        if handle.is_null() {
+            return None;
+        }
+        Some(Self {
+            handle,
+            dim,
+            capacity,
+            features: Vec::new(),
+            values: Vec::new(),
+            noise: Vec::new(),
+            trained: false,
+        })
+    }
+
+    /// Input descriptor dimension.
+    pub fn dim(&self) -> usize {
+        self.dim
+    }
+
+    /// Library-reported input dimension.
+    pub fn library_dim(&self) -> usize {
+        unsafe { gpr_bq_dimension(self.handle) }.max(0) as usize
+    }
+
+    /// Number of stored observations.
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Whether no observations are stored.
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    /// Whether a posterior has been trained.
+    pub fn trained(&self) -> bool {
+        self.trained
+    }
+
+    /// Number of observations held inside the library handle.
+    pub fn library_observations(&self) -> usize {
+        unsafe { gpr_bq_n_observations(self.handle) }.max(0) as usize
+    }
+
+    /// Record one invariant descriptor observation `(phi, energy, noise_var)`.
+    pub fn record(&mut self, phi: &[f64], energy: f64, noise_var: f64) {
+        if phi.len() != self.dim
+            || !energy.is_finite()
+            || !noise_var.is_finite()
+            || noise_var < 0.0
+            || phi.iter().any(|v| !v.is_finite())
+        {
+            return;
+        }
+        self.features.extend_from_slice(phi);
+        self.values.push(energy);
+        self.noise.push(noise_var);
+        while self.values.len() > self.capacity {
+            self.features.drain(0..self.dim);
+            self.values.remove(0);
+            self.noise.remove(0);
+        }
+    }
+
+    /// Fit the descriptor-space posterior on all buffered observations.
+    pub fn train(&mut self) -> i32 {
+        let n_obs = self.values.len();
+        if n_obs < 2 {
+            return -1;
+        }
+        let rc = unsafe {
+            gpr_bq_train_checked(
+                self.handle,
+                self.features.as_ptr(),
+                self.features.len(),
+                self.values.as_ptr(),
+                self.values.len(),
+                self.noise.as_ptr(),
+                self.noise.len(),
+                n_obs as c_int,
+                self.dim as c_int,
+            )
+        };
+        self.trained = rc == 0;
+        rc
+    }
+
+    /// Incrementally append one observation to an already trained model.
+    pub fn append(&mut self, phi: &[f64], energy: f64, noise_var: f64, refit: bool) -> i32 {
+        if !self.trained || phi.len() != self.dim || !energy.is_finite() || noise_var < 0.0 {
+            return -1;
+        }
+        if self.values.len() >= self.capacity {
+            self.record(phi, energy, noise_var);
+            return self.train();
+        }
+        let rc = unsafe {
+            gpr_bq_append_checked(
+                self.handle,
+                phi.as_ptr(),
+                phi.len(),
+                &energy,
+                1,
+                &noise_var,
+                1,
+                1,
+                self.dim as c_int,
+                c_int::from(refit),
+            )
+        };
+        if rc == 0 {
+            self.features.extend_from_slice(phi);
+            self.values.push(energy);
+            self.noise.push(noise_var);
+        }
+        rc
+    }
+
+    /// Posterior latent means and variances at a batch of query descriptors.
+    pub fn predict_batch(&self, queries: &[&[f64]]) -> Option<(Vec<f64>, Vec<f64>)> {
+        if !self.trained || queries.is_empty() {
+            return None;
+        }
+        let n_q = queries.len();
+        let mut flat = Vec::with_capacity(n_q * self.dim);
+        for q in queries {
+            if q.len() != self.dim || q.iter().any(|v| !v.is_finite()) {
+                return None;
+            }
+            flat.extend_from_slice(q);
+        }
+        let mut means = vec![0.0; n_q];
+        let mut vars = vec![0.0; n_q];
+        let rc = unsafe {
+            gpr_bq_predict_batch_checked(
+                self.handle,
+                flat.as_ptr(),
+                flat.len(),
+                means.as_mut_ptr(),
+                means.len(),
+                vars.as_mut_ptr(),
+                vars.len(),
+                n_q as c_int,
+                self.dim as c_int,
+            )
+        };
+        if rc != 0 {
+            return None;
+        }
+        for v in &mut vars {
+            *v = v.max(0.0);
+        }
+        Some((means, vars))
+    }
+
+    /// Posterior latent `(mean, variance)` at a single descriptor query.
+    pub fn predict_one(&self, query: &[f64]) -> Option<(f64, f64)> {
+        let (means, vars) = self.predict_batch(&[query])?;
+        Some((means[0], vars[0]))
+    }
+
+    /// Marginal GP mutual-information gain `0.5 * ln(1 + var / noise_var)` for a query.
+    pub fn mutual_information_gain(&self, query: &[f64]) -> Option<f64> {
+        let (_, var) = self.predict_one(query)?;
+        let mut extra = 1e-4;
+        let _ = unsafe { gpr_bq_get_extra_sigma2(self.handle, &mut extra) };
+        let noise = extra.max(1e-8);
+        Some(0.5 * libm::log1p(var / noise))
+    }
+}
+
+impl Drop for GprScalarSurrogate {
+    fn drop(&mut self) {
+        unsafe { gpr_bq_destroy(self.handle) };
     }
 }
 
@@ -1063,8 +1415,10 @@ mod tests {
             vf.sqrt(),
             far_err / vf.sqrt()
         );
+        // In ABI 1.25+, gpr_model_config_defaults() sets sigma2 = jitter_sigma2 = 1e-4,
+        // flooring the near predictive sd at ~1e-2 while far sd grows by >10x.
         assert!(
-            vf.sqrt() > 1000.0 * vn.sqrt(),
+            vf.sqrt() > 10.0 * vn.sqrt(),
             "the model is no less certain away from its data: {:.3e} against {:.3e}",
             vf.sqrt(),
             vn.sqrt()
@@ -1349,5 +1703,51 @@ mod tests {
         // And at zero kappa it is the mean, so a caller can turn exploration
         // off and get a pure surrogate descent.
         assert!((lower_confidence_bound(-400.0, 25.0, 0.0) - 400.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn scalar_descriptor_gp_is_permutation_invariant_and_predicts_held_out() {
+        let n = 13;
+        let base = cluster(n, 0.0, 19);
+        let desc = |x: &[f64]| {
+            let arr = ndarray::ArrayView1::from(x);
+            crate::info_rl::descriptor::scale_free_descriptor(arr, n, false).0
+        };
+        let d = desc(&base).len();
+        let cfg = BqConfig::for_descriptors(d);
+        let mut gp = GprScalarSurrogate::new(d, 64, &cfg).expect("scalar GP creation failed");
+        assert_eq!(gp.library_dim(), d);
+
+        for k in 0..16u64 {
+            let j = cluster(n, 0.05, 2000 + k * 17);
+            let x: Vec<f64> = base
+                .iter()
+                .zip(j.iter())
+                .map(|(a, b)| a + 0.18 * b)
+                .collect();
+            let (e, _) = lj(&x, n);
+            let phi = desc(&x);
+            gp.record(&phi, e, 1e-4);
+        }
+        assert_eq!(gp.train(), 0, "scalar GP train failed");
+        assert_eq!(gp.library_observations(), 16);
+
+        let j = cluster(n, 0.05, 888_887);
+        let x: Vec<f64> = base
+            .iter()
+            .zip(j.iter())
+            .map(|(a, b)| a + 0.18 * b)
+            .collect();
+        let xp = relabel(&x, &derangement(n));
+        let phi_x = desc(&x);
+        let phi_xp = desc(&xp);
+        let (m1, v1) = gp.predict_one(&phi_x).expect("predict x failed");
+        let (m2, v2) = gp.predict_one(&phi_xp).expect("predict xp failed");
+        assert!(
+            (m1 - m2).abs() < 1e-11 && (v1 - v2).abs() < 1e-11,
+            "descriptor GP broke permutation invariance: ({m1}, {v1}) vs ({m2}, {v2})"
+        );
+        let mi = gp.mutual_information_gain(&phi_x).expect("mi failed");
+        assert!(mi >= 0.0 && mi.is_finite());
     }
 }

@@ -150,6 +150,8 @@ pub mod graphkey;
 pub mod hessian_fit;
 /// Per-epoch run history returned by `run_rs`.
 pub mod history;
+/// Unified information-theoretic descriptor-RL global optimization engine.
+pub mod info_rl;
 /// nng REQ/REP for [`crate::methods::minima_hopping::MinimumHistory`] observe / mark_accepted.
 #[cfg(feature = "history-nng")]
 pub mod history_nng;

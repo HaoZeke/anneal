@@ -20,11 +20,13 @@
 //! site left out. Water sites use the parameters of the global
 //! minimisation program (GMIN).
 
+use anneal_core::descriptor_space::{DescriptorGeometry, universal_descriptor_space};
+use anneal_core::info_rl::{ArmSelectionMode, InfoRlConfig, ProviderDescriptorMap, run_info_rl};
 use anneal_core::methods::cluster_hopping::{Config, Ledger, Outcome, random_cluster_in_radius};
 use anneal_core::methods::cluster_search::search_from;
 use anneal_core::potentials::{
-    GminTip4p, PairPotential, energy_ohh, gmin_coords_text, gmin_tip4p_sites, gmin_water_geometry,
-    random_tip4p_cluster,
+    GminTip4p, Gupta, PairPotential, energy_ohh, gmin_coords_text, gmin_tip4p_sites,
+    gmin_water_geometry, random_tip4p_cluster,
 };
 use eindir_core::Objective;
 use eindir_core::bounds::Bounds;
@@ -42,6 +44,12 @@ const TRACE_STEP: f64 = 1.0e-7;
 
 enum Model {
     Pair(PairPotential),
+    ScaledPair {
+        inner: PairPotential,
+        alpha: f64,
+        gamma: f64,
+    },
+    Metal(Gupta),
     Water(GminTip4p),
 }
 
@@ -66,6 +74,15 @@ impl Counted {
         let mark = Instant::now();
         let (e, g) = match &self.model {
             Model::Pair(p) => p.value_and_gradient(x),
+            Model::ScaledPair {
+                inner,
+                alpha,
+                gamma,
+            } => {
+                let (e0, g0) = inner.value_and_gradient(x);
+                (alpha * e0 + gamma, g0 * *alpha)
+            }
+            Model::Metal(p) => p.value_and_gradient(x),
             Model::Water(p) => p.value_and_gradient(x),
         };
         self.pot_ns
@@ -95,6 +112,8 @@ impl Objective<f64> for Counted {
     fn dim(&self) -> usize {
         match &self.model {
             Model::Pair(p) => Objective::dim(p),
+            Model::ScaledPair { inner, .. } => Objective::dim(inner),
+            Model::Metal(p) => Objective::dim(p),
             Model::Water(p) => Objective::dim(p),
         }
     }
@@ -102,6 +121,8 @@ impl Objective<f64> for Counted {
     fn bounds(&self) -> &Bounds<f64> {
         match &self.model {
             Model::Pair(p) => p.bounds(),
+            Model::ScaledPair { inner, .. } => inner.bounds(),
+            Model::Metal(p) => p.bounds(),
             Model::Water(p) => p.bounds(),
         }
     }
@@ -204,6 +225,63 @@ fn xyz(symbols: &[&str], coords: &[f64], comment: &str) -> String {
     s
 }
 
+fn is_info_rl_arm(arm: &str) -> bool {
+    matches!(
+        arm,
+        "info_rl"
+            | "info_rl_uniform"
+            | "info_rl_thompson"
+            | "info_rl_fixed_t"
+            | "info_rl_no_renyi"
+            | "info_rl_no_voi"
+            | "info_rl_gpr"
+            | "info_rl_univ"
+    )
+}
+
+fn info_rl_config(
+    arm: &str,
+    kind: &str,
+    n: usize,
+    water: bool,
+    start: ArrayView1<f64>,
+) -> InfoRlConfig {
+    let mut cfg = InfoRlConfig::unified(n, water);
+    cfg.system_label = format!("{kind}{n}");
+    match arm {
+        "info_rl" => {}
+        "info_rl_uniform" => {
+            cfg.arm_mode = ArmSelectionMode::Uniform;
+        }
+        "info_rl_thompson" => {
+            cfg.arm_mode = ArmSelectionMode::CostThompson;
+        }
+        "info_rl_fixed_t" => {
+            cfg.use_gibbs_kl = false;
+            cfg.fixed_temperature = 1.0;
+        }
+        "info_rl_no_renyi" => {
+            cfg.use_renyi_bias = false;
+        }
+        "info_rl_no_voi" => {
+            cfg.use_voi_screen = false;
+        }
+        "info_rl_gpr" => {
+            cfg.use_gpr_surrogate = true;
+        }
+        "info_rl_univ" => {
+            if let Ok(geom) = DescriptorGeometry::finite(1.0) {
+                let space = universal_descriptor_space(geom);
+                if let Ok(map) = ProviderDescriptorMap::new(space, n, water, None, start) {
+                    cfg.descriptor_map = Some(Arc::new(map));
+                }
+            }
+        }
+        other => panic!("unknown info_rl arm {other}"),
+    }
+    cfg
+}
+
 fn main() {
     anneal_core::install_rgpot_kernels!();
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -224,6 +302,32 @@ fn main() {
         (
             Model::Water(GminTip4p::new(n)),
             random_tip4p_cluster(n, &mut rng),
+        )
+    } else if kind == "gupta_au" {
+        let metal = Gupta::copper_gold(0, n);
+        let r0 = Gupta::homonuclear_r0(anneal_core::potentials::GOLD_Z).unwrap_or(2.884);
+        let radius = 0.85 * r0 * (n as f64).cbrt();
+        let mut rng = StdRng::seed_from_u64(seed);
+        let start = random_cluster_in_radius(n, radius, 0.8 * r0, &mut rng);
+        (Model::Metal(metal), start)
+    } else if kind == "lj_scaled" {
+        let scale_alpha = rho.max(1e-9);
+        let scale_gamma = std::env::var("H2H_SCALE_GAMMA")
+            .ok()
+            .and_then(|s| s.parse::<f64>().ok())
+            .unwrap_or(1.0e3);
+        let pair = PairPotential::lennard_jones(n);
+        let sphere = Config::for_cluster(n);
+        let mut rng = StdRng::seed_from_u64(seed);
+        let start =
+            random_cluster_in_radius(n, sphere.start_radius(), sphere.min_separation, &mut rng);
+        (
+            Model::ScaledPair {
+                inner: pair,
+                alpha: scale_alpha,
+                gamma: scale_gamma,
+            },
+            start,
         )
     } else {
         let pair = match kind {
@@ -260,28 +364,33 @@ fn main() {
     };
     let mut ledger = Ledger::with_stop(budget, stop);
     let started = Instant::now();
-    let out: Outcome = match (water, arm) {
-        (true, _) => {
-            search_from(
-                &objective,
-                &water_config(arm, n),
-                &mut ledger,
-                start.view(),
-                seed,
-            )
-            .expect("finite start")
-            .0
-        }
-        (false, _) => {
-            search_from(
-                &objective,
-                &atomic_config(arm, n),
-                &mut ledger,
-                start.view(),
-                seed,
-            )
-            .expect("finite start")
-            .0
+    let out: Outcome = if is_info_rl_arm(arm) {
+        let cfg = info_rl_config(arm, kind, n, water, start.view());
+        run_info_rl(&objective, &cfg, &mut ledger, start.view(), seed).into_cluster_outcome()
+    } else {
+        match (water, arm) {
+            (true, _) => {
+                search_from(
+                    &objective,
+                    &water_config(arm, n),
+                    &mut ledger,
+                    start.view(),
+                    seed,
+                )
+                .expect("finite start")
+                .0
+            }
+            (false, _) => {
+                search_from(
+                    &objective,
+                    &atomic_config(arm, n),
+                    &mut ledger,
+                    start.view(),
+                    seed,
+                )
+                .expect("finite start")
+                .0
+            }
         }
     };
     let wall = started.elapsed().as_secs_f64();
