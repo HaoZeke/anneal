@@ -601,6 +601,7 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
         let (e_final, x_final, rem_evals) = if part_conv || ledger.remaining() == 0 {
             (e_part, x_part, 0usize)
         } else {
+            #[cfg_attr(not(feature = "gpr"), allow(unused_mut))]
             let mut decision = voi.decide(&feat, tau_energy, &mut rng);
             // When GPridge descriptor-space GP is active and trained, fuse its
             // standardized posterior at `part_desc.phi` with the Student-t VoI

@@ -1063,9 +1063,11 @@ above by \(\frac{1}{2\sigma_n^2}\mathrm{tr}(K)\)
 
 \textbf{Theorem 4 (Exact Student-\(t\) Value-of-Information quench screening).}
 After a short partial quench of \(k\) gradient steps yielding energy
-\(E_k\), gradient norm \(g_k\), cumulative descent \(\Delta E_k\), and
-descriptor novelty \(d_{\min}\), an online Bayesian linear regression in
-dimensionless coordinates produces a predictive Student-\(t\) distribution
+\(E_k\), initial and mid-probe energies \(E_0, E_{k/2}\), and gradient
+norms \(\|g_0\|, \|g_k\|\), an online Bayesian linear regression in
+dimensionless coordinates
+\(\psi = [1,\, (E_0-E_k)/T^*,\, (E_{k/2}-E_k)/T^*,\, \ln(1+\|g_k\| r_0/T^*),\, \ln(1+\|g_k\|/\|g_0\|)]\)
+produces a predictive Student-\(t\) distribution
 \(t_\nu(\mu, s^2)\) for the final quenched energy \(E_{\mathrm{final}}\).
 Defining the threshold \(\tau = E_{\mathrm{best}} + \delta T^*\) and
 standardized margin \(z = (\tau - \mu)/s\), the Expected Value of Quench
@@ -1106,10 +1108,10 @@ universal machine-learned surfaces: LJ\(_{38}\), M\(_{55}\) (\(\rho=14\)),
 Gupta Au\(_{55}\), rigid TIP4P (H\(_2\)O)\(_{12}\), and PET-MAD 1.0.2 on
 Au\(_{13}\), Si\(_{10}\), and (H\(_2\)O)\(_6\).
 Four scale-invariant predictors are recorded at the probe step \(k\):
-\(x_1 = (E_k - E_{\mathrm{best}})/T^*\) (dimensionless energy excess),
-\(x_2 = \|g_k\| r_0 / T^*\) (dimensionless residual force),
-\(x_3 = \Delta E_k / T^*\) (dimensionless partial descent), and
-\(x_4 = d_{\min} / \ell\) (normalized descriptor novelty).
+\(x_1 = (E_0 - E_k)/T^*\) (cumulative partial drop),
+\(x_2 = (E_{k/2} - E_k)/T^*\) (late-stage partial drop),
+\(x_3 = \|g_k\| r_0 / T^*\) (dimensionless residual gradient magnitude), and
+\(x_4 = \|g_k\| / (\|g_0\| + 10^{-12})\) (gradient contraction ratio).
 Following the complexity--accuracy Pareto methodology of symbolic regression
 \cite{cranmerPysr2023} evaluated by leave-one-system-out (LOSO)
 cross-validation across all seven potentials, we construct the exact Pareto
@@ -1136,13 +1138,13 @@ Three physical conclusions emerge directly from the frontier (target
 standard deviation \(\sigma_y = 7.70\)).
 First, even the single-term law at \(C=1\), \(y = 0.2842\,x_3\), already
 captures \(R^2 = 0.577\) (in-sample RMSE \(5.00\), LOSO RMSE \(5.97\)),
-establishing that partial-quench descent scaled by the Gibbs--KL
-temperature \(T^*\) is the dominant universal predictor across all seven
-potentials.
-Second, adding the dimensionless force norm \(x_2\) at \(C=3\)
-(\(y = 0.2152\,x_2 + 0.2208\,x_3\)) reaches \(R^2 = 0.600\)
-(RMSE \(4.87\), LOSO \(5.96\)), while attenuating the force term by
-descriptor novelty at \(C=5\) yields
+establishing that the dimensionless residual gradient magnitude
+\(\|g_k\| r_0 / T^*\) scaled by the Gibbs--KL temperature \(T^*\) is the
+dominant universal predictor across all seven potentials.
+Second, adding the late-stage partial drop \(x_2 = (E_{k/2}-E_k)/T^*\) at
+\(C=3\) (\(y = 0.2152\,x_2 + 0.2208\,x_3\)) reaches \(R^2 = 0.600\)
+(RMSE \(4.87\), LOSO \(5.96\)), while attenuating the late-stage drop by
+the gradient contraction ratio \(x_4\) at \(C=5\) yields
 \(y = 0.2247\,x_3 + 0.2204\,x_2 / (1 + x_4)\) (LOSO \(5.96\)).
 Third, LOSO cross-validation selects a sharp Occam minimum at \(C=8\):
 \begin{equation}
@@ -1153,6 +1155,18 @@ achieving in-sample \(\mathrm{RMSE} = 4.84\), \(R^2 = 0.605\), and
 \(\mathrm{LOSO} = 5.93\), beyond which higher-complexity expressions (\(C=9\) to \(11\)) reduce
 in-sample RMSE slightly to \(4.81\) while degrading LOSO error to
 \(6.20\)--\(6.27\).
+Independent unconstrained genetic-programming symbolic regression with PySR
+v2.7.3 (\texttt{SymbolicRegression.jl}, operators
+\(\{+,-,\times,/,\sqrt{\cdot},\ln(1+\cdot)\}\)) \cite{cranmerPysr2023} over
+the identical 10\,552-quench dataset corroborates this scaling law
+(Table~\siref{tab:si-pysr-gp}): its Pareto frontier recovers
+\(y = 0.2838\,x_3\) at \(C=3\) (\(R^2 = 0.578\), \(\mathrm{LOSO} = 5.98\))
+and attains its LOSO minimum at \(C=5\) with \(y = 0.00622\,x_1 x_3\)
+(\(R^2 = 0.596\), \(\mathrm{LOSO} = 5.95\)), while independent 7-fold LOSO
+PySR searches rediscover the same equal-weight linear scaling
+\(y \approx 0.219\,(x_2 + x_3)\) across chemically disparate held-out
+potentials (\(0.2184(x_2+x_3)\) on LJ\(_{38}\), \(0.2193(x_2+x_3)\) on
+TIP4P (H\(_2\)O)\(_{12}\), and \(0.2197(x_2+x_3)\) on PET-MAD Si\(_{10}\)).
 This cross-potential law directly justifies the four dimensionless basis
 features used inside the online Student-\(t\) VoI screen of
 eq~\ref{eq:student-t-evqc}.

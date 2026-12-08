@@ -1149,10 +1149,10 @@ and PET-MAD 1.0.2 on Au\(_{13}\), Si\(_{10}\), and (H\(_2\)O)\(_6\)).
 The dimensionless target is \(y = (E_k - E_{\mathrm{final}})/T^*\) with
 overall sample standard deviation \(\sigma_y = 7.6967\), and the four
 scale-invariant partial-quench predictors are
-\(x_1 = (E_k - E_{\mathrm{best}})/T^*\),
-\(x_2 = \|g_k\| r_0 / T^*\),
-\(x_3 = \Delta E_k / T^*\), and
-\(x_4 = d_{\min}/\ell\).
+\(x_1 = (E_0 - E_k)/T^*\) (cumulative partial drop),
+\(x_2 = (E_{k/2} - E_k)/T^*\) (late-stage partial drop),
+\(x_3 = \|g_k\| r_0 / T^*\) (dimensionless residual gradient norm), and
+\(x_4 = \|g_k\| / (\|g_0\| + 10^{-12})\) (gradient contraction ratio).
 Leave-one-system-out (LOSO) cross-validation refits every functional form
 on six potentials and evaluates RMSE on the held-out seventh potential,
 identifying complexity \(C=8\) as the out-of-distribution optimum before
@@ -1180,6 +1180,50 @@ Bold marks the leave-one-system-out (LOSO) minimum at complexity \(C=8\).}
 9 & \(0.2632\, x_3 - 0.1513\,\sqrt{x_2 x_3} + 0.3592\, x_2 / (1 + x_4)\) & 4.8340 & 0.6055 & 6.2690 \\
 10 & \(0.0278\, x_1 - 0.8070\,\sqrt{x_2} + 0.2291\, x_3 + 0.3247\, x_2 / (1 + x_4)\) & 4.8270 & 0.6067 & 5.9524 \\
 11 & \(0.0324\, x_1 - 0.4143\,\sqrt{x_2 x_3} + 0.1737\, x_2 \ln(1 + x_3) + 0.2621\, x_3\) & 4.8129 & 0.6090 & 6.1985 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+As an independent, basis-free cross-check,
+Table~\ref{tab:si-pysr-gp} summarizes unconstrained genetic-programming
+symbolic regression run with PySR v2.7.3 (\texttt{SymbolicRegression.jl},
+50 iterations on the pooled dataset and 20 iterations per LOSO fold,
+\path{proofs/theory/run_pysr_quench.py}, archived in
+\path{paper/jctc/data/info_rl/pysr_quench_pareto.json}).
+Without any predefined term library, PySR recovers \(y = 0.2838\,x_3\) at
+\(C=3\) and reaches its LOSO minimum at \(C=5\) (\(y = 0.00622\,x_1 x_3\),
+LOSO RMSE \(5.9477\)); across independent held-out folds, PySR repeatedly
+rediscovers \(y \approx 0.219\,(x_2 + x_3)\) on LJ\(_{38}\)
+(\(0.2184(x_2+x_3)\), held-out RMSE \(3.0427\)), TIP4P (H\(_2\)O)\(_{12}\)
+(\(0.2193(x_2+x_3)\), RMSE \(2.4426\)), PET-MAD Si\(_{10}\)
+(\(0.2197(x_2+x_3)\), RMSE \(7.0095\)), and PET-MAD Au\(_{13}\)
+(\(0.2060\,x_2 + 0.2147\,x_3\), RMSE \(6.0539\)).
+
+\begin{table}
+\caption{Unconstrained genetic-programming PySR (v2.7.3) Pareto frontier
+(\texttt{pysr\_quench\_pareto.json}, operators
+\(\{+,-,\times,/,\sqrt{\cdot},\ln(1+\cdot)\}\)) across the same 10\,552
+quenches from seven potentials (Suite~D).
+Bold marks the minimum leave-one-system-out (LOSO) RMSE at PySR tree
+complexity \(C=5\).}
+\label{tab:si-pysr-gp}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{0.94}
+\begin{tabular}{@{}rlrrr@{}}
+\toprule
+\(C\) & PySR expression for \(y = (E_k - E_{\mathrm{final}})/T^*\) & In-sample RMSE & \(R^2\) & LOSO RMSE \\
+\midrule
+1 & \(x_2\) & 6.4603 & 0.2955 & 7.5748 \\
+3 & \(0.2838\, x_3\) & 5.0030 & 0.5775 & 5.9781 \\
+\textbf{5} & \(\mathbf{0.00622\, x_1 x_3}\) & \textbf{4.8933} & \textbf{0.5958} & \textbf{5.9477} \\
+6 & \(0.0440\,\sqrt{x_1}\, x_3\) & 4.8506 & 0.6028 & 6.6314 \\
+7 & \(0.00585\, x_1 x_3 + 0.8001\) & 4.8366 & 0.6051 & 6.5491 \\
+8 & \((0.0716\, x_3 + 0.1793)\ln(1 + x_1)\) & 4.8246 & 0.6071 & 6.3677 \\
+10 & \(0.00497\, x_1 x_3 + 0.4450\,\sqrt{x_3}\) & 4.8088 & 0.6096 & 6.3692 \\
+11 & \(0.00413\, x_1 x_3 + 0.0711\,(x_2 + x_3)\) & 4.8068 & 0.6100 & 6.3838 \\
+13 & \(0.00413\, x_1 x_3 + 0.0670\,(x_2 + x_3) + 0.5169\) & 4.7847 & 0.6135 & 6.4028 \\
 \bottomrule
 \end{tabular}
 \end{table}
