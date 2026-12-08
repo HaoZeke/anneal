@@ -1,0 +1,52 @@
+{
+  "suite_a": {
+    "file": "suite_a_ablations.csv",
+    "driver": "examples/h2h_seed.rs (--features gpr)",
+    "host_sha256": "fb26f0b12f13442d86b4b6dcc6f60f7b29986cd335ad794b6d90c2930d2de8fd",
+    "cpu": "AMD Ryzen 9 9950X 16-Core Processor",
+    "n_seeds_default": 24,
+    "n_seeds_lj75": 12,
+    "seed_range": "2000..2023",
+    "date": "2026-12-08"
+  },
+  "suite_b": {
+    "file": "suite_b_scale_invariance.csv",
+    "driver": "examples/h2h_seed.rs (--features gpr, lj_scaled)",
+    "host_sha256": "fb26f0b12f13442d86b4b6dcc6f60f7b29986cd335ad794b6d90c2930d2de8fd",
+    "cpu": "AMD Ryzen 9 9950X 16-Core Processor",
+    "scales_alpha": [1e-4, 1e-2, 1.0, 1e4],
+    "shifts_gamma": [1000.0, -5000.0, 0.0, -100000.0],
+    "n_seeds": 12,
+    "budget": 400000,
+    "date": "2026-12-08"
+  },
+  "suite_c": {
+    "file": "petmad_gpr_n12.csv",
+    "driver": "scripts/info_rl_petmad/run_petmad_bench.py",
+    "mlip": "PET-MAD 1.0.2 (metatomic-torch + upet, mtt::aux::energy_last_layer_features + native LLPR energy_uncertainty)",
+    "surrogate": "libgpr_optim.so v0.7.0 (ABI 1.25, gpr_bq_t)",
+    "host_sha256": "fb26f0b12f13442d86b4b6dcc6f60f7b29986cd335ad794b6d90c2930d2de8fd",
+    "n_seeds": 12,
+    "budget": 600,
+    "date": "2026-12-08"
+  },
+  "suite_d": {
+    "file": "quench_pareto.json",
+    "driver": "proofs/theory/discover_quench_law.py",
+    "n_samples": 10552,
+    "systems": ["gupta_au55", "lj38", "morse55", "petmad_Au13", "petmad_H2O_6", "petmad_Si10", "tip4p12"],
+    "date": "2026-12-08"
+  },
+  "formal_verification": {
+    "lean_toolchain": "leanprover/lean4:v4.29.0",
+    "library": "Mathlib (v4.29.0)",
+    "theorems": 23,
+    "sorry_count": 0,
+    "custom_axioms": 0,
+    "sympy_scripts": [
+      "proofs/theory/verify_cids_2arm.py",
+      "proofs/theory/verify_gibbs_kl_newton.py",
+      "proofs/theory/verify_student_t_voi.py"
+    ]
+  }
+}

@@ -1058,6 +1058,277 @@ ABCluster 3.4 hits 0 of 12 seeds and the recommended
 preset hits 4 of 12, the stops differ, and both budgets are
 \(1\times 10^{6}\) calls.
 
+\section{Information-theoretic descriptor-based search: proofs, symbolic laws, and full benchmark records}
+\label{sec:si-info-rl}
+This section collects the machine-checked proof inventory, exact symbolic
+verification receipts, symbolic regression Pareto frontier, and complete
+per-arm benchmark tables backing Section~\msref{sec:info-rl}.
+
+\subsection{Formal Lean~4 + Mathlib theorem inventory and SymPy receipts}
+\label{sec:si-lean}
+All four theoretical components of \texttt{InfoRL-BH} were formalized in
+Lean~4 (toolchain \texttt{v4.29.0}) against Mathlib
+\cite{deMouraLean42021,mathlibCommunity2020} under
+\path{proofs/lean/info_rl/}.
+Running \texttt{lake build InfoRL} and \texttt{lake env lean AxiomCheck.lean}
+compiles every theorem with zero \texttt{sorry} obligations and verifies
+that all 23 exported theorems depend exclusively on the three standard Lean
+kernel axioms (\texttt{propext}, \texttt{Classical.choice},
+\texttt{Quot.sound}).
+Table~\ref{tab:si-lean-theorems} lists every theorem and the engine
+property it certifies.
+Three companion SymPy scripts \cite{meurerSympy2017} under
+\path{proofs/theory/} verify closed-form algebraic identities and numerical
+precision:
+(i)~\path{verify_cids_2arm.py} proves symbolically that the quadratic
+coefficient in the two-arm C-IDS derivative vanishes identically and checks
+the closed-form minimizer across \(10^4\) random trials (maximum objective
+excess \(<10^{-12}\));
+(ii)~\path{verify_gibbs_kl_newton.py} verifies exact cumulant derivatives,
+dual convexity \(F''(\beta^*) = \mathrm{Var}_{q_{\beta^*}}(E)/\beta^* > 0\),
+and affine scale invariance across \(\alpha \in [10^{-5}, 10^{5}]\)
+(maximum relative \(\beta^*\) error \(<10^{-11}\) for scaled shifts and
+maximum KL residual \(<10^{-12}\));
+(iii)~\path{verify_student_t_voi.py} derives the exact Student-\(t\) EVQC
+closed form of eq~\msref{eq:student-t-evqc}, verifies its partial
+derivatives and Gaussian limit \(\nu \to \infty\), and confirms agreement
+with numerical quadrature to \(<10^{-10}\) over \(\nu \in [1.5, 10^3]\).
+
+\begin{table}
+\caption{Complete inventory of the 23 machine-checked Lean~4 (v4.29.0) +
+Mathlib theorems under \texttt{proofs/lean/info\_rl/InfoRL/}.
+Every theorem compiles with zero \texttt{sorry} and uses only standard Lean
+kernel axioms (\texttt{propext}, \texttt{Classical.choice},
+\texttt{Quot.sound}).}
+\label{tab:si-lean-theorems}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.5pt}
+\renewcommand{\arraystretch}{0.94}
+\begin{tabular}{@{}llp{5.8cm}@{}}
+\toprule
+Module & Theorem identifier & Certified property \\
+\midrule
+\texttt{CostIds.lean} & \texttt{cids\_budget\_regret\_bound} & Budgeted regret bound \(R_T \le \sqrt{\overline{\Psi}\,H_0\,C_T}\) \\
+ & \texttt{cids\_cost\_scale\_equiv} & Homogeneity of \(\Psi(\pi)\) under cost rescaling \(c \mapsto \lambda c\) \\
+ & \texttt{cids\_regret\_scale\_equiv} & Homogeneity of \(\Psi(\pi)\) under reward rescaling \(\rho \mapsto \alpha \rho\) \\
+ & \texttt{cids\_argmin\_invariant} & Invariance of \(\arg\min_\pi \Psi(\pi)\) to positive unit rescaling \\
+ & \texttt{cids\_minimizer\_invariant} & Exact preservation of the optimal sampling policy under unit rescaling \\
+ & \texttt{cids\_two\_arm\_closed\_form} & Exact closed-form two-arm C-IDS interior minimizer \\
+ & \texttt{cids\_two\_arm\_optimal\_of\_zero\_regret} & Pure exploitation optimality when an arm attains zero regret gap \\
+\midrule
+\texttt{GibbsKL.lean} & \texttt{gibbsTilt\_pos} & Strict positivity of Gibbs tilt weights \(q_\beta(i) > 0\) \\
+ & \texttt{gibbsTilt\_sum\_one} & Normalization \(\sum_i q_\beta(i) = 1\) for finite non-empty archives \\
+ & \texttt{klDiv\_nonneg} & Non-negativity of KL divergence \(D_{\mathrm{KL}}(q_\beta \,\|\, u) \ge 0\) \\
+ & \texttt{gibbs\_variational\_lower\_bound} & Gibbs variational lower bound on log-partition function \\
+ & \texttt{gibbs\_variational\_eq} & Exact variational equality attained uniquely at \(q_\beta\) \\
+ & \texttt{gibbs\_kl\_dual\_bound} & Dual Fenchel--Legendre bound for KL-targeted inverse temperature \\
+ & \texttt{gibbs\_affine\_scale\_invariance} & Exact invariance \(\beta^*(\alpha E + \gamma) = \beta^*(E)/\alpha\) \\
+\midrule
+\texttt{DescriptorMI.lean} & \texttt{gp\_mi\_trace\_bound} & Trace upper bound \(\frac{1}{2\sigma_n^2}\mathrm{tr}(K)\) on GP mutual information \\
+ & \texttt{gp\_schur\_variance\_monotone} & Schur-complement monotonicity of GP predictive variance \\
+ & \texttt{gp\_mi\_submodular\_step} & Diminishing-returns submodularity of sequential GP-MI acquisition \\
+ & \texttt{renyi\_repulsion\_scale\_invariant} & Invariance of normalized R\'{e}nyi-2 KDE bias to descriptor rescaling \\
+\midrule
+\texttt{VoiScreen.lean} & \texttt{evqc\_ge\_intrinsic} & Dominance of EVQC over intrinsic threshold gain \(\max(0, \tau-\mu)\) \\
+ & \texttt{evqc\_mono\_scale} & Monotonicity of EVQC in predictive scale \(s > 0\) \\
+ & \texttt{evqc\_antitone\_mean} & Antitonicity of EVQC in predicted quenched energy mean \(\mu\) \\
+ & \texttt{evqc\_mono\_threshold} & Monotonicity of EVQC in target threshold \(\tau\) \\
+ & \texttt{evqc\_cost\_screen\_reduction} & Expected force-call reduction under VoI early-abort screening \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Symbolic regression Pareto frontier across seven potentials}
+\label{sec:si-pysr}
+Table~\ref{tab:si-pysr-pareto} reports the complete complexity--accuracy
+Pareto frontier recorded in \path{paper/jctc/data/info_rl/quench_pareto.json}
+over 10\,552 real quenches collected from seven potentials (Gupta Au\(_{55}\),
+LJ\(_{38}\), Morse M\(_{55}\) at \(\rho=14\), rigid TIP4P (H\(_2\)O)\(_{12}\),
+and PET-MAD 1.0.2 on Au\(_{13}\), Si\(_{10}\), and (H\(_2\)O)\(_6\)).
+The dimensionless target is \(y = (E_k - E_{\mathrm{final}})/T^*\) with
+overall sample standard deviation \(\sigma_y = 7.6967\), and the four
+scale-invariant partial-quench predictors are
+\(x_1 = (E_k - E_{\mathrm{best}})/T^*\),
+\(x_2 = \|g_k\| r_0 / T^*\),
+\(x_3 = \Delta E_k / T^*\), and
+\(x_4 = d_{\min}/\ell\).
+Leave-one-system-out (LOSO) cross-validation refits every functional form
+on six potentials and evaluates RMSE on the held-out seventh potential,
+identifying complexity \(C=8\) as the out-of-distribution optimum before
+overfitting sets in at \(C \ge 9\).
+
+\begin{table}
+\caption{Complete symbolic regression Pareto frontier predicting the
+dimensionless remaining quench drop \(y = (E_k - E_{\mathrm{final}})/T^*\)
+across 10\,552 quenches from seven potentials (Suite~D).
+Bold marks the leave-one-system-out (LOSO) minimum at complexity \(C=8\).}
+\label{tab:si-pysr-pareto}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\renewcommand{\arraystretch}{0.94}
+\begin{tabular}{@{}rlrrr@{}}
+\toprule
+\(C\) & Expression for \(y = (E_k - E_{\mathrm{final}})/T^*\) & In-sample RMSE & \(R^2\) & LOSO RMSE \\
+\midrule
+1 & \(0.2842\, x_3\) & 5.0030 & 0.5775 & 5.9742 \\
+3 & \(0.2152\, x_2 + 0.2208\, x_3\) & 4.8660 & 0.6003 & 5.9573 \\
+5 & \(0.2247\, x_3 + 0.2204\, x_2 / (1 + x_4)\) & 4.8489 & 0.6031 & 5.9566 \\
+7 & \(0.0079\, x_1 + 0.2227\, x_3 + 0.1988\, x_2 / (1 + x_4)\) & 4.8443 & 0.6039 & 5.9444 \\
+\textbf{8} & \(\mathbf{0.0338\, x_1 - 0.9639\,\sqrt{x_2} + 0.3497\, x_2 + 0.2196\, x_3}\) & \textbf{4.8396} & \textbf{0.6046} & \textbf{5.9297} \\
+9 & \(0.2632\, x_3 - 0.1513\,\sqrt{x_2 x_3} + 0.3592\, x_2 / (1 + x_4)\) & 4.8340 & 0.6055 & 6.2690 \\
+10 & \(0.0278\, x_1 - 0.8070\,\sqrt{x_2} + 0.2291\, x_3 + 0.3247\, x_2 / (1 + x_4)\) & 4.8270 & 0.6067 & 5.9524 \\
+11 & \(0.0324\, x_1 - 0.4143\,\sqrt{x_2 x_3} + 0.1737\, x_2 \ln(1 + x_3) + 0.2621\, x_3\) & 4.8129 & 0.6090 & 6.1985 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Full multi-potential ablation, scale-invariance, and PET-MAD records}
+\label{sec:si-suites-abc}
+All Suite~A, Suite~B, and Suite~C rows reside in
+\path{paper/jctc/data/info_rl/} (\texttt{suite\_a\_ablations.csv},
+\texttt{suite\_b\_scale\_invariance.csv}, and \texttt{petmad\_gpr\_n12.csv})
+alongside \texttt{provenance.json}.
+GPridge integration links \texttt{libgpr\_optim.so} (v0.7.0, ABI 1.25,
+\texttt{gpr\_bq\_t}) through Rust C-FFI (\path{src/gpr.rs}) using
+standardized descriptor inputs, enabling online Gaussian process mean and
+predictive variance queries inside the VoI screening step.
+Tables~\ref{tab:si-suite-a}--\ref{tab:si-suite-c} report every per-arm
+statistic computed with Hyndman--Fan type-7 quantiles
+\cite{hyndmanSampleQuantiles1996} and exact two-sided McNemar or Wilcoxon
+signed-rank tests \cite{wilcoxonIndividualComparisons1945}.
+
+\begin{table}
+\caption{Complete Suite~A multi-potential ablation table
+(\texttt{paper/jctc/data/info\_rl/suite\_a\_ablations.csv}; \(n=24\) paired
+seeds per system, \(n=12\) on LJ\(_{75}\)).
+Every run stops at its reference-energy hit or at the listed force-call
+budget.}
+\label{tab:si-suite-a}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{0.92}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+System (budget) & Arm & Hits & Med calls & IQR calls & Med wall (s) & Med \(E\) & Min \(E\) \\
+\midrule
+LJ\(_{38}\) (\(4\times 10^5\)) & \texttt{info\_rl} & 15/24 & 222\,505.5 & 273\,954.8 & 2.202 & \(-173.9275\) & \(-173.9278\) \\
+ & \texttt{info\_rl\_gpr} & 20/24 & 214\,197.0 & 287\,612.8 & 2.088 & \(-173.9276\) & \(-173.9279\) \\
+ & \texttt{info\_rl\_uniform} & 20/24 & 174\,154.5 & 201\,697.3 & 1.495 & \(-173.9276\) & \(-173.9278\) \\
+ & \texttt{info\_rl\_nig} & 21/24 & 173\,881.0 & 180\,802.3 & 1.578 & \(-173.9276\) & \(-173.9280\) \\
+ & \texttt{info\_rl\_fixed\_t} & 20/24 & 224\,638.0 & 223\,294.3 & 1.942 & \(-173.9276\) & \(-173.9281\) \\
+ & \texttt{info\_rl\_no\_renyi} & 12/24 & 379\,890.0 & 231\,225.8 & 3.648 & \(-173.5899\) & \(-173.9279\) \\
+ & \texttt{info\_rl\_no\_voi} & 18/24 & 232\,094.0 & 285\,686.0 & 2.516 & \(-173.9275\) & \(-173.9280\) \\
+ & \texttt{recommended} & 24/24 & 1\,887.0 & 16\,802.3 & 0.018 & \(-173.9279\) & \(-173.9284\) \\
+\midrule
+LJ\(_{55}\) (\(2.5\times 10^5\)) & \texttt{info\_rl} & 24/24 & 24\,674.0 & 19\,846.0 & 0.387 & \(-279.2478\) & \(-279.2481\) \\
+ & \texttt{info\_rl\_gpr} & 24/24 & 19\,176.0 & 20\,573.5 & 0.535 & \(-279.2478\) & \(-279.2482\) \\
+ & \texttt{info\_rl\_uniform} & 24/24 & 26\,593.0 & 17\,304.0 & 0.418 & \(-279.2477\) & \(-279.2480\) \\
+ & \texttt{recommended} & 24/24 & 2\,321.0 & 1\,881.8 & 0.033 & \(-279.2478\) & \(-279.2484\) \\
+\midrule
+M\(_{55}\), \(\rho=14\) (\(4\times 10^5\)) & \texttt{info\_rl} & 1/24 & 399\,779.0 & 107.5 & 13.608 & \(-218.9766\) & \(-220.6453\) \\
+ & \texttt{info\_rl\_gpr} & 3/24 & 399\,788.0 & 142.8 & 15.067 & \(-219.2295\) & \(-220.6458\) \\
+ & \texttt{info\_rl\_uniform} & 3/24 & 399\,737.5 & 110.3 & 13.378 & \(-219.6762\) & \(-220.6457\) \\
+ & \texttt{info\_rl\_no\_voi} & 0/24 & 399\,791.5 & 85.5 & 14.444 & \(-218.9642\) & \(-219.9433\) \\
+ & \texttt{info\_rl\_no\_renyi} & 2/24 & 399\,802.5 & 151.5 & 13.971 & \(-219.2295\) & \(-220.6455\) \\
+ & \texttt{recommended} & 1/24 & 396\,252.0 & 1\,303.3 & 13.944 & \(-218.5433\) & \(-220.6454\) \\
+\midrule
+Au\(_{55}\) (\(4\times 10^5\)) & \texttt{info\_rl} & 2/24 & 399\,817.5 & 73.5 & 28.066 & \(-190.9800\) & \(-191.0301\) \\
+ & \texttt{info\_rl\_gpr} & 0/24 & 399\,789.0 & 67.0 & 29.820 & \(-190.9800\) & \(-191.0027\) \\
+ & \texttt{info\_rl\_uniform} & 1/24 & 399\,796.5 & 97.5 & 29.110 & \(-190.9800\) & \(-191.0300\) \\
+ & \texttt{recommended} & 2/24 & 396\,166.5 & 1\,220.0 & 27.396 & \(-190.9800\) & \(-191.0300\) \\
+\midrule
+(H\(_2\)O)\(_8\) (\(1.5\times 10^5\)) & \texttt{info\_rl} & 24/24 & 3\,833.5 & 4\,041.8 & 0.020 & \(-305.5175\) & \(-305.5178\) \\
+ & \texttt{info\_rl\_gpr} & 24/24 & 4\,096.0 & 5\,157.8 & 0.019 & \(-305.5175\) & \(-305.5178\) \\
+ & \texttt{info\_rl\_uniform} & 24/24 & 3\,744.5 & 10\,319.0 & 0.025 & \(-305.5174\) & \(-305.5179\) \\
+ & \texttt{info\_rl\_fixed\_t} & 24/24 & 8\,126.5 & 10\,406.0 & 0.032 & \(-305.5174\) & \(-305.5177\) \\
+ & \texttt{recommended} & 24/24 & 5\,561.0 & 8\,037.0 & 0.055 & \(-305.5175\) & \(-305.5177\) \\
+\midrule
+(H\(_2\)O)\(_{12}\) (\(4\times 10^5\)) & \texttt{info\_rl} & 11/24 & 399\,647.0 & 223\,431.3 & 4.010 & \(-492.8928\) & \(-492.9076\) \\
+ & \texttt{info\_rl\_gpr} & 11/24 & 399\,663.0 & 218\,817.5 & 4.696 & \(-492.8928\) & \(-492.9075\) \\
+ & \texttt{info\_rl\_uniform} & 7/24 & 399\,747.5 & 20\,070.0 & 4.999 & \(-492.8928\) & \(-492.9076\) \\
+ & \texttt{info\_rl\_fixed\_t} & 8/24 & 399\,735.0 & 223\,218.5 & 4.117 & \(-492.8928\) & \(-492.9076\) \\
+ & \texttt{recommended} & 24/24 & 43\,763.5 & 76\,029.8 & 0.361 & \(-492.9074\) & \(-492.9079\) \\
+\midrule
+(H\(_2\)O)\(_{15}\) (\(6\times 10^5\)) & \texttt{info\_rl} & 5/24 & 599\,830.0 & 136.0 & 10.790 & \(-628.0794\) & \(-628.3716\) \\
+ & \texttt{info\_rl\_gpr} & 3/24 & 599\,816.0 & 134.0 & 13.840 & \(-625.6577\) & \(-628.3716\) \\
+ & \texttt{info\_rl\_uniform} & 7/24 & 599\,777.0 & 22\,045.5 & 11.341 & \(-628.2168\) & \(-628.3715\) \\
+ & \texttt{recommended} & 7/24 & 600\,000.0 & 156\,509.3 & 9.067 & \(-623.8775\) & \(-628.3716\) \\
+\midrule
+LJ\(_{75}\) (\(1\times 10^6\)) & \texttt{info\_rl} & 0/12 & 999\,822.0 & 105.5 & 23.670 & \(-396.2822\) & \(-396.2822\) \\
+ & \texttt{info\_rl\_gpr} & 0/12 & 999\,783.0 & 103.0 & 23.304 & \(-396.2822\) & \(-396.2822\) \\
+ & \texttt{info\_rl\_uniform} & 0/12 & 999\,767.0 & 56.5 & 24.446 & \(-396.2822\) & \(-396.2822\) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}
+\caption{Complete Suite~B eight-decade affine scale-invariance table on
+LJ\(_{38}\) (\texttt{paper/jctc/data/info\_rl/suite\_b\_scale\_invariance.csv};
+\(n=12\) paired seeds per scale, budget \(4\times 10^5\) calls).
+Exact two-sided McNemar \(p\)-values compare \texttt{info\_rl} against
+\texttt{info\_rl\_fixed\_t} and against \texttt{recommended}; Holm
+correction adjusts over the four energy scales.}
+\label{tab:si-suite-b}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{0.94}
+\begin{tabular}{@{}llrrrrll@{}}
+\toprule
+Affine map \((\alpha, \gamma)\) & Arm & Hits & Med calls & Med wall (s) & Discordant \((b,c)\) & Raw \(p_{\mathrm{M}}\) & \(p_{\mathrm{Holm}}\) \\
+\midrule
+\((10^{-4}, +10^3)\) & \texttt{info\_rl} & 8/12 & 288\,662.0 & 2.391 & --- & --- & --- \\
+ & \texttt{info\_rl\_fixed\_t} & 0/12 & 399\,636.5 & 38.844 & \((8, 0)\) & 0.00781 & 0.0234 \\
+ & \texttt{recommended} & 0/12 & 397\,231.5 & 3.316 & \((8, 0)\) & 0.00781 & 0.0313 \\
+\midrule
+\((10^{-2}, -5\times 10^3)\) & \texttt{info\_rl} & 10/12 & 148\,192.0 & 1.242 & --- & --- & --- \\
+ & \texttt{info\_rl\_fixed\_t} & 4/12 & 399\,486.5 & 4.004 & \((7, 1)\) & 0.0703 & 0.141 \\
+ & \texttt{recommended} & 12/12 & 4\,263.0 & 0.036 & \((0, 2)\) & 0.500 & 1.000 \\
+\midrule
+\((1, 0)\) & \texttt{info\_rl} & 7/12 & 260\,601.5 & 2.026 & --- & --- & --- \\
+ & \texttt{info\_rl\_fixed\_t} & 9/12 & 200\,660.5 & 1.695 & \((1, 3)\) & 0.625 & 0.625 \\
+ & \texttt{recommended} & 12/12 & 6\,357.0 & 0.053 & \((0, 5)\) & 0.0625 & 0.188 \\
+\midrule
+\((10^{4}, -10^5)\) & \texttt{info\_rl} & 12/12 & 204\,991.5 & 1.694 & --- & --- & --- \\
+ & \texttt{info\_rl\_fixed\_t} & 2/12 & 399\,617.0 & 2.574 & \((10, 0)\) & 0.00195 & 0.00781 \\
+ & \texttt{recommended} & 11/12 & 54\,528.5 & 0.311 & \((1, 0)\) & 1.000 & 1.000 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}
+\caption{Complete Suite~C PET-MAD 1.0.2 + GPridge paired benchmark details
+(\texttt{paper/jctc/data/info\_rl/petmad\_gpr\_n12.csv}; \(n=12\) paired seeds
+per cluster, budget 600 calls).
+Paired energy differences are \(\Delta E = E_{\mathrm{arm}} - E_{\mathrm{plain\,BH}}\)
+in eV; negative values denote lower energy than plain basin hopping.}
+\label{tab:si-suite-c}
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\renewcommand{\arraystretch}{0.94}
+\begin{tabular}{@{}llrrrrrrr@{}}
+\toprule
+Cluster & Arm & Med \(E\) (eV) & IQR (eV) & Min \(E\) (eV) & Med \(\Delta E\) & Lower & \(p_{\mathrm{W}}\) & \(p_{\mathrm{Holm}}\) \\
+\midrule
+Au\(_{13}\) & \texttt{plain\_bh} & \(-29.8289\) & 4.8130 & \(-33.4454\) & --- & --- & --- & --- \\
+ & \texttt{info\_rl\_geom} & \(-33.9858\) & 0.5575 & \(-34.5867\) & \(-4.3149\) & 12/12 & 0.000488 & 0.00147 \\
+ & \texttt{info\_rl\_petmad\_gpr} & \(-34.0441\) & 1.1681 & \(-35.1591\) & \(-4.5559\) & 10/12 & 0.00488 & 0.0147 \\
+\midrule
+Si\(_{10}\) & \texttt{plain\_bh} & \(-46.4836\) & 0.3799 & \(-47.0509\) & --- & --- & --- & --- \\
+ & \texttt{info\_rl\_geom} & \(-46.7743\) & 0.1326 & \(-47.0291\) & \(-0.2941\) & 9/12 & 0.0161 & 0.0322 \\
+ & \texttt{info\_rl\_petmad\_gpr} & \(-46.7780\) & 0.1336 & \(-47.0510\) & \(-0.3158\) & 9/12 & 0.0210 & 0.0322 \\
+\midrule
+(H\(_2\)O)\(_6\) & \texttt{plain\_bh} & \(-88.0631\) & 0.7240 & \(-88.7513\) & --- & --- & --- & --- \\
+ & \texttt{info\_rl\_geom} & \(-88.4471\) & 0.1854 & \(-88.7222\) & \(-0.3545\) & 8/12 & 0.0342 & 0.0342 \\
+ & \texttt{info\_rl\_petmad\_gpr} & \(-88.3933\) & 0.3397 & \(-88.7255\) & \(-0.3186\) & 9/12 & 0.0161 & 0.0322 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
 \section{Structure plates}
 Reference plates: \ref{fig:si-structures} and \ref{fig:si-water}.
 

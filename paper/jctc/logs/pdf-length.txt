@@ -1,9 +1,9 @@
 # abstract_words: poppler pdftotext default, no -layout, whitespace tokens
 # a section number alone before its heading is not a word; a page number is not a numeral
-abstract_words=127
+abstract_words=169
 abstract_numerals=20
-body_words=6402
-pages=27
-sha256 fce66a81271f57b1dff062eebc05658940eba9f067010b21b1dc0098e56d2392  paper/jctc/manuscript.tex
+body_words=9844
+pages=40
+sha256 e859aef407601223c0c36832b20ebd635b61a58a0b63709a6cfca0f3d0754996  paper/jctc/manuscript.tex
 sha256 4c368cf246016cf0bb686217183032ff1a4b9448a2d3d3f3c44821a95fde886f  paper/jctc/macros.tex
-sha256 e1702d82b3fec934833626a8279e26d5faf844cc60f5dfd34f0c0bb30304bbca  paper/jctc/labels-si.tex
+sha256 a1fdb2f8c3167be64815b60b30adebb77adf2bd057d96525007cafe6f68f2a4a  paper/jctc/labels-si.tex
