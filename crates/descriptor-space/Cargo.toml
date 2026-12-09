@@ -1,0 +1,29 @@
+[package]
+name = "descriptor-space"
+version.workspace = true
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Versioned multiscale invariant atomistic descriptor spaces, SOAP/ACE basis, and regularized Cartesian pullback."
+repository = "https://github.com/HaoZeke/anneal"
+categories = ["science", "mathematics"]
+keywords = ["soap", "ace", "descriptors", "atomistic", "pullback"]
+
+[lib]
+name = "descriptor_space"
+crate-type = ["rlib"]
+
+[features]
+default = []
+# Multiscale SOAP provider backed by featomic calculators. Off by default
+# because metatensor builds a C core. Consumers that need static linking
+# can enable `featomic/metatensor-static` in their own manifest.
+featomic = ["dep:featomic", "dep:metatensor"]
+
+[dependencies]
+ndarray = "0.17"
+thiserror = "2"
+sha2 = "0.10"
+libm = { version = "0.2.16", default-features = false }
+featomic = { version = "0.6.0", default-features = false, optional = true }
+metatensor = { version = "=0.2.3", optional = true }

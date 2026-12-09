@@ -1,0 +1,22 @@
+[package]
+name = "gpr-surrogate"
+version.workspace = true
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Gradient-enhanced SOAP Gaussian-process surrogate and optional gpr_optim C-API wrapper."
+repository = "https://github.com/HaoZeke/anneal"
+categories = ["science", "mathematics"]
+keywords = ["gaussian-process", "surrogate", "soap", "gpr"]
+
+[lib]
+name = "gpr_surrogate"
+crate-type = ["rlib"]
+
+[features]
+default = []
+# Links libgpr_optim from GPR_OPTIM_LIB_DIR via its C API.
+gpr = []
+
+[dependencies]
+ndarray = "0.17"

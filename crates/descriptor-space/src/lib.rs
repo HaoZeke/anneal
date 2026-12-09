@@ -1,9 +1,20 @@
+#![warn(missing_docs)]
+#![allow(clippy::needless_range_loop)]
+#![allow(clippy::too_many_arguments)]
+#![allow(clippy::type_complexity)]
+#![allow(clippy::neg_cmp_op_on_partial_ord)]
 //! Versioned multiscale invariant descriptor spaces for catalog geometry.
 
+/// ACE ν=3 / λ-SOAP CG contraction of a spherical expansion.
+pub mod ace;
 #[cfg(feature = "featomic")]
 mod featomic;
+/// Self-contained cutoff neighbour lists for open and periodic cells.
+pub mod neighbors;
 mod provider;
 pub mod pullback;
+/// Pure SOAP power-spectrum basis and analytic Cartesian Jacobians.
+pub mod soap_basis;
 mod universal;
 
 #[cfg(feature = "featomic")]
@@ -20,12 +31,12 @@ pub use universal::{
     UNIVERSAL_LOCAL_ENVIRONMENT_RADIUS, descriptor_cutoff_neighbours, universal_descriptor_space,
 };
 
-use crate::soap::{SoapSpec, jacobian_ace, jacobian_z, local_nu3_z, local_spectra_z};
+use crate::soap_basis::{SoapSpec, jacobian_ace, jacobian_z, local_nu3_z, local_spectra_z};
 use ndarray::{Array2, ArrayView1};
 use std::sync::Arc;
 
 const L2_NORMALIZATION_SCHEMA: &str = "l2-v1";
-pub(super) const CONTRACTIVE_L2_NORMALIZATION_SCHEMA: &str = "contractive-l2-unit-v2";
+pub(crate) const CONTRACTIVE_L2_NORMALIZATION_SCHEMA: &str = "contractive-l2-unit-v2";
 
 /// Invariant aggregation used by one descriptor block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -9,7 +9,7 @@
 use ndarray::{Array1, ArrayView1};
 use rand::Rng;
 
-/// The seven generic move arms selected by [`crate::info_rl::cids::CostIdsPolicy`].
+/// The seven generic move arms selected by [`crate::cids::CostIdsPolicy`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GenericArm {
     /// Isotropic local perturbation with Robbins--Monro adapted step size.

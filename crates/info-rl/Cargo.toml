@@ -1,0 +1,28 @@
+[package]
+name = "info-rl"
+version.workspace = true
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+description = "Unit-free information-theoretic descriptor-RL primitives: Gibbs-KL temperature control, CIDS allocation, Renyi novelty archive, Student-t VoI screening, and geometric moves."
+repository = "https://github.com/HaoZeke/anneal"
+categories = ["science", "mathematics"]
+keywords = ["optimization", "information-theory", "bandits", "voi", "descriptors"]
+
+[lib]
+name = "info_rl"
+crate-type = ["rlib"]
+
+[features]
+default = ["descriptor-space"]
+# Bridges any `descriptor_space::DescriptorSpace` via `ProviderDescriptorMap`.
+descriptor-space = ["dep:descriptor-space"]
+# Enables the optional `gpr_optim` scalar surrogate inside `RenyiDescriptorArchive`.
+gpr = ["dep:gpr-surrogate", "gpr-surrogate/gpr"]
+
+[dependencies]
+ndarray = "0.17"
+rand = "0.9"
+libm = { version = "0.2.16", default-features = false }
+descriptor-space = { version = "0.12.0", path = "../descriptor-space", optional = true }
+gpr-surrogate = { version = "0.12.0", path = "../gpr-surrogate", optional = true }

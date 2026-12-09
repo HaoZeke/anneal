@@ -70,7 +70,7 @@ pub struct RenyiDescriptorArchive {
     bw_last_n: usize,
     /// Optional descriptor-space `gpr_optim` scalar GP (`gpr_bq_t`) on quenched minima.
     #[cfg(feature = "gpr")]
-    gpr_model: Option<crate::gpr::GprScalarSurrogate>,
+    gpr_model: Option<gpr_surrogate::gpr::GprScalarSurrogate>,
     #[cfg(feature = "gpr")]
     use_gpr: bool,
     #[cfg(feature = "gpr")]
@@ -94,7 +94,7 @@ pub struct RenyiDescriptorArchive {
     #[cfg(feature = "gpr")]
     trial_seen_n: usize,
     #[cfg(feature = "gpr")]
-    gpr_trial: Option<crate::gpr::GprScalarSurrogate>,
+    gpr_trial: Option<gpr_surrogate::gpr::GprScalarSurrogate>,
     #[cfg(feature = "gpr")]
     gpr_trial_last_n: usize,
     #[cfg(feature = "gpr")]
@@ -653,10 +653,10 @@ impl RenyiDescriptorArchive {
             *v = libm::sqrt(*v / keep as f64).max(bw_floor);
         }
 
-        let mut cfg = crate::gpr::BqConfig::for_descriptors(dim);
+        let mut cfg = gpr_surrogate::gpr::BqConfig::for_descriptors(dim);
         cfg.extra_sigma2 = 0.02;
         cfg.max_iter = 20;
-        let Some(mut model) = crate::gpr::GprScalarSurrogate::new(dim, 64, &cfg) else {
+        let Some(mut model) = gpr_surrogate::gpr::GprScalarSurrogate::new(dim, 64, &cfg) else {
             return;
         };
         for &i in order.iter().take(keep) {
@@ -796,10 +796,10 @@ impl RenyiDescriptorArchive {
             *v = libm::sqrt(*v / n as f64).max(bw_floor);
         }
 
-        let mut cfg = crate::gpr::BqConfig::for_descriptors(dim);
+        let mut cfg = gpr_surrogate::gpr::BqConfig::for_descriptors(dim);
         cfg.extra_sigma2 = 0.08;
         cfg.max_iter = 20;
-        let Some(mut model) = crate::gpr::GprScalarSurrogate::new(dim, 84, &cfg) else {
+        let Some(mut model) = gpr_surrogate::gpr::GprScalarSurrogate::new(dim, 84, &cfg) else {
             return;
         };
         for (p, e) in &combined {
@@ -867,7 +867,7 @@ mod tests {
     fn renyi_repulsion_is_scale_invariant_in_descriptors_and_affine_in_energy() {
         let mut a1 = RenyiDescriptorArchive::new(true, 0.5, 64, false);
         let mut a2 = RenyiDescriptorArchive::new(true, 0.5, 64, false);
-        let pts = vec![
+        let pts = [
             vec![0.0, 0.0, 0.0],
             vec![1.0, 0.2, 0.1],
             vec![0.1, 1.3, 0.4],

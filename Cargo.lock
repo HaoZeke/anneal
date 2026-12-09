@@ -44,10 +44,13 @@ dependencies = [
  "capnp-rpc",
  "cc",
  "criterion",
+ "descriptor-space",
  "dlpk",
  "eindir-core",
  "featomic",
  "futures",
+ "gpr-surrogate",
+ "info-rl",
  "libc",
  "libloading",
  "libm",
@@ -540,6 +543,18 @@ name = "defer"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "930c7171c8df9fb1782bdf9b918ed9ed2d33d1d22300abb754f9085bc48bf8e8"
+
+[[package]]
+name = "descriptor-space"
+version = "0.12.0"
+dependencies = [
+ "featomic",
+ "libm",
+ "metatensor",
+ "ndarray 0.17.2",
+ "sha2",
+ "thiserror 2.0.18",
+]
 
 [[package]]
 name = "digest"
@@ -1070,6 +1085,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0cc23270f6e1808e30a928bdc84dea0b9b4136a8bc82338574f23baf47bbd280"
 
 [[package]]
+name = "gpr-surrogate"
+version = "0.12.0"
+dependencies = [
+ "ndarray 0.17.2",
+]
+
+[[package]]
 name = "half"
 version = "1.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1280,6 +1302,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "79cf5c93f93228cf8efb3ba362535fb11199ac548a09ce117c9b1adc3030d706"
 dependencies = [
  "rustversion",
+]
+
+[[package]]
+name = "info-rl"
+version = "0.12.0"
+dependencies = [
+ "descriptor-space",
+ "gpr-surrogate",
+ "libm",
+ "ndarray 0.17.2",
+ "rand 0.9.5",
 ]
 
 [[package]]

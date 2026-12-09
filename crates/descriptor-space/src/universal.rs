@@ -5,7 +5,7 @@ use super::{
     DescriptorBlockSpec, DescriptorError, DescriptorSchema, DescriptorSpace, DescriptorVector,
 };
 use crate::neighbors::{cutoff_pairs, open_cutoff_pairs};
-use crate::soap::central_spectrum_from_displacements;
+use crate::soap_basis::central_spectrum_from_displacements;
 use ndarray::{Array2, ArrayView1};
 use std::f64::consts::{PI, TAU};
 
@@ -76,7 +76,7 @@ impl DescriptorGeometry {
 
     /// Fractional minimum-image of one Cartesian difference, in descriptor
     /// length units. A periodic neighbour list does not use this wrap.
-    pub(crate) fn displacement(self, delta: [f64; 3]) -> [f64; 3] {
+    pub fn displacement(self, delta: [f64; 3]) -> [f64; 3] {
         let mut displacement = delta;
         if let Some(cell) = self.cell
             && self.periodic.iter().any(|&axis| axis)

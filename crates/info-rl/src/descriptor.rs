@@ -2,11 +2,12 @@
 //!
 //! Provides a fast built-in descriptor for arbitrary 3D point clouds (`3N`) and
 //! rigid-body ensembles (`6M`) normalized by the empirical median nearest-neighbor
-//! center distance `r_0`, plus a bridge to any [`crate::descriptor_space::DescriptorSpace`]
+//! center distance `r_0`, plus an optional bridge to any `descriptor_space::DescriptorSpace`
 //! (such as the built-in universal descriptor or external neural-network latent
 //! representations like PET-MAD's `mtt::aux::energy_last_layer_features`).
 
-use crate::descriptor_space::DescriptorSpace;
+#[cfg(feature = "descriptor-space")]
+use descriptor_space::DescriptorSpace;
 use ndarray::ArrayView1;
 
 /// Output of evaluating a descriptor map at one configuration.
@@ -407,8 +408,9 @@ impl DescriptorMap for ScaleFreeMomentDescriptor {
 }
 
 /// Adapter wrapping any [`DescriptorSpace`] (including built-in universal
-/// descriptors and external [`crate::descriptor_space::InvariantDescriptorProvider`]
+/// descriptors and external [`descriptor_space::InvariantDescriptorProvider`]
 /// implementations such as PET-MAD latent features).
+#[cfg(feature = "descriptor-space")]
 pub struct ProviderDescriptorMap {
     space: DescriptorSpace,
     n_entities: usize,
@@ -417,6 +419,7 @@ pub struct ProviderDescriptorMap {
     dim: usize,
 }
 
+#[cfg(feature = "descriptor-space")]
 impl ProviderDescriptorMap {
     /// Wrap a validated `DescriptorSpace` with optional atomic numbers.
     pub fn new(
@@ -425,7 +428,7 @@ impl ProviderDescriptorMap {
         has_orientations: bool,
         species: Option<Vec<u32>>,
         probe_state: ArrayView1<f64>,
-    ) -> Result<Self, crate::descriptor_space::DescriptorError> {
+    ) -> Result<Self, descriptor_space::DescriptorError> {
         let coords = probe_state.slice(ndarray::s![..3 * n_entities]);
         let vec = space.describe(coords, species.as_deref())?;
         let dim = vec.values().len();
@@ -439,6 +442,7 @@ impl ProviderDescriptorMap {
     }
 }
 
+#[cfg(feature = "descriptor-space")]
 impl DescriptorMap for ProviderDescriptorMap {
     fn dim(&self) -> usize {
         self.dim

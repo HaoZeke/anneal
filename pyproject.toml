@@ -76,6 +76,9 @@ python-source = "python"
 # maturin sdist copies Cargo.toml verbatim).
 include       = [
     { path = "benches/**/*.rs", format = "sdist" },
+    { path = "crates/descriptor-space/**/*", format = "sdist" },
+    { path = "crates/gpr-surrogate/**/*", format = "sdist" },
+    { path = "crates/info-rl/**/*", format = "sdist" },
     { path = "examples/**/*.rs", format = "sdist" },
     { path = "vendor/metatensor-sys/**/*", format = "sdist" },
     { path = "vendor/nng/**/*", format = "sdist" },

@@ -81,28 +81,47 @@ fn all_public_version_metadata_matches_manifest() {
     if is_unpacked_crate() {
         assert!(!lock.contains("name = \"anneal-python\""));
     } else {
-        assert_eq!(lock_package_version(lock, "anneal-python"), package_version);
+        for member in [
+            "anneal-python",
+            "descriptor-space",
+            "gpr-surrogate",
+            "info-rl",
+        ] {
+            assert_eq!(lock_package_version(lock, member), package_version);
+        }
     }
     assert_eq!(column_zero_version(&root_manifest), package_version);
     assert!(root_manifest.contains("version.workspace = true"));
-    let python_manifest_path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates/anneal-python/Cargo.toml");
-    if is_unpacked_crate() && !python_manifest_path.is_file() {
-        use std::io::Write;
-        let msg = "warning: skipped subcheck crates/anneal-python/Cargo.toml in version_metadata::all_public_version_metadata_matches_manifest: Cargo omits nested subpackage directories from packaged .crate archives\n";
-        let _ = std::io::stderr().write_all(msg.as_bytes());
-    } else {
-        let python_manifest =
-            std::fs::read_to_string(&python_manifest_path).unwrap_or_else(|err| {
-                panic!("failed to read {}: {err}", python_manifest_path.display())
-            });
-        assert!(python_manifest.contains("version.workspace = true"));
-        assert!(
-            !python_manifest
-                .lines()
-                .any(|line| line.starts_with("version = \"")),
-            "anneal-python has a handwritten version"
-        );
+    for member_dir in [
+        "crates/anneal-python",
+        "crates/descriptor-space",
+        "crates/gpr-surrogate",
+        "crates/info-rl",
+    ] {
+        let member_manifest_path =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("{member_dir}/Cargo.toml"));
+        if is_unpacked_crate() && !member_manifest_path.is_file() {
+            use std::io::Write;
+            let msg = format!(
+                "warning: skipped subcheck {member_dir}/Cargo.toml in version_metadata::all_public_version_metadata_matches_manifest: Cargo omits nested subpackage directories from packaged .crate archives\n"
+            );
+            let _ = std::io::stderr().write_all(msg.as_bytes());
+        } else {
+            let member_manifest =
+                std::fs::read_to_string(&member_manifest_path).unwrap_or_else(|err| {
+                    panic!("failed to read {}: {err}", member_manifest_path.display())
+                });
+            assert!(
+                member_manifest.contains("version.workspace = true"),
+                "{member_dir}/Cargo.toml must inherit workspace version"
+            );
+            assert!(
+                !member_manifest
+                    .lines()
+                    .any(|line| line.starts_with("version = \"")),
+                "{member_dir} has a handwritten version"
+            );
+        }
     }
 
     let readme = include_str!("../README.md");

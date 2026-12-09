@@ -1357,7 +1357,24 @@ fn rgpot_pair_stays_out_of_the_published_dependencies() {
         .and_then(|rest| rest.split("\n[").next())
         .expect("[dependencies] table");
     assert!(!dependencies.contains("git ="));
-    assert!(manifest.contains("members = [\"crates/anneal-python\"]"));
+    let parsed: toml::Table = manifest.parse().expect("root manifest parses");
+    let members: Vec<&str> = parsed["workspace"]["members"]
+        .as_array()
+        .expect("workspace.members array")
+        .iter()
+        .map(|entry| entry.as_str().expect("member string"))
+        .collect();
+    for expected in [
+        "crates/anneal-python",
+        "crates/descriptor-space",
+        "crates/gpr-surrogate",
+        "crates/info-rl",
+    ] {
+        assert!(
+            members.contains(&expected),
+            "workspace.members missing {expected}: {members:?}"
+        );
+    }
     let pyproject = include_str!("../pyproject.toml");
     assert!(pyproject.contains("manifest-path = \"crates/anneal-python/Cargo.toml\""));
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));

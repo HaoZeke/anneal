@@ -2,9 +2,9 @@
 //!
 //! Basin hopping walks `E~(x) = E(Q(x))` with `Q` a local minimisation, which
 //! is a black-box objective costing tens of force evaluations per query.
-//! Bayesian optimisation is the machinery for that object, and this crate's
-//! [`crate::funnel_bo`] is a strawman version of it: one hand-picked morphology
-//! descriptor, energies only, and a squared-exponential kernel written here.
+//! Bayesian optimisation is the machinery for that object; a simpler
+//! baseline uses one hand-picked morphology descriptor, energies only, and a
+//! squared-exponential kernel.
 //!
 //! The real thing already exists and is not rewritten here. `gpr_optim`
 //! (<https://github.com/TheochemUI/gpr_optim>) carries a gradient-enhanced
@@ -53,7 +53,7 @@
 //!
 //! # Measured cost, and why this model does not fit LJ38
 //!
-//! All figures on rg.terra, one core, from
+//! All figures on a single CPU core, from
 //! `what_the_model_costs_at_the_size_the_campaign_runs`, which is `#[ignore]`d
 //! because it takes 96 seconds.
 //!
@@ -80,7 +80,7 @@
 //! Where it *is* usable: as a rarely-consulted model. Training on a schedule of
 //! hundreds of hops and predicting the mean only is affordable at 1083 gradients
 //! per query, which buys a surrogate-screened proposal filter of the kind
-//! [`crate::delayed`] already implements, not a Bayesian one.
+//! delayed acceptance already implements, not a Bayesian one.
 //!
 //! # Permutation, measured
 //!
@@ -93,7 +93,7 @@
 //! factor of 6900: the model treats a relabeled copy of a structure it has
 //! effectively been shown as a structure it has never seen.
 //!
-//! Canonicalising with [`crate::shape::CanonicalOrder`] fixes it exactly. A
+//! Canonicalising with a permutation-canonical ordering fixes it exactly. A
 //! distorted structure and a relabeled copy of it canonicalise to the same
 //! coordinates at 2.9e-16 root-mean-square, at 38 points, and it costs 2.4 ms
 //! per structure warm. That is 750 gradients, which is real but is one part in
@@ -690,7 +690,7 @@ pub fn expected_improvement(mean: f64, variance: f64, best: f64) -> f64 {
         return (best - mean).max(0.0);
     }
     let z = (best - mean) / sd;
-    (best - mean) * crate::funnel_bo::normal_cdf(z) + sd * crate::funnel_bo::normal_pdf(z)
+    (best - mean) * crate::normal_cdf(z) + sd * crate::normal_pdf(z)
 }
 
 impl GpSurrogate {
@@ -1710,8 +1710,24 @@ mod tests {
         let n = 13;
         let base = cluster(n, 0.0, 19);
         let desc = |x: &[f64]| {
-            let arr = ndarray::ArrayView1::from(x);
-            crate::info_rl::descriptor::scale_free_descriptor(arr, n, false).0
+            let mut dists = Vec::with_capacity(n * (n - 1) / 2);
+            for i in 0..n {
+                for j in (i + 1)..n {
+                    let dx = x[3 * i] - x[3 * j];
+                    let dy = x[3 * i + 1] - x[3 * j + 1];
+                    let dz = x[3 * i + 2] - x[3 * j + 2];
+                    dists.push((dx * dx + dy * dy + dz * dz).sqrt());
+                }
+            }
+            dists.sort_by(|a, b| a.total_cmp(b));
+            let scale = dists[dists.len() / 2].max(1e-12);
+            let quantiles = 12usize;
+            (0..quantiles)
+                .map(|q| {
+                    let idx = q * (dists.len() - 1) / (quantiles - 1);
+                    dists[idx] / scale
+                })
+                .collect::<Vec<f64>>()
         };
         let d = desc(&base).len();
         let cfg = BqConfig::for_descriptors(d);

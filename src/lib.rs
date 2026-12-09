@@ -57,7 +57,7 @@ pub mod Catalog_capnp {
 /// The acceptance-rule trait: `(delta_e, T) -> p`.
 pub mod accept;
 /// ACE ν=3 / λ-SOAP CG contraction of a spherical expansion.
-pub mod ace;
+pub use ::descriptor_space::ace;
 /// Stan-style windowed adaptation: `trait Adapter<T, S>`.
 pub mod adapter;
 /// Cost-augmenting bias operators (well-tempered metadynamics, etc.).
@@ -113,7 +113,7 @@ pub mod decaf;
 pub mod decree_bus;
 pub mod delayed;
 /// Versioned multiscale invariant coordinates for basin catalogs.
-pub mod descriptor_space;
+pub use ::descriptor_space;
 /// Same-PES basin/ridge assignment by minimum-value information.
 pub mod discovery_roster;
 /// Annealing the distance at which two solutions count as one.
@@ -141,7 +141,7 @@ pub mod funnel_bo;
 pub mod funnel_spectral;
 /// The gradient-enhanced Gaussian process of gpr_optim, over its C API.
 #[cfg(feature = "gpr")]
-pub mod gpr;
+pub use ::gpr_surrogate::gpr;
 pub mod grad;
 /// Exact basin identity by canonical contact-graph labeling (nauty).
 #[cfg(feature = "graphkey")]
@@ -240,7 +240,7 @@ pub mod screen;
 /// SOAP power spectrum and Cartesian pullback through `∂p/∂R`.
 pub mod soap;
 /// Gradient-enhanced Gaussian process over structures, with a SOAP kernel.
-pub mod soap_gp;
+pub use ::gpr_surrogate::soap_gp;
 /// Budgeted perturb--quench source generation for hybrid PES exploration.
 pub mod source_escape;
 pub mod spectral;

@@ -57,7 +57,7 @@
 //! by a direction. Conditioning on the derivative along the gradient direction
 //! keeps the two things a search wants, the slope and the direction of steepest
 //! descent, at one extra row per observation instead of 114. The joint matrix
-//! is `2n` square. [`crate::soap_gp::Conditioning::Full`] is kept so the loss is measurable
+//! is `2n` square. [`Conditioning::Full`] is kept so the loss is measurable
 //! rather than asserted.
 //!
 //! # Sources
@@ -400,7 +400,7 @@ impl SoapGp {
             return (best - mean).max(0.0);
         }
         let z = (best - mean) / sd;
-        (best - mean) * crate::funnel_bo::normal_cdf(z) + sd * crate::funnel_bo::normal_pdf(z)
+        (best - mean) * crate::normal_cdf(z) + sd * crate::normal_pdf(z)
     }
 }
 
