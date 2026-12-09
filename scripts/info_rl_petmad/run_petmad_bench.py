@@ -329,21 +329,30 @@ class PetMadEvaluator:
             self.best_x = np.asarray(coords_flat, dtype=np.float64).copy()
         return e_val, grad_flat, feats, unc
 
-    def latent_descriptor(self, feats: np.ndarray, unc: np.ndarray) -> np.ndarray:
-        """20-D permutation-invariant PET-MAD latent descriptor (16 DCT modes + 4 moments)."""
-        mean_h = np.mean(feats, axis=0)
-        std_h = np.std(feats, axis=0)
+    def latent_descriptor(self, feats: np.ndarray, unc: np.ndarray, geo_phi: np.ndarray) -> np.ndarray:
+        """20-D permutation-invariant fused PET-MAD latent + compact geometric descriptor
+        (species-balanced 10 DCT modes + 2 LLPR/norm stats + 8 compact geometric invariants)."""
+        sp_means = []
+        sp_stds = []
+        for sp in sorted(set(self.z)):
+            idx = [i for i, z_i in enumerate(self.z) if z_i == sp]
+            sub = feats[idx]
+            sp_means.append(np.mean(sub, axis=0))
+            sp_stds.append(np.std(sub, axis=0) if len(idx) >= 2 else np.zeros(feats.shape[1]))
+        mean_h = np.mean(sp_means, axis=0)
+        std_h = np.mean(sp_stds, axis=0)
         mean_n = mean_h / max(float(np.linalg.norm(mean_h)), 1e-12)
         std_n = std_h / max(float(np.linalg.norm(std_h)), 1e-12)
-        c_mean = self._dct_basis[:10] @ mean_n
-        c_std = self._dct_basis[:6] @ std_n
-        # Invariant spectral & LLPR uncertainty statistics
+        c_mean = self._dct_basis[:6] @ mean_n
+        c_std = self._dct_basis[:4] @ std_n
         h_norms = np.linalg.norm(feats, axis=1)
         h_cv = float(np.std(h_norms) / max(float(np.mean(h_norms)), 1e-12))
         u_mean = float(np.mean(unc))
-        u_max = float(np.max(unc))
-        u_std = float(np.std(unc))
-        return np.concatenate([c_mean, c_std, [h_cv, u_mean, u_max, u_std]])
+        lat = np.concatenate([c_mean, c_std, [h_cv, u_mean]])
+        lat = lat / max(float(np.linalg.norm(lat)), 1e-12)
+        g8 = compact_geo(geo_phi)
+        g8 = g8 / max(float(np.linalg.norm(g8)), 1e-12)
+        return np.concatenate([lat, g8])
 
     def latent_outliers(
         self, feats: np.ndarray, unc: np.ndarray, geo_outliers: np.ndarray
@@ -404,6 +413,11 @@ def geometric_descriptor(coords_flat: np.ndarray) -> tuple[np.ndarray, float, fl
     # Purely geometric outlier score (low coordination + outer radial shell)
     outliers = (c_mean - soft_c) / max(c_std, 0.25) + 0.5 * (r_rad - 1.0)
     return phi, r0, rg, outliers
+
+
+def compact_geo(geo_phi: np.ndarray) -> np.ndarray:
+    """8-D compact, well-conditioned scale-free geometric descriptor for small-N GP regression."""
+    return np.asarray(geo_phi[[1, 3, 4, 6, 9, 10, 13, 15]], dtype=np.float64)
 
 
 def separate_contacts(coords_flat: np.ndarray, r0: float, min_abs: float = 0.90) -> np.ndarray:
@@ -822,17 +836,17 @@ def run_info_rl_petmad(
     rng = np.random.default_rng(seed)
     cur_e, cur_x, _, _, _, _, _, cur_f, cur_u, _ = lbfgs_quench(ev, x_start, max_evals=30)
     geo_phi, r0, rg, geo_out = geometric_descriptor(cur_x)
-    cur_phi = ev.latent_descriptor(cur_f, cur_u) if use_petmad_gpr else geo_phi
+    cur_phi = ev.latent_descriptor(cur_f, cur_u, geo_phi) if use_petmad_gpr else geo_phi
     outliers = ev.latent_outliers(cur_f, cur_u, geo_out) if use_petmad_gpr else geo_out
 
     # Clean GPridge (libgpr_optim.so gpr_bq_t) surrogates with ZERO domain shift:
-    # - gp_lat: trained strictly on quenched PET-MAD 20-D latent descriptors -> E_final
-    #   (drives exact GPridge MI, escape seed selection, and conservative VoI rescue).
-    # - gp_trial_geo: trained strictly on unquenched trial 20-D geometric descriptors -> E_final
-    #   (enables zero-MLIP-call LCB pre-selection with ZERO quenched-vs-trial domain shift!).
+    # - gp_lat: trained strictly on quenched 20-D fused PET-MAD+geo descriptors -> E_final
+    #   (drives exact GPridge MI, escape/partner selection, and conservative VoI rescue).
+    # - gp_trial_geo: trained strictly on unquenched trial 8-D compact geometric descriptors -> E_final
+    #   (well-conditioned from n>=4 hops; enables zero-MLIP-call LCB pre-selection across 75%+ of budget).
     # Both incorporate PET-MAD's native LLPR energy_uncertainty^2 as heteroscedastic noise.
     gp_lat = GpridgeScalarGP(dim=cur_phi.size, capacity=128) if use_petmad_gpr else None
-    gp_trial_geo = GpridgeScalarGP(dim=geo_phi.size, capacity=128) if use_petmad_gpr else None
+    gp_trial_geo = GpridgeScalarGP(dim=8, capacity=128) if use_petmad_gpr else None
     if use_petmad_gpr and math.isfinite(cur_e):
         llpr_var = max(float(np.mean(cur_u ** 2)), 1e-4)
         gp_lat.record(cur_phi, cur_e, llpr_var)
@@ -889,7 +903,7 @@ def run_info_rl_petmad(
         t_star = solve_gibbs_kl(distinct_e, kl_tgt)
 
         # Escape jump if stagnant
-        if stag_hops >= 8 and len(archive) >= 3:
+        if stag_hops >= 6 and len(archive) >= 3:
             ell = bandwidth("phi")
             scores = []
             for a in archive:
@@ -928,45 +942,55 @@ def run_info_rl_petmad(
                 return None
             dists = [float(np.linalg.norm(a["phi"] - cur_phi)) for a in archive]
             e_gap = [math.exp(max(-10.0, -(a["e"] - ev.best_e) / max(2.0 * t_star, 1e-6))) for a in archive]
-            w = np.asarray([d * g + 1e-6 for d, g in zip(dists, e_gap)])
+            mi_w = []
+            for a in archive:
+                m_val = 0.0
+                if gp_lat is not None and gp_lat.trained:
+                    pr = gp_lat.predict(a["phi"])
+                    if pr is not None:
+                        m_val = pr[2]
+                mi_w.append(1.0 + 0.5 * m_val)
+            w = np.asarray([d * g * m + 1e-6 for d, g, m in zip(dists, e_gap, mi_w)])
             w /= np.sum(w)
             return archive[int(rng.choice(len(archive), p=w))]["x"]
 
         # Zero-MLIP-call trial-to-minimum GPridge LCB + Renyi multi-candidate
-        # pre-selection (zero domain shift, with 20% random pass-through).
+        # pre-selection over compact 8-D geometric descriptors (active from hop 5,
+        # zero domain shift, with 15% uniform pass-through).
         if (
             gp_trial_geo is not None
             and gp_trial_geo.trained
-            and len(gp_trial_geo.y) >= 10
-            and rng.random() >= 0.20
+            and len(gp_trial_geo.y) >= 4
+            and rng.random() >= 0.15
         ):
             best_prop = None
             best_trial_geo = None
             best_acq = float("inf")
-            for _ in range(5):
+            for _ in range(8):
                 cand = propose_generic_move(
                     arm, cur_x, draw_partner(), species, r0, rg, outliers, step_ratio, rng, min_abs=min_abs
                 )
                 c_geo, _, _, _ = geometric_descriptor(cand)
-                pr = gp_trial_geo.predict(c_geo)
+                c_geo8 = compact_geo(c_geo)
+                pr = gp_trial_geo.predict(c_geo8)
                 if pr is None:
                     best_prop = cand
-                    best_trial_geo = c_geo
+                    best_trial_geo = c_geo8
                     break
                 c_mu, c_sd, _ = pr
                 c_rep = renyi_repulsion(c_geo, t_star, stag_norm, key="geo")
-                acq = c_mu - 1.5 * c_sd + 0.40 * c_rep
+                acq = c_mu - 1.25 * c_sd + 0.35 * c_rep
                 if acq < best_acq:
                     best_acq = acq
                     best_prop = cand
-                    best_trial_geo = c_geo
+                    best_trial_geo = c_geo8
             prop = best_prop
             trial_geo = best_trial_geo
         else:
             prop = propose_generic_move(
                 arm, cur_x, draw_partner(), species, r0, rg, outliers, step_ratio, rng, min_abs=min_abs
             )
-            trial_geo = geometric_descriptor(prop)[0] if use_petmad_gpr else None
+            trial_geo = compact_geo(geometric_descriptor(prop)[0]) if use_petmad_gpr else None
 
         # Phase 1: Partial screening quench (8 evals)
         c_before = ev.calls
@@ -979,7 +1003,7 @@ def run_info_rl_petmad(
             continue
 
         part_geo, part_r0, part_rg, part_geo_out = geometric_descriptor(x_part)
-        part_phi = ev.latent_descriptor(f_part, u_part) if use_petmad_gpr else part_geo
+        part_phi = ev.latent_descriptor(f_part, u_part, part_geo) if use_petmad_gpr else part_geo
 
         # Phase 2: Exact Student-t VoI screen with stepping-stone headroom and
         # zero-domain-shift trial GP fusion (rescue-biased so cross-funnel paths are never lost).
@@ -1008,24 +1032,23 @@ def run_info_rl_petmad(
             sigma_e = math.sqrt(max(scale2, 1e-12)) * t_star
             evqc = evqc_student_t(mu_e, sigma_e, 2.0 * voi_alpha, tau) / max(t_star, 1e-9)
             cost_thresh = min(max(0.14 * voi_cost_ema * voi_val_ema, 0.005), 0.10)
-            # Zero-domain-shift trial GP fusion with LLPR variance floor
-            if (
-                gp_trial_geo is not None
-                and gp_trial_geo.trained
-                and trial_geo is not None
-                and len(gp_trial_geo.y) >= 12
+            # Zero-domain-shift trial GP + latent GP rescue fusion with LLPR variance floor
+            llpr_part_var = float(np.mean(u_part ** 2))
+            for gp_obj, gp_q, min_n in (
+                (gp_trial_geo, trial_geo, 6),
+                (gp_lat, part_phi, 6),
             ):
-                pr = gp_trial_geo.predict(trial_geo)
-                if pr is not None:
-                    gp_mu, gp_sd, _ = pr
-                    llpr_part_var = float(np.mean(u_part ** 2))
-                    gp_sd_cal = math.sqrt(gp_sd ** 2 + llpr_part_var + (0.65 * max(t_star, 1e-6)) ** 2)
-                    w_voi = 1.0 / max(sigma_e ** 2, 1e-6)
-                    w_gp = 1.0 / max(gp_sd_cal ** 2, 1e-6)
-                    mu_f = (w_voi * mu_e + w_gp * gp_mu) / (w_voi + w_gp)
-                    sd_f = math.sqrt(1.0 / (w_voi + w_gp))
-                    evqc_f = evqc_student_t(mu_f, sd_f, 2.0 * voi_alpha, tau) / max(t_star, 1e-9)
-                    evqc = max(evqc, evqc_f)
+                if gp_obj is not None and gp_obj.trained and gp_q is not None and len(gp_obj.y) >= min_n:
+                    pr = gp_obj.predict(gp_q)
+                    if pr is not None:
+                        gp_mu, gp_sd, _ = pr
+                        gp_sd_cal = math.sqrt(gp_sd ** 2 + llpr_part_var + (0.65 * max(t_star, 1e-6)) ** 2)
+                        w_voi = 1.0 / max(sigma_e ** 2, 1e-6)
+                        w_gp = 1.0 / max(gp_sd_cal ** 2, 1e-6)
+                        mu_f = (w_voi * mu_e + w_gp * gp_mu) / (w_voi + w_gp)
+                        sd_f = math.sqrt(1.0 / (w_voi + w_gp))
+                        evqc_f = evqc_student_t(mu_f, sd_f, 2.0 * voi_alpha, tau) / max(t_star, 1e-9)
+                        evqc = max(evqc, evqc_f)
             if (
                 e_part > tau + 0.5 * t_star
                 and e_part > ev.best_e + 1.2 * t_star
@@ -1077,7 +1100,7 @@ def run_info_rl_petmad(
             voi_val_ema = 0.90 * voi_val_ema + 0.10 * (realized_val / max(float(k_rem), 1.0))
 
         fin_geo, fin_r0, fin_rg, fin_geo_out = geometric_descriptor(xf)
-        fin_phi = ev.latent_descriptor(ff, uf) if use_petmad_gpr else fin_geo
+        fin_phi = ev.latent_descriptor(ff, uf, fin_geo) if use_petmad_gpr else fin_geo
         fin_out = ev.latent_outliers(ff, uf, fin_geo_out) if use_petmad_gpr else fin_geo_out
 
         # Compute GPridge mutual information gain & update clean zero-domain-shift GPs
@@ -1091,9 +1114,9 @@ def run_info_rl_petmad(
             gp_lat.record(fin_phi, ef, llpr_var)
             if trial_geo is not None:
                 gp_trial_geo.record(trial_geo, ef, llpr_var + 0.02)
-            if len(gp_lat.y) >= 4 and (len(gp_lat.y) <= 16 or hops % 2 == 0):
+            if len(gp_lat.y) >= 4 and (len(gp_lat.y) <= 18 or hops % 2 == 0):
                 gp_lat.train()
-            if len(gp_trial_geo.y) >= 8 and (len(gp_trial_geo.y) <= 18 or hops % 2 == 0):
+            if len(gp_trial_geo.y) >= 4 and (len(gp_trial_geo.y) <= 18 or hops % 2 == 0):
                 gp_trial_geo.train()
 
         # Archive update (scale-free joint energy + descriptor novelty matching Rust crate)
