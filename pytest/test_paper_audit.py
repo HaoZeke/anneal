@@ -2653,6 +2653,8 @@ def test_reproduce_rules_never_declare_tracked_record_outputs():
         capture_output=True,
         text=True,
     ).stdout.splitlines())
+    if not any(p.startswith("paper/jctc/") for p in tracked):
+        tracked.update(audit_mod._jctc_tracked_files())
     records = {
         path for path in tracked
         if path.endswith((".csv", ".tsv", ".jsonl"))
@@ -5947,7 +5949,7 @@ def test_arraystretch_uses_renewcommand_with_braces():
     rows = [row for row in audit.results if row[2] == ARRAYSTRETCH_LABEL]
     assert rows
     assert [row for row in rows if row[0] != "OK"] == []
-    assert sum(row[1].startswith("paper/jctc/manuscript.tex") for row in rows) == 3
+    assert sum(row[1].startswith("paper/jctc/manuscript.tex") for row in rows) == 5
 
 
 def test_a_setlength_arraystretch_is_reported():

@@ -3105,6 +3105,7 @@ PANEL_SEEDS = " ".join(str(s) for s in range(2000, 2012))
 
 
 def load_script(name: str, path: str) -> object:
+    os.environ.setdefault("ANNEAL_REPO_ROOT", str(ROOT))
     spec = importlib.util.spec_from_file_location(name, resolve_path(path))
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -5690,6 +5691,8 @@ def reproduction_records(audit: Audit) -> None:
     )
     output_paths = re.findall(output_pattern, text)
     tracked = set(git("ls-files").stdout.splitlines())
+    if not any(p.startswith("paper/jctc/") for p in tracked):
+        tracked.update(_jctc_tracked_files())
     unsafe_outputs = [
         path for path in output_paths
         if path in tracked and (
