@@ -11,14 +11,15 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import csv
-import hashlib
 import os
-import platform
 import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import machine_provenance  # noqa: E402
 
 HIT_TOL = 1.0e-3
 
@@ -142,15 +143,9 @@ LJ38_REF = -173.928427
 
 
 def host_metadata() -> tuple[str, str]:
-    host_hash = hashlib.sha256(platform.node().encode()).hexdigest()
-    cpu_model = platform.processor() or "unknown"
-    cpuinfo = Path("/proc/cpuinfo")
-    if cpuinfo.is_file():
-        for line in cpuinfo.read_text().splitlines():
-            if line.startswith("model name"):
-                cpu_model = line.split(":", 1)[1].strip()
-                break
-    return host_hash, cpu_model
+    """The machine columns of one row, as machine_provenance writes them."""
+    columns = machine_provenance.machine_columns()
+    return columns["machine_id"], columns["cpu_model"]
 
 
 def parse_h2h_output(text: str) -> dict[str, str]:
