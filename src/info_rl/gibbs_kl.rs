@@ -228,13 +228,14 @@ impl GibbsKlController {
         }
     }
 
-    /// Solve the Gibbs--KL variational equation on an arbitrary finite slice of
-    /// distinct archived basin energies, modulated by `stag_norm`, `unseen_mass`,
+    /// Solve the Gibbs--KL variational equation on the low-energy elite frontier
+    /// of distinct archived basin energies, modulated by `stag_norm`, `unseen_mass`,
     /// and a dimensionless KL multiplier `kl_mult` (Robbins--Monro acceptance control).
     ///
     /// Strictly affine-invariant under `E -> alpha * E + gamma` (`alpha > 0`):
-    /// sorting and quantile truncation commute with positive affine maps, and
-    /// `solve_gibbs_kl` scales `beta* -> beta* / alpha`, `T* -> alpha * T*`.
+    /// sorting and retaining the lowest-energy `k` order statistics commute with
+    /// positive affine maps, and `solve_gibbs_kl` scales `beta* -> beta* / alpha`,
+    /// `T* -> alpha * T*`.
     pub fn current_from_energies(
         &mut self,
         energies: &[f64],
@@ -242,14 +243,16 @@ impl GibbsKlController {
         unseen_mass: f64,
         kl_mult: f64,
     ) -> GibbsSolution {
-        let eps = (self.target_kl(stag_norm, unseen_mass) * kl_mult.clamp(0.25, 3.0))
-            .clamp(0.05, 1.40);
+        let eps = (self.target_kl(stag_norm, unseen_mass) * kl_mult.clamp(0.35, 1.80))
+            .clamp(0.06, 1.35);
         let mut slice: Vec<f64> = energies.iter().copied().filter(|e| e.is_finite()).collect();
         if slice.len() >= 6 {
             slice.sort_by(|a, b| a.total_cmp(b));
-            // Retain the lower-energy 70% quantile (at least 4 distinct basins) so
-            // catastrophic high-energy liquid outliers do not overheat T*.
-            let keep = ((slice.len() * 7) / 10).max(4);
+            // Calibrate T* on the lower-70% quantile of distinct archived basins
+            // (order statistics commute with positive affine maps) so extreme
+            // melted/amorphous outliers cannot overheat T* while preserving the
+            // inter-funnel energy spread needed to cross double-funnel barriers.
+            let keep = ((slice.len() * 7) / 10).max(4).min(slice.len());
             slice.truncate(keep);
         }
         if let Some(sol) = solve_gibbs_kl(&slice, eps) {

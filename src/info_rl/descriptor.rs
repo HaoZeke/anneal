@@ -32,6 +32,27 @@ pub trait DescriptorMap: Send + Sync {
     fn evaluate(&self, x: ArrayView1<f64>) -> DescriptorEval;
 }
 
+/// Rodrigues rotation of unit vector `[1, 0, 0]` by rotation vector `w`.
+#[inline]
+pub fn rotate_unit_x(w: [f64; 3]) -> [f64; 3] {
+    let theta = libm::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+    if theta < 1e-12 {
+        return [1.0, 0.0, 0.0];
+    }
+    let inv = 1.0 / theta;
+    let kx = w[0] * inv;
+    let ky = w[1] * inv;
+    let kz = w[2] * inv;
+    let s = libm::sin(theta);
+    let c = libm::cos(theta);
+    let omc = 1.0 - c;
+    [
+        c + kx * kx * omc,
+        ky * kx * omc + kz * s,
+        kz * kx * omc - ky * s,
+    ]
+}
+
 /// Rodrigues rotation of unit vector `[0, 0, 1]` by rotation vector `w`.
 #[inline]
 pub fn rotate_unit_z(w: [f64; 3]) -> [f64; 3] {
@@ -117,7 +138,7 @@ pub fn scale_free_descriptor(
     n_entities: usize,
     has_orientations: bool,
 ) -> (Vec<f64>, f64, f64, Vec<f64>) {
-    let dim = if has_orientations { 24 } else { 20 };
+    let dim = if has_orientations { 26 } else { 20 };
     if n_entities < 2 || x.len() < 3 * n_entities {
         return (vec![0.0; dim], 1.0, 1.0, vec![0.0; n_entities]);
     }
@@ -272,11 +293,21 @@ pub fn scale_free_descriptor(
     phi.push(r_mean / rg);
     phi.push(r_std / rg);
 
-    // Optional rotation-invariant orientational order moments for rigid-body ensembles (`6M`).
+    // Optional rotation-invariant orientational order moments for rigid-body ensembles (`6M`)
+    // covering both orthogonal body axes (e_z and e_x) for full SO(3) frame discrimination.
     if has_orientations && x.len() >= 6 * n_entities {
-        let axes: Vec<[f64; 3]> = (0..n_entities)
+        let axes_z: Vec<[f64; 3]> = (0..n_entities)
             .map(|i| {
                 rotate_unit_z([
+                    x[3 * n_entities + 3 * i],
+                    x[3 * n_entities + 3 * i + 1],
+                    x[3 * n_entities + 3 * i + 2],
+                ])
+            })
+            .collect();
+        let axes_x: Vec<[f64; 3]> = (0..n_entities)
+            .map(|i| {
+                rotate_unit_x([
                     x[3 * n_entities + 3 * i],
                     x[3 * n_entities + 3 * i + 1],
                     x[3 * n_entities + 3 * i + 2],
@@ -287,25 +318,36 @@ pub fn scale_free_descriptor(
         let mut sum_uu2 = 0.0;
         let mut sum_ur = 0.0;
         let mut sum_ur2 = 0.0;
+        let mut sum_xx = 0.0;
+        let mut sum_xr = 0.0;
         let mut count = 0.0;
         for &(i, j, r) in &pair_dists {
             let u = r * inv_r0;
             if u < 1.6 && r > 1e-8 {
-                let uu = (axes[i][0] * axes[j][0]
-                    + axes[i][1] * axes[j][1]
-                    + axes[i][2] * axes[j][2])
+                let uu = (axes_z[i][0] * axes_z[j][0]
+                    + axes_z[i][1] * axes_z[j][1]
+                    + axes_z[i][2] * axes_z[j][2])
+                    .abs();
+                let xx = (axes_x[i][0] * axes_x[j][0]
+                    + axes_x[i][1] * axes_x[j][1]
+                    + axes_x[i][2] * axes_x[j][2])
                     .abs();
                 let inv_r = 1.0 / r;
                 let rx = (x[3 * j] - x[3 * i]) * inv_r;
                 let ry = (x[3 * j + 1] - x[3 * i + 1]) * inv_r;
                 let rz = (x[3 * j + 2] - x[3 * i + 2]) * inv_r;
                 let ur = 0.5
-                    * ((axes[i][0] * rx + axes[i][1] * ry + axes[i][2] * rz).abs()
-                        + (axes[j][0] * rx + axes[j][1] * ry + axes[j][2] * rz).abs());
+                    * ((axes_z[i][0] * rx + axes_z[i][1] * ry + axes_z[i][2] * rz).abs()
+                        + (axes_z[j][0] * rx + axes_z[j][1] * ry + axes_z[j][2] * rz).abs());
+                let xr = 0.5
+                    * ((axes_x[i][0] * rx + axes_x[i][1] * ry + axes_x[i][2] * rz).abs()
+                        + (axes_x[j][0] * rx + axes_x[j][1] * ry + axes_x[j][2] * rz).abs());
                 sum_uu += uu;
                 sum_uu2 += uu * uu;
                 sum_ur += ur;
                 sum_ur2 += ur * ur;
+                sum_xx += xx;
+                sum_xr += xr;
                 count += 1.0;
             }
         }
@@ -318,11 +360,13 @@ pub fn scale_free_descriptor(
             phi.push(s_uu);
             phi.push(m_ur);
             phi.push(s_ur);
+            phi.push(sum_xx / count);
+            phi.push(sum_xr / count);
         } else {
-            phi.extend_from_slice(&[0.0; 4]);
+            phi.extend_from_slice(&[0.0; 6]);
         }
     } else if has_orientations {
-        phi.extend_from_slice(&[0.0; 4]);
+        phi.extend_from_slice(&[0.0; 6]);
     }
 
     (phi, r0, rg, outliers)
@@ -347,7 +391,7 @@ impl ScaleFreeMomentDescriptor {
 
 impl DescriptorMap for ScaleFreeMomentDescriptor {
     fn dim(&self) -> usize {
-        if self.has_orientations { 24 } else { 20 }
+        if self.has_orientations { 26 } else { 20 }
     }
 
     fn evaluate(&self, x: ArrayView1<f64>) -> DescriptorEval {

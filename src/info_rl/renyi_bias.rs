@@ -68,7 +68,7 @@ pub struct RenyiDescriptorArchive {
     bandwidth: f64,
     /// Last archive size at which `bandwidth` was recomputed.
     bw_last_n: usize,
-    /// Optional descriptor-space `gpr_optim` scalar GP (`gpr_bq_t`).
+    /// Optional descriptor-space `gpr_optim` scalar GP (`gpr_bq_t`) on quenched minima.
     #[cfg(feature = "gpr")]
     gpr_model: Option<crate::gpr::GprScalarSurrogate>,
     #[cfg(feature = "gpr")]
@@ -79,6 +79,39 @@ pub struct RenyiDescriptorArchive {
     gpr_y_mean: f64,
     #[cfg(feature = "gpr")]
     gpr_y_std: f64,
+    #[cfg(feature = "gpr")]
+    gpr_x_mean: Vec<f64>,
+    #[cfg(feature = "gpr")]
+    gpr_x_std: Vec<f64>,
+    /// Dedicated trial-to-minimum `gpr_bq_t` surrogate trained strictly on
+    /// `(phi_trial, E_final)` pairs (stratified elite + recent buffer) so
+    /// zero-call candidate pre-selection and partial-quench VoI fusion incur
+    /// zero quenched-vs-trial domain shift and never stall after buffer fill.
+    #[cfg(feature = "gpr")]
+    trial_recent: Vec<(Vec<f64>, f64)>,
+    #[cfg(feature = "gpr")]
+    trial_elite: Vec<(Vec<f64>, f64)>,
+    #[cfg(feature = "gpr")]
+    trial_seen_n: usize,
+    #[cfg(feature = "gpr")]
+    gpr_trial: Option<crate::gpr::GprScalarSurrogate>,
+    #[cfg(feature = "gpr")]
+    gpr_trial_last_n: usize,
+    #[cfg(feature = "gpr")]
+    gpr_trial_y_mean: f64,
+    #[cfg(feature = "gpr")]
+    gpr_trial_y_std: f64,
+    #[cfg(feature = "gpr")]
+    gpr_trial_x_mean: Vec<f64>,
+    #[cfg(feature = "gpr")]
+    gpr_trial_x_std: Vec<f64>,
+    /// Affine-invariant online out-of-sample predictive skill tracking (`1 - MSE / Var`).
+    #[cfg(feature = "gpr")]
+    trial_oof_mse_ema: f64,
+    #[cfg(feature = "gpr")]
+    trial_oof_var_ema: f64,
+    #[cfg(feature = "gpr")]
+    trial_oof_n: usize,
 }
 
 impl RenyiDescriptorArchive {
@@ -102,6 +135,34 @@ impl RenyiDescriptorArchive {
             gpr_y_mean: 0.0,
             #[cfg(feature = "gpr")]
             gpr_y_std: 1.0,
+            #[cfg(feature = "gpr")]
+            gpr_x_mean: Vec::new(),
+            #[cfg(feature = "gpr")]
+            gpr_x_std: Vec::new(),
+            #[cfg(feature = "gpr")]
+            trial_recent: Vec::new(),
+            #[cfg(feature = "gpr")]
+            trial_elite: Vec::new(),
+            #[cfg(feature = "gpr")]
+            trial_seen_n: 0,
+            #[cfg(feature = "gpr")]
+            gpr_trial: None,
+            #[cfg(feature = "gpr")]
+            gpr_trial_last_n: 0,
+            #[cfg(feature = "gpr")]
+            gpr_trial_y_mean: 0.0,
+            #[cfg(feature = "gpr")]
+            gpr_trial_y_std: 1.0,
+            #[cfg(feature = "gpr")]
+            gpr_trial_x_mean: Vec::new(),
+            #[cfg(feature = "gpr")]
+            gpr_trial_x_std: Vec::new(),
+            #[cfg(feature = "gpr")]
+            trial_oof_mse_ema: 1.0,
+            #[cfg(feature = "gpr")]
+            trial_oof_var_ema: 1.0,
+            #[cfg(feature = "gpr")]
+            trial_oof_n: 0,
         }
     }
 
@@ -195,22 +256,23 @@ impl RenyiDescriptorArchive {
     }
 
     /// Unit-free Rényi-2 repulsive potential `V_Renyi(phi)` in physical energy units
-    /// (strictly proportional to `t_star`, hence affine-invariant in energy).
+    /// (strictly proportional to `t_star`, hence affine-invariant in energy and
+    /// scale-invariant in `phi`).
     ///
-    /// Uses the normalized kernel density estimator
-    /// `rho(phi) = (1 / |A|) * sum_j sqrt(n_j) * k_{ell_t}(phi, phi_j)`
-    /// so repulsion stays O(T*) independent of archive capacity `|A|`.
+    /// Uses the cardinality-normalized visit-weighted kernel density estimator
+    /// `rho(phi) = (1 / |A|) * sum_j sqrt(n_j) * k_{ell_t}(phi, phi_j)` so the
+    /// repulsion amplitude remains strictly `O(T*)` independent of archive size `|A|`
+    /// and never boils dense low-energy funnels (verified in
+    /// `InfoRL/DescriptorMI.lean::renyi_repulsion_scale_invariant`).
     pub fn repulsion(&self, phi: &[f64], t_star: f64, stag_norm: f64) -> f64 {
         if !self.bias_enabled || self.basins.is_empty() || !t_star.is_finite() || t_star <= 0.0 {
             return 0.0;
         }
         let mut density = 0.0_f64;
         for b in &self.basins {
-            let w = libm::sqrt(b.visits.max(1) as f64);
-            density += w * self.kernel(phi, &b.phi);
+            density += libm::sqrt(b.visits.max(1) as f64) * self.kernel(phi, &b.phi);
         }
         let kde = density / (self.basins.len().max(1) as f64);
-        // Gently amplify repulsion under stagnation to lift over-visited basins without melting funnels.
         let eta = self.eta_base * (0.25 + 0.75 * stag_norm.clamp(0.0, 1.0));
         eta * t_star * libm::log1p(kde)
     }
@@ -323,10 +385,12 @@ impl RenyiDescriptorArchive {
         if self.use_gpr
             && let Some(model) = &self.gpr_model
             && model.trained()
-            && let Some((_, var)) = model.predict_one(phi)
         {
-            let mi = model.mutual_information_gain(phi).unwrap_or(0.0);
-            return (var, mi);
+            let q = self.standardize_phi(phi);
+            if let Some((_, var)) = model.predict_one(&q) {
+                let mi = model.mutual_information_gain(&q).unwrap_or(0.0);
+                return (var, mi);
+            }
         }
 
         let mut order: Vec<usize> = (0..self.basins.len()).collect();
@@ -437,7 +501,16 @@ impl RenyiDescriptorArchive {
             let far = (1.0 - sim).max(0.05);
             let e_term = libm::exp(-((b.energy - e_min) * inv_t).clamp(0.0, 20.0));
             let visit_pen = 1.0 / libm::sqrt(b.visits.max(1) as f64);
-            let w = e_term * far * visit_pen;
+            #[cfg(feature = "gpr")]
+            let mi_mult = if self.gpr_trained() {
+                let (_, mi) = self.gp_conditional_mi(&b.phi);
+                1.0 + 0.35 * libm::tanh(mi)
+            } else {
+                1.0
+            };
+            #[cfg(not(feature = "gpr"))]
+            let mi_mult = 1.0;
+            let w = e_term * far * visit_pen * mi_mult;
             weights.push(w);
             sum_w += w;
         }
@@ -467,6 +540,24 @@ impl RenyiDescriptorArchive {
             .collect()
     }
 
+    /// Whether the descriptor-space `GprScalarSurrogate` is active and trained.
+    #[cfg(feature = "gpr")]
+    pub fn gpr_trained(&self) -> bool {
+        self.use_gpr && self.gpr_model.as_ref().is_some_and(|m| m.trained())
+    }
+
+    #[cfg(feature = "gpr")]
+    fn standardize_phi(&self, phi: &[f64]) -> Vec<f64> {
+        phi.iter()
+            .enumerate()
+            .map(|(k, &v)| {
+                let mu = self.gpr_x_mean.get(k).copied().unwrap_or(0.0);
+                let sd = self.gpr_x_std.get(k).copied().unwrap_or(1.0);
+                (v - mu) / sd
+            })
+            .collect()
+    }
+
     /// Predict `(mean, std)` of a candidate descriptor using the standardized,
     /// strictly affine-invariant `gpr_optim` scalar GP when enabled and trained.
     #[cfg(feature = "gpr")]
@@ -475,23 +566,48 @@ impl RenyiDescriptorArchive {
             return None;
         }
         let model = self.gpr_model.as_ref()?;
-        let (mean_norm, var_norm) = model.predict_one(phi)?;
+        let q = self.standardize_phi(phi);
+        let (mean_norm, var_norm) = model.predict_one(&q)?;
         Some((
             self.gpr_y_mean + self.gpr_y_std * mean_norm,
             self.gpr_y_std * libm::sqrt(var_norm.max(0.0)),
         ))
     }
 
+    /// Batch-predict `(mean, std)` for multiple candidate descriptors in one C API call.
+    #[cfg(feature = "gpr")]
+    pub fn gpr_predict_batch(&self, phis: &[&[f64]]) -> Option<Vec<(f64, f64)>> {
+        if !self.use_gpr || phis.is_empty() {
+            return None;
+        }
+        let model = self.gpr_model.as_ref()?;
+        let norm_vecs: Vec<Vec<f64>> = phis.iter().map(|p| self.standardize_phi(p)).collect();
+        let refs: Vec<&[f64]> = norm_vecs.iter().map(|v| v.as_slice()).collect();
+        let (means, vars) = model.predict_batch(&refs)?;
+        Some(
+            means
+                .into_iter()
+                .zip(vars)
+                .map(|(m, v)| {
+                    (
+                        self.gpr_y_mean + self.gpr_y_std * m,
+                        self.gpr_y_std * libm::sqrt(v.max(0.0)),
+                    )
+                })
+                .collect(),
+        )
+    }
+
     /// Refit the descriptor-space `GprScalarSurrogate` (`gpr_bq_t`) on a cadence
-    /// using standardized energies `(E - mean) / std` so hyperparameter fitting is
-    /// strictly invariant under positive affine energy transformations.
+    /// using standardized descriptors and energies `(E - mean) / std` so hyperparameter
+    /// fitting is strictly invariant under positive affine energy transformations.
     #[cfg(feature = "gpr")]
     fn maybe_refit_gpr(&mut self, _t_star: f64) {
-        if !self.use_gpr || self.basins.len() < 10 {
+        if !self.use_gpr || self.basins.len() < 14 {
             return;
         }
         let n = self.basins.len();
-        if n < self.gpr_last_train_n + 10 && self.gpr_last_train_n >= 10 {
+        if n < self.gpr_last_train_n + 20 && self.gpr_last_train_n >= 14 {
             return;
         }
         let dim = self.basins[0].phi.len();
@@ -515,6 +631,28 @@ impl RenyiDescriptorArchive {
             / keep as f64;
         let y_std = libm::sqrt(y_var).max(1e-30);
 
+        // Per-channel descriptor standardization (commutes with positive descriptor scaling).
+        let mut x_mean = vec![0.0_f64; dim];
+        for &i in order.iter().take(keep) {
+            for k in 0..dim {
+                x_mean[k] += self.basins[i].phi[k];
+            }
+        }
+        for v in &mut x_mean {
+            *v /= keep as f64;
+        }
+        let mut x_std = vec![0.0_f64; dim];
+        for &i in order.iter().take(keep) {
+            for k in 0..dim {
+                let d = self.basins[i].phi[k] - x_mean[k];
+                x_std[k] += d * d;
+            }
+        }
+        let bw_floor = (1e-3 * self.bandwidth).max(1e-6);
+        for v in &mut x_std {
+            *v = libm::sqrt(*v / keep as f64).max(bw_floor);
+        }
+
         let mut cfg = crate::gpr::BqConfig::for_descriptors(dim);
         cfg.extra_sigma2 = 0.02;
         cfg.max_iter = 20;
@@ -522,15 +660,202 @@ impl RenyiDescriptorArchive {
             return;
         };
         for &i in order.iter().take(keep) {
+            let x_norm: Vec<f64> = (0..dim)
+                .map(|k| (self.basins[i].phi[k] - x_mean[k]) / x_std[k])
+                .collect();
             let y_norm = (self.basins[i].energy - y_mean) / y_std;
-            model.record(&self.basins[i].phi, y_norm, 0.01);
+            model.record(&x_norm, y_norm, 0.01);
         }
         if model.train() == 0 {
             self.gpr_model = Some(model);
             self.gpr_y_mean = y_mean;
             self.gpr_y_std = y_std;
+            self.gpr_x_mean = x_mean;
+            self.gpr_x_std = x_std;
             self.gpr_last_train_n = n;
         }
+    }
+
+    /// Whether the trial-to-minimum `GprScalarSurrogate` is active and trained.
+    #[cfg(feature = "gpr")]
+    pub fn gpr_trial_trained(&self) -> bool {
+        self.use_gpr && self.gpr_trial.as_ref().is_some_and(|m| m.trained())
+    }
+
+    #[cfg(feature = "gpr")]
+    fn standardize_trial_phi(&self, phi: &[f64]) -> Vec<f64> {
+        phi.iter()
+            .enumerate()
+            .map(|(k, &v)| {
+                let mu = self.gpr_trial_x_mean.get(k).copied().unwrap_or(0.0);
+                let sd = self.gpr_trial_x_std.get(k).copied().unwrap_or(1.0);
+                (v - mu) / sd
+            })
+            .collect()
+    }
+
+    /// Online affine-invariant out-of-sample predictive skill `R^2_oof in [0, 1]`
+    /// of the trial-to-minimum GPridge surrogate (`0` when uninformative, `1` when exact).
+    #[cfg(feature = "gpr")]
+    pub fn gpr_trial_skill(&self) -> f64 {
+        if !self.gpr_trial_trained() {
+            return 0.0;
+        }
+        if self.trial_oof_n < 8 {
+            return 0.5;
+        }
+        (1.0 - self.trial_oof_mse_ema / self.trial_oof_var_ema.max(1e-6)).clamp(0.0, 1.0)
+    }
+
+    /// Record an observed `(phi_trial, e_final)` pair and refit the trial-space
+    /// `gpr_bq_t` surrogate on a cadence over a stratified elite+recent buffer
+    /// using strictly affine-invariant standardization.
+    #[cfg(feature = "gpr")]
+    pub fn record_trial_outcome(&mut self, phi_trial: Vec<f64>, e_final: f64) {
+        if !self.use_gpr || !e_final.is_finite() || phi_trial.is_empty() {
+            return;
+        }
+        // Track out-of-sample standardized predictive skill BEFORE incorporating this pair.
+        if self.gpr_trial_trained()
+            && self.gpr_trial_y_std > 1e-30
+            && let Some((mu_oof, _)) = self.gpr_trial_predict(&phi_trial)
+        {
+            let err_z = ((e_final - mu_oof) / self.gpr_trial_y_std).clamp(-5.0, 5.0);
+            let dev_z =
+                ((e_final - self.gpr_trial_y_mean) / self.gpr_trial_y_std).clamp(-5.0, 5.0);
+            let err2 = err_z * err_z;
+            let dev2 = dev_z * dev_z;
+            self.trial_oof_n += 1;
+            let a = (1.0 / (self.trial_oof_n as f64).min(24.0)).max(0.06);
+            self.trial_oof_mse_ema = (1.0 - a) * self.trial_oof_mse_ema + a * err2;
+            self.trial_oof_var_ema = (1.0 - a) * self.trial_oof_var_ema + a * dev2;
+        }
+
+        // Update elite reservoir (top 32 lowest-energy trials) and recent sliding window (last 48).
+        if self.trial_elite.len() < 32 {
+            self.trial_elite.push((phi_trial.clone(), e_final));
+        } else if let Some((worst_i, &(_, worst_e))) = self
+            .trial_elite
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| a.1.total_cmp(&b.1))
+            && e_final < worst_e
+        {
+            self.trial_elite[worst_i] = (phi_trial.clone(), e_final);
+        }
+        self.trial_recent.push((phi_trial, e_final));
+        if self.trial_recent.len() > 48 {
+            self.trial_recent.remove(0);
+        }
+        self.trial_seen_n += 1;
+
+        if self.trial_seen_n < 20 {
+            return;
+        }
+        if self.trial_seen_n < self.gpr_trial_last_n + 20 && self.gpr_trial_last_n >= 20 {
+            return;
+        }
+
+        // Combine elite + recent buffer (up to 80 pairs) for well-conditioned global+local fit.
+        let mut combined: Vec<&(Vec<f64>, f64)> =
+            Vec::with_capacity(self.trial_elite.len() + self.trial_recent.len());
+        combined.extend(self.trial_elite.iter());
+        combined.extend(self.trial_recent.iter());
+        let n = combined.len();
+        let dim = combined[0].0.len();
+
+        let y_mean = combined.iter().map(|(_, e)| *e).sum::<f64>() / n as f64;
+        let y_var = combined
+            .iter()
+            .map(|(_, e)| {
+                let d = *e - y_mean;
+                d * d
+            })
+            .sum::<f64>()
+            / n as f64;
+        let y_std = libm::sqrt(y_var).max(1e-30);
+
+        let mut x_mean = vec![0.0_f64; dim];
+        for (p, _) in &combined {
+            for k in 0..dim {
+                x_mean[k] += p[k];
+            }
+        }
+        for v in &mut x_mean {
+            *v /= n as f64;
+        }
+        let mut x_std = vec![0.0_f64; dim];
+        for (p, _) in &combined {
+            for k in 0..dim {
+                let d = p[k] - x_mean[k];
+                x_std[k] += d * d;
+            }
+        }
+        let bw_floor = (1e-3 * self.bandwidth).max(1e-6);
+        for v in &mut x_std {
+            *v = libm::sqrt(*v / n as f64).max(bw_floor);
+        }
+
+        let mut cfg = crate::gpr::BqConfig::for_descriptors(dim);
+        cfg.extra_sigma2 = 0.08;
+        cfg.max_iter = 20;
+        let Some(mut model) = crate::gpr::GprScalarSurrogate::new(dim, 84, &cfg) else {
+            return;
+        };
+        for (p, e) in &combined {
+            let x_norm: Vec<f64> = (0..dim).map(|k| (p[k] - x_mean[k]) / x_std[k]).collect();
+            let y_norm = (*e - y_mean) / y_std;
+            model.record(&x_norm, y_norm, 0.04);
+        }
+        if model.train() == 0 {
+            self.gpr_trial = Some(model);
+            self.gpr_trial_y_mean = y_mean;
+            self.gpr_trial_y_std = y_std;
+            self.gpr_trial_x_mean = x_mean;
+            self.gpr_trial_x_std = x_std;
+            self.gpr_trial_last_n = self.trial_seen_n;
+        }
+    }
+
+    /// Predict `(mean, std)` of realized quenched energy `E_final` from an unquenched
+    /// trial descriptor `phi_trial` (zero domain shift).
+    #[cfg(feature = "gpr")]
+    pub fn gpr_trial_predict(&self, phi_trial: &[f64]) -> Option<(f64, f64)> {
+        if !self.use_gpr {
+            return None;
+        }
+        let model = self.gpr_trial.as_ref()?;
+        let q = self.standardize_trial_phi(phi_trial);
+        let (mean_norm, var_norm) = model.predict_one(&q)?;
+        Some((
+            self.gpr_trial_y_mean + self.gpr_trial_y_std * mean_norm,
+            self.gpr_trial_y_std * libm::sqrt(var_norm.max(0.0)),
+        ))
+    }
+
+    /// Batch-predict `(mean, std)` of realized quenched energy `E_final` for multiple
+    /// unquenched trial descriptors in one C API call (zero domain shift).
+    #[cfg(feature = "gpr")]
+    pub fn gpr_trial_predict_batch(&self, phis: &[&[f64]]) -> Option<Vec<(f64, f64)>> {
+        if !self.use_gpr || phis.is_empty() {
+            return None;
+        }
+        let model = self.gpr_trial.as_ref()?;
+        let norm_vecs: Vec<Vec<f64>> = phis.iter().map(|p| self.standardize_trial_phi(p)).collect();
+        let refs: Vec<&[f64]> = norm_vecs.iter().map(|v| v.as_slice()).collect();
+        let (means, vars) = model.predict_batch(&refs)?;
+        Some(
+            means
+                .into_iter()
+                .zip(vars)
+                .map(|(m, v)| {
+                    (
+                        self.gpr_trial_y_mean + self.gpr_trial_y_std * m,
+                        self.gpr_trial_y_std * libm::sqrt(v.max(0.0)),
+                    )
+                })
+                .collect(),
+        )
     }
 }
 

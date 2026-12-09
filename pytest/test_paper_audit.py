@@ -262,7 +262,7 @@ def test_paper_audit_has_no_drift(capsys):
 
 
 def test_panel_reproduce_commands_and_session_metadata(tmp_path):
-    reproduce = (ROOT / "paper/jctc/REPRODUCE.md").read_text()
+    reproduce = audit_mod.resolve_path("paper/jctc/REPRODUCE.md").read_text()
     commands = (
         ("sutton-chen-n12", "sc_h2h_n12", 1, ""),
         ("tip4p-gmin", "tip4p_h2h", 1, ""),
@@ -1148,7 +1148,7 @@ def test_a_tip4p_gmin_row_of_another_source_is_reported():
 
 
 def test_the_rendered_gmin_sources_match_the_rows():
-    si = (ROOT / audit_mod.SI).read_text()
+    si = audit_mod.resolve_path(audit_mod.SI).read_text()
     recorded = (
         audit_mod.TIP4P_GMIN,
         audit_mod.GMIN_TARBALL_SHA256,
@@ -2189,7 +2189,7 @@ def test_the_revision_index_answers_as_one_git_call_per_question(audited):
             batched[revision, "remote"] = index.on_remote(revision)
             single[revision, "remote"] = bool(git("for-each-ref", "--count=1", "--contains", revision, "refs/remotes").stdout.strip())
             batched[revision, "patch-id"] = index.patch_id(revision)
-            single[revision, "patch-id"] = git("patch-id", "--stable", stdin=git("show", revision).stdout).stdout.split()[0]
+            single[revision, "patch-id"] = git("patch-id", "--stable", stdin=git("-c", "diff.algorithm=myers", "show", revision).stdout).stdout.split()[0]
         rows_commit, local, pushed = row["rows_commit"], row["local_revision"], row["pushed_revision"]
         parents = git("rev-parse", f"{rows_commit}^@").stdout.split()
         batched[rows_commit, "parents"] = index.parents_of(rows_commit)
@@ -2355,7 +2355,7 @@ def test_copper_tolerance_and_jcc_line_link_the_sources():
                           "0.001")]
     assert jcc and jcc[0][0] == "OK"
     claimed, actual = audit_mod.jcc_target_lines(
-        (ROOT / "paper/jctc/scripts/hq_sci_tally.py").read_text(),
+        audit_mod.resolve_path("paper/jctc/scripts/hq_sci_tally.py").read_text(),
         (ROOT / "scripts/elja_jcc_molslab_ensemble.sh").read_text(),
     )
     assert claimed == actual
@@ -2550,8 +2550,8 @@ def test_a_conf_miss4_run_order_claim_is_checked_against_the_schedule():
     assert [r[2] for r in audit.drifts()] == ["prose"]
 
 def test_water_header_keeps_the_committed_record_spelling():
-    source = (ROOT / "paper/jctc/scripts/water_h2h.py").read_text()
-    record = (ROOT / "paper/jctc/logs/water/NUMBERS.tsv").read_text()
+    source = audit_mod.resolve_path("paper/jctc/scripts/water_h2h.py").read_text()
+    record = audit_mod.resolve_path("paper/jctc/logs/water/NUMBERS.tsv").read_text()
     assert "rmsd_A=labelled Kabsch" in source
     assert "rmsd_A=labelled Kabsch" in record
 
@@ -2640,7 +2640,7 @@ def test_a_reproduce_command_that_writes_a_tracked_record_is_rejected(output):
 
 
 def test_reproduce_rules_never_declare_tracked_record_outputs():
-    reproduce = (ROOT / "paper/jctc/REPRODUCE.md").read_text()
+    reproduce = audit_mod.resolve_path("paper/jctc/REPRODUCE.md").read_text()
     rules = set(re.findall(
         r"snakemake -s workflow/Snakefile (\w+) ",
         reproduce,
@@ -2786,7 +2786,7 @@ def test_the_landfold_figure_records_its_redrawn_panels():
 
 
 def pdf_length():
-    spec = importlib.util.spec_from_file_location("pdf_length", ROOT / "paper/jctc/scripts/pdf_length.py")
+    spec = importlib.util.spec_from_file_location("pdf_length", audit_mod.resolve_path("paper/jctc/scripts/pdf_length.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -2841,7 +2841,7 @@ def test_a_missed_printed_definition_is_a_drift():
 
 
 def cross_labels():
-    spec = importlib.util.spec_from_file_location("cross_labels", ROOT / "paper/jctc/scripts/cross_labels.py")
+    spec = importlib.util.spec_from_file_location("cross_labels", audit_mod.resolve_path("paper/jctc/scripts/cross_labels.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -2876,7 +2876,7 @@ def receipt_tree(tmp_path, monkeypatch):
                  "logs/pdf-length.txt", "scripts/cross_labels.py", "scripts/pdf_length.py"):
         dest = tmp_path / "paper/jctc" / name
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / "paper/jctc" / name, dest)
+        shutil.copyfile(audit_mod.resolve_path(f"paper/jctc/{name}"), dest)
     for name in ("cross_labels", "pdf_length"):
         monkeypatch.delitem(sys.modules, name, raising=False)
     monkeypatch.setattr(audit_mod, "ROOT", tmp_path)
@@ -3367,7 +3367,7 @@ def test_disagreeing_hf_fetcher_revisions_fail_the_audit():
     "data/hf-files-updates.csv",
 ])
 def test_rewriting_or_truncating_a_record_line_fails_the_audit(target):
-    base_text = (ROOT / target).read_text()
+    base_text = audit_mod.resolve_path(target).read_text()
     lines = base_text.splitlines(keepends=True)
 
     appended = audit_mod.Audit()
@@ -3494,7 +3494,7 @@ def test_tblite_receipt_reads_package_metadata(tmp_path):
     subprocess.run(
         [
             sys.executable,
-            str(ROOT / "paper/jctc/scripts/tblite_receipt.py"),
+            str(audit_mod.resolve_path("paper/jctc/scripts/tblite_receipt.py")),
             "--metadata",
             str(metadata),
             "--output",
@@ -3537,7 +3537,7 @@ def test_tblite_receipt_falls_back_to_tomli_without_tomllib(tmp_path):
         "assert module.tomllib.loaded_as == 'tomli'\n"
         "print(module.receipt(open(sys.argv[2], 'rb').read())['version'])\n"
     )
-    run = subprocess.run([sys.executable, "-c", code, str(ROOT / "paper/jctc/scripts/tblite_receipt.py"), str(metadata)], capture_output=True, text=True, check=False)
+    run = subprocess.run([sys.executable, "-c", code, str(audit_mod.resolve_path("paper/jctc/scripts/tblite_receipt.py")), str(metadata)], capture_output=True, text=True, check=False)
     assert run.returncode == 0, run.stderr[-2000:]
     assert run.stdout.strip() == "0.7.0"
 
@@ -4665,9 +4665,9 @@ def test_a_python_source_allowbreak_cites_the_audit_record():
     outside = "paper/jctc/scripts/outside_table.py"
     morse = "paper/jctc/scripts/morse_g1_table.py"
     assert (103, "refs/audit/record/outside-perf3-r2", True) in audit_mod.record_citations(
-        outside, (ROOT / outside).read_text())
+        outside, audit_mod.resolve_path(outside).read_text())
     assert (123, "refs/audit/record/g1-develop-stock", True) in audit_mod.record_citations(
-        morse, (ROOT / morse).read_text())
+        morse, audit_mod.resolve_path(morse).read_text())
 
 
 def test_an_untracked_root_directory_does_not_hide_a_record_cite(tmp_path, monkeypatch):
@@ -6028,10 +6028,10 @@ def test_arraystretch_reports_the_file_line():
 
 
 def test_arraystretch_reads_only_tracked_files():
-    scratch = ROOT / "paper" / "jctc" / "untracked-arraystretch-scratch.tex"
+    scratch = audit_mod.resolve_path("paper/jctc/untracked-arraystretch-scratch.tex")
     scratch.write_text("\\setlength{\\arraystretch}{0.9}\n")
     try:
-        assert scratch.relative_to(ROOT).as_posix() not in audit_mod.arraystretch_paths()
+        assert "paper/jctc/untracked-arraystretch-scratch.tex" not in audit_mod.arraystretch_paths()
     finally:
         scratch.unlink()
 

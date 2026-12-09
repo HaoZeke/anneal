@@ -151,11 +151,13 @@ impl PartialQuenchFeatures {
         t_star: f64,
     ) -> Self {
         let t = t_star.max(1e-300);
-        let de_tot = (de_tot_raw / t).clamp(-20.0, 20.0);
-        let de_late = (de_late_raw / t).clamp(-10.0, 10.0);
-        // Compress dimensionless gradient norm via ln(1 + x) to stay well-conditioned
-        // even when a proposal starts near a steep repulsive wall.
-        let grad_dimless = libm::log1p(((gk_norm * r0.max(1e-6)) / t).clamp(0.0, 1e6));
+        // Exact PySR-validated dimensionless linear predictors (all strictly
+        // invariant to positive affine energy rescaling E -> alpha * E + gamma
+        // and length rescaling x -> s * x): x_1 = (E_0 - E_k)/T*,
+        // x_2 = (E_{k/2} - E_k)/T*, x_3 = ||g_k|| * r_0 / T*, and contraction ratio.
+        let de_tot = (de_tot_raw / t).clamp(-20.0, 35.0);
+        let de_late = (de_late_raw / t).clamp(-10.0, 25.0);
+        let grad_dimless = ((gk_norm * r0.max(1e-6)) / t).clamp(0.0, 60.0);
         let grad_ratio = libm::log1p((gk_norm / (g0_norm + 1e-300)).clamp(0.0, 1e4));
         Self {
             psi: [1.0, de_tot, de_late, grad_dimless, grad_ratio],
@@ -242,18 +244,24 @@ impl VoiQuenchScreen {
         Self {
             enabled,
             prec,
-            nat_b: [0.6, 0.3, 0.6, 0.3, 0.0],
+            // Weak PySR-consistent prior (beta_0 ~ [0.10, 0.025, 0.22, 0.22, 0.0]).
+            nat_b: [0.20, 0.05, 0.44, 0.44, 0.0],
             a_n: 3.0,
             b_n: 1.5,
             n_obs: 0,
             warmup: 35,
-            explore_prob: 0.15,
+            explore_prob: 0.14,
             rem_calls_ema: 60.0,
             opp_rate_ema: 0.002,
             decisions: 0,
             aborted: 0,
             forced: 0,
         }
+    }
+
+    /// Current dimensionless EVQC opportunity-cost screening threshold.
+    pub fn cost_threshold(&self) -> f64 {
+        (0.14 * self.opp_rate_ema * self.rem_calls_ema).clamp(0.005, 0.10)
     }
 
     /// Solve the 5x5 Cholesky system for posterior mean `beta` and leverage `psi^T Lambda^{-1} psi`.
@@ -354,7 +362,7 @@ impl VoiQuenchScreen {
         }
 
         // Continue iff expected dimensionless value exceeds conservative opportunity cost.
-        // Never abort when the partial quench is already within the acceptance band.
+        // Never abort when the partial quench is already near or inside the acceptance band.
         if tau_over_t >= -0.5 {
             return ScreenDecision {
                 continue_quench: true,
@@ -364,7 +372,7 @@ impl VoiQuenchScreen {
                 evqc_over_t: evqc_t,
             };
         }
-        let cost_threshold = (0.14 * self.opp_rate_ema * self.rem_calls_ema).clamp(0.005, 0.12);
+        let cost_threshold = self.cost_threshold();
         let cont = evqc_t > cost_threshold;
         if !cont {
             self.aborted += 1;

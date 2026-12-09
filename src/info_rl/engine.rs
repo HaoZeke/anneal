@@ -86,14 +86,14 @@ impl InfoRlConfig {
             use_renyi_bias: true,
             use_voi_screen: true,
             use_gpr_surrogate: false,
-            screen_steps: 18,
-            relax_steps: 140,
+            screen_steps: 16,
+            relax_steps: 150,
             record_gradient: 1e-3,
-            kl_exploit: 0.55,
-            kl_explore: 0.14,
-            renyi_eta: 0.22,
+            kl_exploit: 0.65,
+            kl_explore: 0.16,
+            renyi_eta: 0.35,
             archive_capacity: 128,
-            stall_jump_hops: 28,
+            stall_jump_hops: 26,
             descriptor_map: None,
             system_label: String::from("generic"),
         }
@@ -490,27 +490,108 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
         let arm = GenericArm::from_index(arm_idx);
         arm_draws[arm_idx] += 1;
 
-        let partner_state = if arm == GenericArm::ArchiveRecombine {
-            archive
-                .select_recombine_partner(&cur_desc.phi, t_star, &mut rng)
-                .map(|b| b.state.clone())
-        } else {
-            None
-        };
+        // When the trial-to-minimum GPridge scalar GP (`gpr_trial`) is active and
+        // trained on `(phi_trial, E_final)` pairs (zero quenched-vs-trial domain shift),
+        // generate M = 4 cheap geometric proposals from the C-IDS-selected arm (zero
+        // objective calls!) and pick the one minimizing the strictly affine-invariant
+        // exploration-weighted LCB + Rényi repulsion acquisition:
+        //   LCB_eff(phi_trial) = mu_trial(phi_trial) - 1.5 * sd_trial(phi_trial) + 0.5 * V_Renyi(phi_trial),
+        // keeping a 20% random pass-through so the trial GP stays calibrated everywhere.
+        #[cfg_attr(not(feature = "gpr"), allow(unused_variables))]
+        let (mut proposal, trial_phi): (Array1<f64>, Option<Vec<f64>>) = {
+            #[cfg(feature = "gpr")]
+            let use_multi = cfg.use_gpr_surrogate
+                && archive.gpr_trial_trained()
+                && rng.random::<f64>() >= 0.20;
+            #[cfg(not(feature = "gpr"))]
+            let use_multi = false;
 
-        let mut proposal = propose_generic_move(
-            arm,
-            cur_x.view(),
-            partner_state.as_ref().map(|s| s.view()),
-            cfg.n_entities,
-            cfg.has_orientations,
-            cfg.species.as_deref(),
-            cur_desc.r0,
-            cur_desc.rg,
-            &cur_desc.entity_outliers,
-            local_step_ratio,
-            &mut rng,
-        );
+            if use_multi {
+                let n_cand = 4usize;
+                let mut cands = Vec::with_capacity(n_cand);
+                let mut phis = Vec::with_capacity(n_cand);
+                for _ in 0..n_cand {
+                    let partner_state = if arm == GenericArm::ArchiveRecombine {
+                        archive
+                            .select_recombine_partner(&cur_desc.phi, t_star, &mut rng)
+                            .map(|b| b.state.clone())
+                    } else {
+                        None
+                    };
+                    let cand = propose_generic_move(
+                        arm,
+                        cur_x.view(),
+                        partner_state.as_ref().map(|s| s.view()),
+                        cfg.n_entities,
+                        cfg.has_orientations,
+                        cfg.species.as_deref(),
+                        cur_desc.r0,
+                        cur_desc.rg,
+                        &cur_desc.entity_outliers,
+                        local_step_ratio,
+                        &mut rng,
+                    );
+                    let cd = desc_map.evaluate(cand.view());
+                    phis.push(cd.phi);
+                    cands.push(cand);
+                }
+                #[cfg(feature = "gpr")]
+                let best_i = {
+                    let refs: Vec<&[f64]> = phis.iter().map(|p| p.as_slice()).collect();
+                    let exploit_w = 0.35 + 0.65 * archive.gpr_trial_skill();
+                    if let Some(preds) = archive.gpr_trial_predict_batch(&refs) {
+                        preds
+                            .iter()
+                            .enumerate()
+                            .min_by(|(i, (mu_i, sd_i)), (j, (mu_j, sd_j))| {
+                                let vi = archive.repulsion(&phis[*i], t_star, stag_norm);
+                                let vj = archive.repulsion(&phis[*j], t_star, stag_norm);
+                                (exploit_w * mu_i - 1.5 * sd_i + 0.5 * vi)
+                                    .total_cmp(&(exploit_w * mu_j - 1.5 * sd_j + 0.5 * vj))
+                            })
+                            .map(|(i, _)| i)
+                            .unwrap_or(0)
+                    } else {
+                        0
+                    }
+                };
+                #[cfg(not(feature = "gpr"))]
+                let best_i = 0usize;
+                let chosen = cands.swap_remove(best_i);
+                let chosen_phi = phis.swap_remove(best_i);
+                (chosen, Some(chosen_phi))
+            } else {
+                let partner_state = if arm == GenericArm::ArchiveRecombine {
+                    archive
+                        .select_recombine_partner(&cur_desc.phi, t_star, &mut rng)
+                        .map(|b| b.state.clone())
+                } else {
+                    None
+                };
+                let cand = propose_generic_move(
+                    arm,
+                    cur_x.view(),
+                    partner_state.as_ref().map(|s| s.view()),
+                    cfg.n_entities,
+                    cfg.has_orientations,
+                    cfg.species.as_deref(),
+                    cur_desc.r0,
+                    cur_desc.rg,
+                    &cur_desc.entity_outliers,
+                    local_step_ratio,
+                    &mut rng,
+                );
+                #[cfg(feature = "gpr")]
+                let t_phi = if cfg.use_gpr_surrogate {
+                    Some(desc_map.evaluate(cand.view()).phi)
+                } else {
+                    None
+                };
+                #[cfg(not(feature = "gpr"))]
+                let t_phi = None;
+                (cand, t_phi)
+            }
+        };
 
         let hop_before_evals = ledger.spent();
 
@@ -555,20 +636,22 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
             continue;
         }
 
-        // Fast early-return test: if the partial quench is already very close in
-        // descriptor space to the origin basin and above cur_e, abort immediately.
+        // Fast early-return test: abort ONLY when the partial quench has already
+        // plateaued right on top of the origin basin in both energy and descriptor
+        // space (never abort active cross-funnel descents that merely start nearby).
         let part_desc = desc_map.evaluate(x_part.view());
         let return_dist = libm::sqrt(crate::info_rl::renyi_bias::sq_dist(
             &part_desc.phi,
             &cur_desc.phi,
         ));
-        let early_return_tol = (0.07 * archive.bandwidth()).max(1e-3);
+        let early_return_tol = (0.06 * archive.bandwidth()).max(1e-3);
         if !part_conv
             && cfg.use_voi_screen
             && archive.len() >= 6
             && return_dist < early_return_tol
-            && e_part >= cur_e - 0.02 * t_star
-            && rng.random::<f64>() >= 0.10
+            && (e_part - cur_e).abs() <= 0.08 * t_star
+            && de_late_raw.abs() <= 0.05 * t_star
+            && rng.random::<f64>() >= 0.12
         {
             early_returns += 1;
             visits.0 += 1;
@@ -593,26 +676,29 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
             part_desc.r0,
             t_star,
         );
-        // Acceptance target includes current Rényi potential differential and Boltzmann headroom.
+        // Acceptance target includes current Rényi potential differential and
+        // Boltzmann stepping-stone headroom (widening under stagnation so
+        // cross-funnel barrier pathways are never falsely aborted).
         let v_cur = archive.repulsion(&cur_desc.phi, t_star, stag_norm);
         let v_part = archive.repulsion(&part_desc.phi, t_star, stag_norm);
-        let tau_energy = cur_e + (v_cur - v_part) + 3.0 * t_star;
+        let tau_energy = cur_e + (v_cur - v_part) + (3.0 + 2.5 * stag_norm) * t_star;
 
         let (e_final, x_final, rem_evals) = if part_conv || ledger.remaining() == 0 {
             (e_part, x_part, 0usize)
         } else {
             #[cfg_attr(not(feature = "gpr"), allow(unused_mut))]
             let mut decision = voi.decide(&feat, tau_energy, &mut rng);
-            // When GPridge descriptor-space GP is active and trained, fuse its
-            // standardized posterior at `part_desc.phi` with the Student-t VoI
-            // posterior (strictly conservative variance floor >= 0.4 * T*).
+            // When the zero-domain-shift trial-to-minimum GPridge GP is trained,
+            // fuse its posterior at `trial_phi` conservatively with Student-t VoI:
+            // rescue promising trajectories that VoI alone would abort, and only
+            // abort clear high-energy outliers where the trial GP is confident.
             #[cfg(feature = "gpr")]
             if cfg.use_gpr_surrogate
                 && !decision.forced_explore
-                && archive.len() >= 12
-                && let Some((gp_mu, gp_sd_raw)) = archive.gpr_predict(&part_desc.phi)
+                && let Some(ref t_phi) = trial_phi
+                && let Some((gp_mu, gp_sd_raw)) = archive.gpr_trial_predict(t_phi)
             {
-                let gp_sd = gp_sd_raw.max(0.40 * t_star);
+                let gp_sd = gp_sd_raw.max(0.65 * t_star);
                 let voi_sd = decision.pred_scale.max(0.15 * t_star);
                 let w_voi = 1.0 / (voi_sd * voi_sd);
                 let w_gp = 1.0 / (gp_sd * gp_sd);
@@ -624,9 +710,17 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
                     tau_energy,
                     12.0,
                 ) / t_star.max(1e-300);
-                // Rescue promising basins that linear VoI missed, or confirm hopeless spikes.
-                if evqc_fused > 0.06 {
+                let thresh = voi.cost_threshold();
+                if !decision.continue_quench && evqc_fused > 1.25 * thresh {
                     decision.continue_quench = true;
+                } else if decision.continue_quench
+                    && archive.gpr_trial_skill() > 0.25
+                    && e_part > tau_energy + 2.0 * t_star
+                    && gp_sd_raw < 0.75 * t_star
+                    && evqc_fused < 0.35 * thresh
+                {
+                    decision.continue_quench = false;
+                    voi.aborted += 1;
                 }
             }
             if !decision.continue_quench {
@@ -686,10 +780,16 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
             );
         }
 
-        // Update VoI NIG posterior with realized outcome.
+        // Update VoI NIG posterior and trial-to-minimum GPridge surrogate with realized outcome.
         let realized_val_over_t = ((tau_energy - e_final) / t_star.max(1e-300)).max(0.0);
         if !part_conv && rem_evals > 0 {
             voi.observe_full(&feat, e_final, rem_evals, realized_val_over_t);
+        }
+        #[cfg(feature = "gpr")]
+        if cfg.use_gpr_surrogate
+            && let Some(t_phi) = trial_phi
+        {
+            archive.record_trial_outcome(t_phi, e_final);
         }
 
         // Keep sliding window updated as fallback for early hops.
@@ -741,36 +841,47 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
             || rng.random::<f64>() < libm::exp((-beta_star * delta_eff).max(-60.0));
 
         // Compute sharp, unit-free information-theoretic reward for C-IDS.
-        // Weight non-incumbent improvements by Boltzmann proximity to `best_e`
-        // and decay under stagnation so local oscillations in a trapped funnel
-        // cannot starve macroscopic escape operators.
+        // Crucially, reward genuinely novel low-energy basins AND Rényi-accepted
+        // stagnation escapes even when `e_final >= cur_e`, so sitting at a deep
+        // funnel bottom (`cur_e == best_e`) never starves macroscopic escape arms.
         let improved_best = e_final < best_e - 1e-5 * t_star.max(1e-300);
-        let stag_decay = 1.0 - 0.75 * stag_norm;
         let reward = if improved_best {
             let gain = ((best_e - e_final) / t_star.max(1e-300)).clamp(0.0, 4.0);
-            1.5 + 0.5 * libm::tanh(gain)
+            2.0 + 0.5 * libm::tanh(gain)
         } else {
-            let gap_best = ((e_final - best_e) / t_star.max(1e-300)).max(0.0);
-            let quality = libm::exp(-gap_best.min(12.0));
+            let gap_t = ((e_final - best_e) / t_star.max(1e-300)).max(0.0);
+            let quality = libm::exp(-(gap_t / 0.85).min(12.0));
             match visit {
                 VisitKind::Return => 0.0,
                 VisitKind::Known(_) => {
                     if e_final < cur_e {
-                        0.40 * stag_decay * quality * libm::tanh((cur_e - e_final) / t_star.max(1e-300))
+                        0.45 * (1.0 - 0.5 * stag_norm)
+                            * quality
+                            * libm::tanh((cur_e - e_final) / t_star.max(1e-300))
                     } else {
                         0.0
                     }
                 }
                 VisitKind::Novel(_) => {
-                    let drop_cur = ((cur_e - e_final) / t_star.max(1e-300)).max(0.0);
-                    let info_bonus = (0.5 * nov + 0.5 * libm::tanh(mi_gain)).clamp(0.0, 1.0);
-                    if e_final < cur_e {
-                        stag_decay
-                            * quality
-                            * (0.65 * libm::tanh(drop_cur) * (0.4 + 0.6 * info_bonus)
-                                + 0.35 * info_bonus)
-                    } else {
+                    if gap_t > 2.5 {
                         0.0
+                    } else {
+                        let drop_cur = ((cur_e - e_final) / t_star.max(1e-300)).max(0.0);
+                        let step_nov =
+                            (1.0 - archive.kernel(&fin_desc.phi, &cur_desc.phi)).clamp(0.0, 1.0);
+                        let info_bonus =
+                            (0.55 * nov + 0.45 * libm::tanh(mi_gain)).clamp(0.0, 1.0);
+                        let downhill = if drop_cur > 0.0 {
+                            0.65 * libm::tanh(drop_cur)
+                        } else {
+                            0.0
+                        };
+                        let escape = if accept && stag_norm > 0.25 {
+                            0.35 * stag_norm * step_nov
+                        } else {
+                            0.0
+                        };
+                        quality * (0.55 * info_bonus + downhill + escape)
                     }
                 }
             }
@@ -787,13 +898,16 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
             stag_hops += 1;
         }
 
-        // Dimensionless acceptance-rate feedback on the Gibbs--KL budget target:
-        // prevents funnel freezing or melting while preserving strict affine invariance.
-        accept_ema = 0.92 * accept_ema + 0.08 * if accept { 1.0 } else { 0.0 };
-        if accept_ema < 0.25 {
-            kl_mult = (kl_mult * 0.96).clamp(0.25, 3.0);
-        } else if accept_ema > 0.58 {
-            kl_mult = (kl_mult * 1.04).clamp(0.25, 3.0);
+        // Dimensionless acceptance-rate feedback on the Gibbs--KL budget target,
+        // measured strictly on non-return transitions so trivial returns cannot
+        // falsely inflate acceptance and freeze T*.
+        if visit != VisitKind::Return {
+            accept_ema = 0.92 * accept_ema + 0.08 * if accept { 1.0 } else { 0.0 };
+            if accept_ema < 0.26 {
+                kl_mult = (kl_mult * 0.96).clamp(0.35, 1.80);
+            } else if accept_ema > 0.56 {
+                kl_mult = (kl_mult * 1.04).clamp(0.35, 1.80);
+            }
         }
 
         // Robbins--Monro adaptation of LocalPerturb step size (target ~0.35 acceptance).
@@ -801,9 +915,9 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
             let factor = if accept && visit != VisitKind::Return {
                 1.04
             } else if visit == VisitKind::Return {
-                1.06
+                1.07
             } else {
-                0.95
+                0.94
             };
             local_step_ratio = (local_step_ratio * factor).clamp(0.08, 0.85);
         }
@@ -961,6 +1075,41 @@ mod tests {
                 unscaled < -44.32,
                 "rescaled LJ13 (alpha={alpha}, gamma={gamma}) missed GM: unscaled={unscaled:.6}"
             );
+        }
+    }
+
+    #[test]
+    fn info_rl_exact_trajectory_affine_invariance_power_of_two() {
+        // Under exact binary exponent scaling E -> 2^k * E (zero float64 mantissa rounding),
+        // every L-BFGS step, Gibbs--KL solve, Rényi bias, VoI screen, and C-IDS draw
+        // must produce an identical search trajectory across 28 binary orders of magnitude.
+        let lj = PairPotential::lennard_jones(13);
+        let mut rng = StdRng::seed_from_u64(31);
+        let start = random_cluster_in_radius(13, 1.8, 0.85, &mut rng);
+
+        let cfg0 = InfoRlConfig::unified(13, false);
+        let mut led0 = Ledger::new(4_000);
+        let out0 = run_info_rl(&lj, &cfg0, &mut led0, start.view(), 31);
+
+        for &alpha in &[2.0_f64.powi(-14), 2.0_f64.powi(14)] {
+            let scaled = AffineObjective {
+                inner: &lj,
+                alpha,
+                gamma: 0.0,
+            };
+            let cfg_s = InfoRlConfig::unified(13, false);
+            let mut led_s = Ledger::new(4_000);
+            let out_s = run_info_rl(&scaled, &cfg_s, &mut led_s, start.view(), 31);
+            assert_eq!(out_s.hops, out0.hops, "hops diverged at alpha={alpha}");
+            assert_eq!(out_s.basins, out0.basins, "basins diverged at alpha={alpha}");
+            assert_eq!(out_s.charged, out0.charged, "charged diverged at alpha={alpha}");
+            assert_eq!(
+                out_s.screened_out, out0.screened_out,
+                "screened_out diverged at alpha={alpha}"
+            );
+            let rel = ((out_s.best_energy / alpha) - out0.best_energy).abs()
+                / out0.best_energy.abs().max(1.0);
+            assert!(rel < 1e-12, "best_energy diverged at alpha={alpha}: rel={rel:.3e}");
         }
     }
 }

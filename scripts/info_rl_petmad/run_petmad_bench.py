@@ -349,17 +349,24 @@ class PetMadEvaluator:
         self, feats: np.ndarray, unc: np.ndarray, geo_outliers: np.ndarray
     ) -> np.ndarray:
         """Per-atom chemical-environment outlier score from PET-MAD internal
-        representations (512-D last-layer dispersion) and LLPR epistemic uncertainty.
-        Zero hardcoded chemistry: atoms with unusual neural environments or high
-        epistemic uncertainty receive higher priority for outlier moves."""
-        mean_h = np.mean(feats, axis=0, keepdims=True)
-        disp = np.linalg.norm(feats - mean_h, axis=1)
-        z_disp = (disp - float(np.mean(disp))) / max(float(np.std(disp)), 1e-6)
+        representations (512-D last-layer dispersion computed per atomic species so
+        heteronuclear clusters never misclassify minority species as outliers) and
+        LLPR epistemic uncertainty. Zero hardcoded chemistry."""
+        z_disp = np.zeros(self.n, dtype=np.float64)
+        for sp in set(self.z):
+            idx = [i for i, z_i in enumerate(self.z) if z_i == sp]
+            if len(idx) >= 2:
+                sub = feats[idx]
+                mean_h = np.mean(sub, axis=0, keepdims=True)
+                disp = np.linalg.norm(sub - mean_h, axis=1)
+                sd = float(np.std(disp))
+                if sd > 1e-6:
+                    z_disp[idx] = (disp - float(np.mean(disp))) / sd
         if unc.size == self.n and float(np.std(unc)) > 1e-9:
             z_unc = (unc - float(np.mean(unc))) / max(float(np.std(unc)), 1e-6)
         else:
             z_unc = np.zeros(self.n, dtype=np.float64)
-        return z_disp + 0.7 * z_unc + 0.5 * geo_outliers
+        return z_disp + 0.7 * z_unc + 0.6 * geo_outliers
 
 
 # ---------------------------------------------------------------------------
@@ -461,13 +468,24 @@ def propose_generic_move(
         dirs = rng.standard_normal((n, 3))
         dirs /= np.maximum(np.linalg.norm(dirs, axis=1, keepdims=True), 1e-12)
         pos += amp[:, None] * dirs
-    elif arm == 2:  # DensityOutlierRelocate
-        w = np.exp(np.clip(1.6 * (outliers - np.max(outliers)), -20.0, 0.0))
+    elif arm == 2:  # DensityOutlierRelocate (cavity-sampled outer shell placement)
+        w = np.exp(np.clip(2.0 * (outliers - np.max(outliers)), -20.0, 0.0))
         w /= np.sum(w)
         pick = int(rng.choice(n, p=w))
-        d = rng.standard_normal(3)
-        d /= max(float(np.linalg.norm(d)), 1e-12)
-        pos[pick] = max(rg + 0.35 * r0, 1.05 * r0) * d
+        other = np.delete(pos, pick, axis=0)
+        r_shell = max(float(np.max(np.linalg.norm(other, axis=1))), 1.05 * r0) if other.size else 1.05 * r0
+        best_pos = pos[pick].copy()
+        best_sc = float("inf")
+        for _ in range(8):
+            d = rng.standard_normal(3)
+            d /= max(float(np.linalg.norm(d)), 1e-12)
+            cand = (r_shell * rng.uniform(0.84, 1.06)) * d
+            dmin = float(np.min(np.linalg.norm(other - cand[None, :], axis=1))) if other.size else r0
+            sc = (10.0 * (0.85 * r0 - dmin) / max(r0, 1e-6) + 1.0) if dmin < 0.85 * r0 else abs(dmin - 1.05 * r0) / max(r0, 1e-6)
+            if sc < best_sc:
+                best_sc = sc
+                best_pos = cand
+        pos[pick] = best_pos
     elif arm == 3:  # DensityOutlierBurst
         seed_i = int(np.argmax(outliers))
         order = np.argsort(np.linalg.norm(pos - pos[seed_i], axis=1))
@@ -482,6 +500,7 @@ def propose_generic_move(
         pa = (cur_x.reshape(n, 3) - np.mean(cur_x.reshape(n, 3), axis=0)) @ random_so3(rng).T
         pb = (partner_x.reshape(n, 3) - np.mean(partner_x.reshape(n, 3), axis=0)) @ random_so3(rng).T
         child = np.zeros_like(pa)
+        from_b = np.zeros(n, dtype=bool)
         frac = rng.uniform(0.35, 0.65)
         for sp in sorted(set(species)):
             grp = [i for i, z in enumerate(species) if z == sp]
@@ -489,7 +508,14 @@ def propose_generic_move(
             a_ord = sorted(grp, key=lambda i: pa[i, 2])
             b_ord = sorted(grp, key=lambda i: -pb[i, 2])
             for slot, dst in enumerate(grp):
-                child[dst] = pa[a_ord[slot]] if slot < ka else pb[b_ord[slot - ka]]
+                if slot < ka:
+                    child[dst] = pa[a_ord[slot]]
+                else:
+                    child[dst] = pb[b_ord[slot - ka]]
+                    from_b[dst] = True
+        if np.any(~from_b) and np.any(from_b):
+            dz = (float(np.max(child[~from_b, 2])) + 0.90 * r0) - float(np.min(child[from_b, 2]))
+            child[from_b, 2] += dz
         pos = child
     elif arm == 5:  # CompactEscape
         axis = rng.standard_normal(3); axis /= max(float(np.linalg.norm(axis)), 1e-12)
@@ -513,10 +539,12 @@ def solve_gibbs_kl(energies: list[float], kl_target: float) -> float:
     arr = np.asarray([e for e in energies if math.isfinite(e)], dtype=np.float64)
     if arr.size < 2:
         return 0.25
-    # Filter to lower 60% quantile (order statistics commute with positive affine maps)
-    # so catastrophic high-energy proposals do not inflate T*.
-    if arr.size >= 8:
-        arr = np.sort(arr)[: max(4, int(math.ceil(0.60 * arr.size)))]
+    # Calibrate on the lower-75% quantile of distinct archived basins (order
+    # statistics commute with positive affine maps) so extreme amorphous outliers
+    # never overheat T* while preserving inter-funnel barrier spread.
+    if arr.size >= 6:
+        keep = min(arr.size, max(4, int(math.ceil(0.75 * arr.size))))
+        arr = np.sort(arr)[:keep]
     e_min = float(np.min(arr))
     deltas = arr - e_min
     spread = float(np.max(deltas))
@@ -570,9 +598,13 @@ class CostIdsBandit:
     def __init__(self, k: int = 7, d: int = 6):
         self.k = k
         self.d = d
-        self.A = [np.eye(d) * 1.5 for _ in range(k)]
-        self.b = [np.zeros(d) for _ in range(k)]
-        self.cost = np.full(k, 25.0)
+        self.prior_prec = 1.0
+        self.prior_mean0 = 0.10
+        self.obs_var = 0.15
+        self.discount = 0.988
+        self.A = [np.eye(d) * self.prior_prec for _ in range(k)]
+        self.b = [np.array([self.prior_prec * self.prior_mean0] + [0.0] * (d - 1)) for _ in range(k)]
+        self.cost = np.full(k, 22.0)
         self.pulls = np.zeros(k, dtype=int)
 
     def select(self, ctx: np.ndarray, allowed: list[bool], rng: np.random.Generator) -> int:
@@ -580,45 +612,37 @@ class CostIdsBandit:
         for a in range(self.k):
             if allowed[a] and self.pulls[a] == 0:
                 return a
-        n_mc = 48
+        n_mc = 64
         means = np.zeros(self.k)
-        stds = np.zeros(self.k)
+        vars_a = np.zeros(self.k)
+        c_norm = np.clip(self.cost / max(float(np.median(self.cost)), 1.0), 0.25, 4.0)
         for a in range(self.k):
             A_inv = np.linalg.inv(self.A[a])
             theta = A_inv @ self.b[a]
             means[a] = float(ctx @ theta)
-            stds[a] = math.sqrt(max(float(ctx @ A_inv @ ctx), 1e-6))
-        samples = np.zeros((n_mc, self.k))
+            vars_a[a] = max(float(ctx @ A_inv @ ctx), 1e-6)
+        raw_samples = np.zeros((n_mc, self.k))
+        rates = np.full((n_mc, self.k), -1e18)
         for a in range(self.k):
-            samples[:, a] = (means[a] + stds[a] * rng.standard_normal(n_mc)) / max(self.cost[a], 1.0)
-            if not allowed[a]:
-                samples[:, a] = -1e18
-        best_a = np.argmax(samples, axis=1)
-        best_r = np.max(samples, axis=1)
+            raw_samples[:, a] = means[a] + math.sqrt(vars_a[a]) * rng.standard_normal(n_mc)
+            if allowed[a]:
+                rates[:, a] = raw_samples[:, a] / c_norm[a]
+        best_r = np.max(rates, axis=1)
         delta = np.zeros(self.k)
         info = np.zeros(self.k)
         for a in range(self.k):
             if not allowed[a]:
                 delta[a] = 1e9
                 continue
-            delta[a] = max(float(np.mean(best_r - samples[:, a])), 1e-6)
-            # Zero-bias binary conditional variance for independent arm posteriors
-            mask_win = (best_a == a)
-            cnt_win = int(np.sum(mask_win))
-            if 0 < cnt_win < n_mc:
-                p_w = cnt_win / n_mc
-                mu_w = float(np.mean(samples[mask_win, a]))
-                mu_l = float(np.mean(samples[~mask_win, a]))
-                var_between = p_w * (1.0 - p_w) * ((mu_w - mu_l) ** 2)
-            else:
-                var_between = 0.0
-            info[a] = max(var_between + 0.02 * (stds[a] / max(self.cost[a], 1.0)) ** 2, 1e-9)
+            # Exact Bayesian budget-rate regret Delta_t(a) = E[(c_a * rho* - Y_a)_+]
+            delta[a] = max(float(np.mean(np.maximum(c_norm[a] * best_r - raw_samples[:, a], 0.0))), 0.0)
+            # Exact closed-form linear-Gaussian VIDS mutual information gain (zero MC variance)
+            info[a] = max(0.5 * math.log1p(vars_a[a] / self.obs_var), 1e-6)
 
         # Exact O(K^2) closed-form 2-arm C-IDS solver (Theorem 1: quadratic term A === 0!)
         best_val = float("inf")
         best_pair = (0, 0, 1.0)
         valid = [a for a in range(self.k) if allowed[a]]
-        c_norm = self.cost / max(float(np.median(self.cost)), 1.0)
         for idx_i, i in enumerate(valid):
             r_i = (delta[i] ** 2) / max(c_norm[i] * info[i], 1e-15)
             if r_i < best_val:
@@ -649,8 +673,15 @@ class CostIdsBandit:
         return i if rng.random() < p else j
 
     def update(self, arm: int, ctx: np.ndarray, reward: float, evals: int) -> None:
-        self.A[arm] = 0.96 * self.A[arm] + np.outer(ctx, ctx)
-        self.b[arm] = 0.96 * self.b[arm] + reward * ctx
+        inv_obs = 1.0 / self.obs_var
+        pull = (1.0 - self.discount) * self.prior_prec
+        prior_b = np.zeros(self.d)
+        prior_b[0] = pull * self.prior_mean0
+        for a in range(self.k):
+            self.A[a] = self.discount * self.A[a] + pull * np.eye(self.d)
+            self.b[a] = self.discount * self.b[a] + prior_b
+        self.A[arm] += inv_obs * np.outer(ctx, ctx)
+        self.b[arm] += inv_obs * reward * ctx
         self.cost[arm] = 0.85 * self.cost[arm] + 0.15 * max(float(evals), 1.0)
         self.pulls[arm] += 1
 
@@ -794,13 +825,20 @@ def run_info_rl_petmad(
     cur_phi = ev.latent_descriptor(cur_f, cur_u) if use_petmad_gpr else geo_phi
     outliers = ev.latent_outliers(cur_f, cur_u, geo_out) if use_petmad_gpr else geo_out
 
-    gp = GpridgeScalarGP(dim=cur_phi.size, capacity=128) if use_petmad_gpr else None
-    if gp is not None and math.isfinite(cur_e):
-        gp.record(cur_phi, cur_e, float(np.mean(cur_u ** 2)))
+    # Clean GPridge (libgpr_optim.so gpr_bq_t) surrogates with ZERO domain shift:
+    # - gp_lat: trained strictly on quenched PET-MAD 20-D latent descriptors -> E_final
+    #   (drives exact GPridge MI, escape seed selection, and conservative VoI rescue).
+    # - gp_trial_geo: trained strictly on unquenched trial 20-D geometric descriptors -> E_final
+    #   (enables zero-MLIP-call LCB pre-selection with ZERO quenched-vs-trial domain shift!).
+    # Both incorporate PET-MAD's native LLPR energy_uncertainty^2 as heteroscedastic noise.
+    gp_lat = GpridgeScalarGP(dim=cur_phi.size, capacity=128) if use_petmad_gpr else None
+    gp_trial_geo = GpridgeScalarGP(dim=geo_phi.size, capacity=128) if use_petmad_gpr else None
+    if use_petmad_gpr and math.isfinite(cur_e):
+        llpr_var = max(float(np.mean(cur_u ** 2)), 1e-4)
+        gp_lat.record(cur_phi, cur_e, llpr_var)
 
-    # Archive entries: list of dicts {phi, e, x, count}
-    archive = [{"phi": cur_phi.copy(), "e": cur_e, "x": cur_x.copy(), "count": 1}]
-    energies_win = [cur_e] if math.isfinite(cur_e) else []
+    # Archive entries: list of dicts {phi, geo, e, x, count}
+    archive = [{"phi": cur_phi.copy(), "geo": geo_phi.copy(), "e": cur_e, "x": cur_x.copy(), "count": 1}]
     cids = CostIdsBandit(k=7, d=6)
 
     # Online VoI linear NIG regression on 5 unit-free partial-quench features
@@ -813,28 +851,28 @@ def run_info_rl_petmad(
     voi_val_ema = 0.06
     screened_out = 0
 
-    step_ratio = 0.30
+    step_ratio = 0.34
     stag_hops = 0
     revisit_ema = 0.0
     hops = 0
     accepts = 0
 
-    def bandwidth() -> float:
+    def bandwidth(key: str = "phi") -> float:
         if len(archive) < 2:
-            return 0.05 if use_petmad_gpr else 0.5
-        pts = np.vstack([a["phi"] for a in archive])
+            return 0.05 if (use_petmad_gpr and key == "phi") else 0.5
+        pts = np.vstack([a[key] for a in archive])
         dists = np.linalg.norm(pts[:, None, :] - pts[None, :, :], axis=-1)
         vals = dists[np.triu_indices(len(archive), k=1)]
         med = float(np.median(vals)) if vals.size else 0.05
         return max(med, 1e-4)
 
-    def renyi_repulsion(phi: np.ndarray, t_star: float, stag_norm: float) -> float:
-        ell = bandwidth()
-        pts = np.vstack([a["phi"] for a in archive])
+    def renyi_repulsion(phi: np.ndarray, t_star: float, stag_norm: float, key: str = "phi") -> float:
+        ell_loc = max(0.42 * bandwidth(key), 1e-5)
+        pts = np.vstack([a[key] for a in archive])
         cnts = np.asarray([a["count"] for a in archive], dtype=np.float64)
         d2 = np.sum((pts - phi[None, :]) ** 2, axis=1)
-        rho = float(np.sum(cnts * np.exp(-0.5 * d2 / (ell * ell)))) / max(float(np.sum(cnts)), 1.0)
-        eta = 0.45 * (1.0 + 1.5 * stag_norm)
+        rho = float(np.sum(cnts * np.exp(-0.5 * d2 / (ell_loc * ell_loc))))
+        eta = 0.50 * (0.45 + 0.90 * stag_norm)
         return eta * t_star * math.log1p(rho)
 
     def good_turing_unseen() -> float:
@@ -846,19 +884,20 @@ def run_info_rl_petmad(
         hops += 1
         unseen = good_turing_unseen()
         stag_norm = min(1.0, stag_hops / 10.0)
-        kl_tgt = 0.65 * (1.0 - 0.7 * stag_norm) + 0.14 * (0.7 * stag_norm)
-        t_star = solve_gibbs_kl(energies_win[-32:], kl_tgt)
+        kl_tgt = 0.65 * (1.0 - 0.75 * stag_norm) + 0.16 * (0.75 * stag_norm)
+        distinct_e = [a["e"] for a in archive if math.isfinite(a["e"])]
+        t_star = solve_gibbs_kl(distinct_e, kl_tgt)
 
         # Escape jump if stagnant
-        if stag_hops >= 10 and len(archive) >= 3:
-            ell = bandwidth()
+        if stag_hops >= 8 and len(archive) >= 3:
+            ell = bandwidth("phi")
             scores = []
             for a in archive:
                 d_cur = float(np.linalg.norm(a["phi"] - cur_phi)) / ell
                 boltz = math.exp(max(-12.0, -(a["e"] - ev.best_e) / max(2.0 * t_star, 1e-6)))
                 mi_b = 0.0
-                if gp is not None and gp.trained:
-                    pr = gp.predict(a["phi"])
+                if gp_lat is not None and gp_lat.trained:
+                    pr = gp_lat.predict(a["phi"])
                     if pr is not None:
                         mi_b = pr[2]
                 scores.append((boltz * (0.5 + d_cur + mi_b)) / (1.0 + a["count"]))
@@ -884,18 +923,50 @@ def run_info_rl_petmad(
             allowed[4] = False
         arm = cids.select(ctx, allowed, rng)
 
-        partner_x = None
-        if arm == 4 and len(archive) >= 2:
-            # Choose diverse elite archive partner
+        def draw_partner() -> np.ndarray | None:
+            if arm != 4 or len(archive) < 2:
+                return None
             dists = [float(np.linalg.norm(a["phi"] - cur_phi)) for a in archive]
             e_gap = [math.exp(max(-10.0, -(a["e"] - ev.best_e) / max(2.0 * t_star, 1e-6))) for a in archive]
             w = np.asarray([d * g + 1e-6 for d, g in zip(dists, e_gap)])
             w /= np.sum(w)
-            partner_x = archive[int(rng.choice(len(archive), p=w))]["x"]
+            return archive[int(rng.choice(len(archive), p=w))]["x"]
 
-        prop = propose_generic_move(
-            arm, cur_x, partner_x, species, r0, rg, outliers, step_ratio, rng, min_abs=min_abs
-        )
+        # Zero-MLIP-call trial-to-minimum GPridge LCB + Renyi multi-candidate
+        # pre-selection (zero domain shift, with 20% random pass-through).
+        if (
+            gp_trial_geo is not None
+            and gp_trial_geo.trained
+            and len(gp_trial_geo.y) >= 10
+            and rng.random() >= 0.20
+        ):
+            best_prop = None
+            best_trial_geo = None
+            best_acq = float("inf")
+            for _ in range(5):
+                cand = propose_generic_move(
+                    arm, cur_x, draw_partner(), species, r0, rg, outliers, step_ratio, rng, min_abs=min_abs
+                )
+                c_geo, _, _, _ = geometric_descriptor(cand)
+                pr = gp_trial_geo.predict(c_geo)
+                if pr is None:
+                    best_prop = cand
+                    best_trial_geo = c_geo
+                    break
+                c_mu, c_sd, _ = pr
+                c_rep = renyi_repulsion(c_geo, t_star, stag_norm, key="geo")
+                acq = c_mu - 1.5 * c_sd + 0.40 * c_rep
+                if acq < best_acq:
+                    best_acq = acq
+                    best_prop = cand
+                    best_trial_geo = c_geo
+            prop = best_prop
+            trial_geo = best_trial_geo
+        else:
+            prop = propose_generic_move(
+                arm, cur_x, draw_partner(), species, r0, rg, outliers, step_ratio, rng, min_abs=min_abs
+            )
+            trial_geo = geometric_descriptor(prop)[0] if use_petmad_gpr else None
 
         # Phase 1: Partial screening quench (8 evals)
         c_before = ev.calls
@@ -910,10 +981,11 @@ def run_info_rl_petmad(
         part_geo, part_r0, part_rg, part_geo_out = geometric_descriptor(x_part)
         part_phi = ev.latent_descriptor(f_part, u_part) if use_petmad_gpr else part_geo
 
-        # Phase 2: Exact Student-t VoI screen (augmented by GPridge descriptor GP when active)
-        v_cur = renyi_repulsion(cur_phi, t_star, stag_norm)
-        v_part = renyi_repulsion(part_phi, t_star, stag_norm)
-        tau = cur_e + (v_cur - v_part) + 1.8 * t_star
+        # Phase 2: Exact Student-t VoI screen with stepping-stone headroom and
+        # zero-domain-shift trial GP fusion (rescue-biased so cross-funnel paths are never lost).
+        v_cur = renyi_repulsion(cur_phi, t_star, stag_norm, key="phi")
+        v_part = renyi_repulsion(part_phi, t_star, stag_norm, key="phi")
+        tau = cur_e + (v_cur - v_part) + (2.5 + 2.0 * stag_norm) * t_star
 
         drop1 = max(0.0, e0 - e_mid) / max(t_star, 1e-9)
         drop2 = max(0.0, e_mid - e_part) / max(t_star, 1e-9)
@@ -927,25 +999,38 @@ def run_info_rl_petmad(
         ])
 
         continue_quench = True
-        if not part_conv and ev.remaining() > 0 and voi_n >= 4 and rng.random() >= 0.12:
+        if not part_conv and ev.remaining() > 0 and voi_n >= 8 and rng.random() >= 0.14:
             A_inv = np.linalg.inv(voi_A)
             theta = A_inv @ voi_b
             pred_drop = max(0.0, float(vfeat @ theta)) * t_star
             mu_e = e_part - pred_drop
             scale2 = (voi_beta / max(voi_alpha, 1.0)) * (1.0 + float(vfeat @ A_inv @ vfeat))
             sigma_e = math.sqrt(max(scale2, 1e-12)) * t_star
-            # Fuse with GPridge scalar GP posterior when active and well-supported!
-            if gp is not None and gp.trained and len(gp.y) >= 8:
-                pr = gp.predict(part_phi)
+            evqc = evqc_student_t(mu_e, sigma_e, 2.0 * voi_alpha, tau) / max(t_star, 1e-9)
+            cost_thresh = min(max(0.14 * voi_cost_ema * voi_val_ema, 0.005), 0.10)
+            # Zero-domain-shift trial GP fusion with LLPR variance floor
+            if (
+                gp_trial_geo is not None
+                and gp_trial_geo.trained
+                and trial_geo is not None
+                and len(gp_trial_geo.y) >= 12
+            ):
+                pr = gp_trial_geo.predict(trial_geo)
                 if pr is not None:
                     gp_mu, gp_sd, _ = pr
-                    gp_sd = max(gp_sd, 0.35 * max(t_star, 1e-6))
+                    llpr_part_var = float(np.mean(u_part ** 2))
+                    gp_sd_cal = math.sqrt(gp_sd ** 2 + llpr_part_var + (0.65 * max(t_star, 1e-6)) ** 2)
                     w_voi = 1.0 / max(sigma_e ** 2, 1e-6)
-                    w_gp = 1.0 / max(gp_sd ** 2, 1e-6)
-                    mu_e = (w_voi * mu_e + w_gp * gp_mu) / (w_voi + w_gp)
-                    sigma_e = math.sqrt(1.0 / (w_voi + w_gp))
-            evqc = evqc_student_t(mu_e, sigma_e, 2.0 * voi_alpha, tau) / max(t_star, 1e-9)
-            if evqc < 0.45 * voi_cost_ema * voi_val_ema and e_part > ev.best_e + 0.5 * t_star:
+                    w_gp = 1.0 / max(gp_sd_cal ** 2, 1e-6)
+                    mu_f = (w_voi * mu_e + w_gp * gp_mu) / (w_voi + w_gp)
+                    sd_f = math.sqrt(1.0 / (w_voi + w_gp))
+                    evqc_f = evqc_student_t(mu_f, sd_f, 2.0 * voi_alpha, tau) / max(t_star, 1e-9)
+                    evqc = max(evqc, evqc_f)
+            if (
+                e_part > tau + 0.5 * t_star
+                and e_part > ev.best_e + 1.2 * t_star
+                and evqc < cost_thresh
+            ):
                 continue_quench = False
 
         if not continue_quench:
@@ -991,28 +1076,28 @@ def run_info_rl_petmad(
             realized_val = max(0.0, (tau - ef) / max(t_star, 1e-9))
             voi_val_ema = 0.90 * voi_val_ema + 0.10 * (realized_val / max(float(k_rem), 1.0))
 
-        energies_win.append(ef)
         fin_geo, fin_r0, fin_rg, fin_geo_out = geometric_descriptor(xf)
         fin_phi = ev.latent_descriptor(ff, uf) if use_petmad_gpr else fin_geo
         fin_out = ev.latent_outliers(ff, uf, fin_geo_out) if use_petmad_gpr else fin_geo_out
 
-        # Compute GPridge mutual information gain & update GPridge model
-        # Record both final basin AND partial-to-final latent pair so GPridge
-        # directly calibrates VoI screening in PET-MAD latent space.
+        # Compute GPridge mutual information gain & update clean zero-domain-shift GPs
         mi_gain = 0.0
-        if gp is not None:
-            if gp.trained:
-                pr = gp.predict(fin_phi)
+        if use_petmad_gpr:
+            if gp_lat.trained:
+                pr = gp_lat.predict(fin_phi)
                 if pr is not None:
                     mi_gain = pr[2]
-            gp.record(fin_phi, ef, float(np.mean(uf ** 2)))
-            if not part_conv and k_rem > 0:
-                gp.record(part_phi, ef, float(np.mean(u_part ** 2)) + 0.05 * (t_star ** 2))
-            if len(gp.y) >= 4 and (len(gp.y) <= 18 or hops % 2 == 0):
-                gp.train()
+            llpr_var = max(float(np.mean(uf ** 2)), 1e-4)
+            gp_lat.record(fin_phi, ef, llpr_var)
+            if trial_geo is not None:
+                gp_trial_geo.record(trial_geo, ef, llpr_var + 0.02)
+            if len(gp_lat.y) >= 4 and (len(gp_lat.y) <= 16 or hops % 2 == 0):
+                gp_lat.train()
+            if len(gp_trial_geo.y) >= 8 and (len(gp_trial_geo.y) <= 18 or hops % 2 == 0):
+                gp_trial_geo.train()
 
         # Archive update (scale-free joint energy + descriptor novelty matching Rust crate)
-        ell = bandwidth()
+        ell = bandwidth("phi")
         dists = [float(np.linalg.norm(a["phi"] - fin_phi)) for a in archive]
         min_idx = int(np.argmin(dists))
         e_tol = max(0.015 * abs(t_star), 1e-4)
@@ -1020,7 +1105,7 @@ def run_info_rl_petmad(
         is_match = (dists[min_idx] <= d_tol) and (abs(ef - archive[min_idx]["e"]) <= e_tol)
         is_novel = not is_match
         if is_novel:
-            archive.append({"phi": fin_phi.copy(), "e": ef, "x": xf.copy(), "count": 1})
+            archive.append({"phi": fin_phi.copy(), "geo": fin_geo.copy(), "e": ef, "x": xf.copy(), "count": 1})
             if len(archive) > 96:
                 worst = int(np.argmax([a["e"] for a in archive]))
                 archive.pop(worst)
@@ -1031,17 +1116,19 @@ def run_info_rl_petmad(
                 archive[min_idx]["e"] = ef
                 archive[min_idx]["x"] = xf.copy()
                 archive[min_idx]["phi"] = fin_phi.copy()
+                archive[min_idx]["geo"] = fin_geo.copy()
             revisit_ema = 0.88 * revisit_ema + 0.12
 
-        # Dense information-theoretic reward for C-IDS
+        # Dense information-theoretic reward for C-IDS (rewards novel basins & escape moves)
         improved = ef < ev.best_e + 1e-6
         if improved and ef <= ev.best_e + 1e-9:
-            rew = 1.5
+            rew = 2.0
             stag_hops = 0
         elif is_novel:
-            gap = max(0.0, (ef - ev.best_e) / max(2.0 * t_star, 1e-6))
+            gap = max(0.0, (ef - ev.best_e) / max(2.5 * t_star, 1e-6))
             nov_score = 1.0 - math.exp(-0.5 * (dists[min_idx] / ell) ** 2)
-            rew = 0.45 * math.exp(-min(gap, 12.0)) * (0.5 * nov_score + 0.5 * math.tanh(mi_gain))
+            down = 0.6 * math.tanh(max(0.0, cur_e - ef) / max(t_star, 1e-6))
+            rew = math.exp(-min(gap, 12.0)) * (0.55 * (0.5 * nov_score + 0.5 * math.tanh(mi_gain)) + down)
             stag_hops += 1
         else:
             rew = 0.0
@@ -1049,18 +1136,20 @@ def run_info_rl_petmad(
         cids.update(arm, ctx, rew, hop_evals)
 
         # Renyi-biased Metropolis acceptance
-        v_fin = renyi_repulsion(fin_phi, t_star, stag_norm)
+        v_fin = renyi_repulsion(fin_phi, t_star, stag_norm, key="phi")
         delta_eff = (ef + v_fin) - (cur_e + v_cur)
         accept = delta_eff <= 0.0 or rng.random() < math.exp(max(-60.0, -delta_eff / max(t_star, 1e-9)))
         if arm == 0:
-            step_ratio = min(0.75, max(0.10, step_ratio * (1.05 if accept else 0.94)))
+            step_ratio = min(0.75, max(0.12, step_ratio * (1.05 if accept else 0.94)))
         if accept:
             accepts += 1
             cur_e, cur_x, cur_phi = ef, xf, fin_phi
             r0, rg, outliers = fin_r0, fin_rg, fin_out
 
-    if gp is not None:
-        gp.close()
+    if gp_lat is not None:
+        gp_lat.close()
+    if gp_trial_geo is not None:
+        gp_trial_geo.close()
     return {
         "best_e": ev.best_e,
         "calls": ev.calls,

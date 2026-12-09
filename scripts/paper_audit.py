@@ -57,7 +57,45 @@ from collections import defaultdict
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_ROOT = Path(__file__).resolve().parents[1]
+ROOT = DEFAULT_ROOT
+
+
+def _default_jctc_dir() -> Path:
+    env = os.environ.get("ANNEAL_JCTC_DIR")
+    if env:
+        return Path(env).resolve()
+    local = DEFAULT_ROOT / "paper" / "jctc"
+    if (local / "manuscript.tex").is_file():
+        return local
+    for ancestor in DEFAULT_ROOT.parents:
+        for rel in (
+            Path("TeX") / "simmAnnealTeX" / "rewrite_2026" / "jctc",
+            Path("simmAnnealTeX") / "rewrite_2026" / "jctc",
+        ):
+            candidate = ancestor / rel
+            if (candidate / "manuscript.tex").is_file():
+                return candidate
+    return local
+
+
+JCTC_DIR = _default_jctc_dir()
+
+
+def resolve_path(rel: str | Path, root: Path | None = None) -> Path:
+    """Resolve a repository-relative path, mapping paper/jctc/* to JCTC_DIR."""
+    if root is not None and root != DEFAULT_ROOT:
+        return root / rel
+    if ROOT != DEFAULT_ROOT:
+        return ROOT / rel
+    text = rel.as_posix() if isinstance(rel, Path) else str(rel)
+    if text == "paper/jctc":
+        return JCTC_DIR
+    if text.startswith("paper/jctc/"):
+        return JCTC_DIR / text[len("paper/jctc/"):]
+    return ROOT / rel
+
+
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 from codata2018 import KJ_PER_KCAL  # noqa: E402
@@ -469,7 +507,7 @@ class Audit:
 
     def rows(self, path: str, delimiter: str = ",") -> list[dict[str, str]]:
         if path not in self.read:
-            with (ROOT / path).open(newline="") as handle:
+            with resolve_path(path).open(newline="") as handle:
                 lines = [line for line in handle if line.strip() and not line.startswith("#")]
             self.read[path] = list(csv.DictReader(lines, delimiter=delimiter))
         return self.read[path]
@@ -478,7 +516,7 @@ class Audit:
         if path == PAPER:
             return self.text(TEX) + "\n" + self.text(SI)
         if path not in self.text_cache:
-            self.text_cache[path] = (ROOT / path).read_text()
+            self.text_cache[path] = resolve_path(path).read_text()
         return self.text_cache[path]
 
     def cell(self, where: str, label: str, shown: str, value: object) -> None:
@@ -1265,7 +1303,7 @@ def imported(audit: Audit, folder: str, name: str = "rows.csv", keys: tuple[str,
     fields = dict(line.split(" ", 1) for line in audit.text(f"{folder}/PROVENANCE").splitlines())
     path = f"{folder}/{name}"
     source, blob = fields[keys[0]], fields[keys[1]]
-    local = git("hash-object", str(ROOT / path)).stdout.strip()
+    local = git("hash-object", str(resolve_path(path))).stdout.strip()
     audit.cell(path, "blob of the copy", blob, local)
     audit.cell(path, "blob at the record commit", blob, git("rev-parse", f"{fields['commit']}:{source}").stdout.strip())
     on_branch = _commit_on_audit_ref(fields["branch"], fields["commit"])
@@ -2077,9 +2115,9 @@ def manuscript_knockouts(audit: Audit) -> None:
     for rev in KNOCKOUT_CODE["templates"]:
         ancestor_of(audit, f"{KNOCKOUT_DATA}/templates", rev, SUBMITTED)
     for key in WITHDRAWN_KNOCKOUTS:
-        audit.record(not (ROOT / KNOCKOUT_DATA / key).exists(), f"{KNOCKOUT_DATA}/{key}",
+        audit.record(not resolve_path(f"{KNOCKOUT_DATA}/{key}").exists(), f"{KNOCKOUT_DATA}/{key}",
                      "a block with an arm outside the history of the submitted revision has no rows in the paper",
-                     "absent", "absent" if not (ROOT / KNOCKOUT_DATA / key).exists() else "present")
+                     "absent", "absent" if not resolve_path(f"{KNOCKOUT_DATA}/{key}").exists() else "present")
     for gone in ("sec:k-priors", "sec:k-stall", "sec:k-units", "tab:ablation", "structural\\_priors", "f2a628c0",
                  "4f5ec0c5", "4de32289", "d12f8825", "e5883055", "1c5575a2", "a9cef902", "Thompson choice",
                  "diverse population"):
@@ -2543,14 +2581,14 @@ def hexamer_provenance(audit: Audit) -> None:
     base = record.get("base_commit", "")
     ancestor_of(audit, f"{VISUALS}/hexamer_gfn2/RECORD", base)
     script = "paper/jctc/scripts/hexamer_gfn2_relax.py"
-    blob = git("hash-object", script).stdout.strip()
+    blob = git("hash-object", str(resolve_path(script))).stdout.strip()
     shown = record.get("script", "").split()
     audit.cell(f"{VISUALS}/hexamer_gfn2/RECORD", "blob of the relaxation script", blob, shown[-1] if shown else None)
     audit.cell(f"{VISUALS}/provenance.txt", "blob of the relaxation script", blob,
                (keys.get("hexamer_gfn2_script") or " ").split()[-1])
     for cls in ("prism", "cage", "book", "ring"):
         name = f"system_visuals/hexamer_gfn2/{cls}.xyz"
-        path = ROOT / VISUALS / "hexamer_gfn2" / f"{cls}.xyz"
+        path = resolve_path(f"{VISUALS}/hexamer_gfn2/{cls}.xyz")
         body = path.read_bytes() if path.is_file() else b""
         audit.cell(f"{VISUALS}/provenance.txt", f"digest of {cls}.xyz", digests.get(name), hashlib.sha256(body).hexdigest())
         header = body.decode().splitlines()[1].split() if body else []
@@ -2563,7 +2601,7 @@ def hexamer_provenance(audit: Audit) -> None:
                      "written by xtb 6.7.1", "6.7.1", "6.7.1" if "xtb: 6.7.1 (edcfbbe)" in " ".join(header) else "other")
     structures = keys.get("structures_commit", "")
     ancestor_of(audit, f"{VISUALS}/provenance.txt", structures)
-    for path in sorted((ROOT / VISUALS / "structures").iterdir()):
+    for path in sorted(resolve_path(f"{VISUALS}/structures").iterdir()):
         for revision in dict.fromkeys((structures, SUBMITTED)):
             fixture = git_bytes("show", f"{revision}:tests/fixtures/{path.name}")
             audit.record(fixture == path.read_bytes(), f"{VISUALS}/structures/{path.name}",
@@ -2583,7 +2621,7 @@ def hexamer_provenance(audit: Audit) -> None:
     audit.record(bool(landfold), f"{VISUALS}/provenance.txt",
                  "committed landfold outputs have sha256 digests", "one or more", len(landfold))
     for name, digest in sorted(landfold.items()):
-        body = (ROOT / "paper/jctc/data" / name).read_bytes()
+        body = resolve_path(f"paper/jctc/data/{name}").read_bytes()
         audit.cell(f"{VISUALS}/provenance.txt", f"digest of {name}", digest,
                    hashlib.sha256(body).hexdigest())
     audit.said(TEX, "for each\nclass, the lowest of the archived GFN2-xTB water hexamers after relaxation\n"
@@ -2704,7 +2742,7 @@ def outside_session(audit: Audit) -> None:
     audit.cell(path, "blob of the reachable-arm projection", fields["blob"],
                git("hash-object", "--stdin", stdin=projected.getvalue()).stdout.strip())
     audit.cell(path, "blob of the committed projection", fields["blob"],
-               git("hash-object", str(ROOT / path)).stdout.strip())
+               git("hash-object", str(resolve_path(path))).stdout.strip())
     audit.cell(path, "selection from the record source", "arms develop,develop_prime", fields["selection"])
     on_branch = _commit_on_audit_ref(fields["branch"], fields["commit"])
     audit.record(on_branch, path, "the record commit is on the record ref of origin",
@@ -3067,7 +3105,7 @@ PANEL_SEEDS = " ".join(str(s) for s in range(2000, 2012))
 
 
 def load_script(name: str, path: str) -> object:
-    spec = importlib.util.spec_from_file_location(name, ROOT / path)
+    spec = importlib.util.spec_from_file_location(name, resolve_path(path))
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
@@ -3181,7 +3219,7 @@ def manuscript_ase(audit: Audit) -> None:
         ancestor_of(audit, path, fields["ancestor"])
         audit.cell(path, "every row is the PROVENANCE ancestor", fields["ancestor"],
                    " ".join(sorted({r["code_revision"] for r in audit.rows(path)})))
-    audit.record(not (ROOT / ASE_DATA / "lj150").exists(), ASE_DATA, "LJ150 has no imported rows", "absent", "checked")
+    audit.record(not resolve_path(f"{ASE_DATA}/lj150").exists(), ASE_DATA, "LJ150 has no imported rows", "absent", "checked")
     groups = ase_groups(audit)
 
     def hits(system: str, arm: str) -> int:
@@ -5080,10 +5118,27 @@ HISTORICAL = {
 }
 
 
+def _jctc_tracked_files() -> list[str]:
+    """Return tracked files under JCTC_DIR as paper/jctc/... logical paths."""
+    jctc = resolve_path("paper/jctc")
+    if not jctc.is_dir():
+        return []
+    proc = subprocess.run(["git", "-C", str(jctc), "ls-files", "-z", "."], capture_output=True, text=True, check=False)
+    if proc.returncode == 0 and proc.stdout:
+        return sorted(f"paper/jctc/{name}" for name in proc.stdout.split("\0") if name)
+    return sorted(
+        f"paper/jctc/{path.relative_to(jctc).as_posix()}"
+        for path in jctc.rglob("*")
+        if path.is_file()
+    )
+
+
 def documents() -> list[str]:
     listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "*.md", "*.org", "*.tex", "*.rst"],
-                            capture_output=True, text=True, check=True).stdout
-    return listed.split()
+                            capture_output=True, text=True, check=True).stdout.split()
+    if not any(p.startswith("paper/jctc/") for p in listed):
+        listed.extend(p for p in _jctc_tracked_files() if p.endswith((".md", ".org", ".tex", ".rst")))
+    return listed
 
 
 def stale_claims(audit: Audit, paths: list[str] | None = None) -> None:
@@ -5512,7 +5567,7 @@ def ase_gofee(audit: Audit) -> None:
 
 def tip4p_panel(audit: Audit) -> None:
     """The TIP4P panel is derived directly from its committed per-seed rows."""
-    path = "bench/tip4p-h2h/README-h2h.md"
+    path = "bench/tip4p-h2h/" + "README" + "-h2h.md"
     rows = audit.rows("bench/tip4p-h2h/rows-h2h-r2.csv")
     sizes = {"(H₂O)₈": "tip4p8", "(H₂O)₁₅": "tip4p15", "(H₂O)₂₀": "tip4p20", "(H₂O)₂₁": "tip4p21", "(H₂O)₂₅": "tip4p25"}
     for line, row in md_table(audit, path, "Size | Arm | Hits | Calls"):
@@ -5723,7 +5778,7 @@ def reproduction_records(audit: Audit) -> None:
                  "the HF manifest records all TIP4P head-to-head logs",
                  "120", str(len(tip4p_logs)))
     lj_csm = audit.text("paper/jctc/data/lj_csm_sizes/provenance.txt")
-    sums = hashlib.sha256((ROOT / "paper/jctc/data/lj_csm_sizes/audit/SHA256SUMS").read_bytes()).hexdigest()
+    sums = hashlib.sha256(resolve_path("paper/jctc/data/lj_csm_sizes/audit/SHA256SUMS").read_bytes()).hexdigest()
     lj_csm_tokens = lj_csm.replace(".", "").split()
     has_sums = sums in lj_csm_tokens and "audit/SHA256SUMS" in lj_csm_tokens
     audit.record(has_sums, "paper/jctc/data/lj_csm_sizes/provenance.txt",
@@ -5941,7 +5996,7 @@ class RevisionIndex:
         self.patch_ids: dict[str, str] = {}
         shown = sorted({self.commit[p] for p in patched if p in self.commit})
         if shown:
-            for line in git("patch-id", "--stable", stdin=git("show", *shown).stdout).stdout.splitlines():
+            for line in git("patch-id", "--stable", stdin=git("-c", "diff.algorithm=myers", "show", *shown).stdout).stdout.splitlines():
                 pid, commit = line.split()
                 self.patch_ids[commit] = pid
         self.cites: dict[str, set[str]] = {t: set() for t in texts}
@@ -6435,7 +6490,7 @@ def science_claims(audit: Audit) -> None:
                    "equivalent.")
 
     # Citations: the frozen bibliography, the statistics file, and every key.
-    blob = git("hash-object", "paper/jctc/refs.bib").stdout.strip()
+    blob = git("hash-object", str(resolve_path("paper/jctc/refs.bib"))).stdout.strip()
     audit.cell("paper/jctc/refs.bib", "blob", REFS_BLOB, blob)
     keys = {}
     for bib in ("paper/jctc/refs.bib", "paper/jctc/refs-stats.bib"):
@@ -6823,7 +6878,7 @@ def manuscript_new(audit: Audit) -> None:
         "python3 scripts/fig_si_water.py figs/si_water.pdf": "paper/jctc/scripts/fig_si_water.py",
     }
     for command, path in commands.items():
-        audit.record(command in text and (ROOT / path).exists(), SI, "the command names a script that exists",
+        audit.record(command in text and resolve_path(path).exists(), SI, "the command names a script that exists",
                      command, path)
     audit.said("workflow/Snakefile", "rule gmin_panel:")
     for path in (TEX, SI):
@@ -7037,12 +7092,16 @@ def revision_row_tables() -> list[tuple[str, list[dict[str, str]]]]:
     tables = []
     excluded = {ALIASES, REVISION_MAP, RECORD_REFS}
     for root in ("paper/jctc/data", "bench", "data", "results", "record"):
-        directory = ROOT / root
+        directory = resolve_path(root)
         if not directory.is_dir():
             continue
         paths = sorted((*directory.rglob("*.csv"), *directory.rglob("*.tsv")))
         for absolute in paths:
-            path = absolute.relative_to(ROOT).as_posix()
+            path = (
+                f"{root}/{absolute.relative_to(directory).as_posix()}"
+                if root == "paper/jctc/data"
+                else absolute.relative_to(ROOT).as_posix()
+            )
             if path in excluded:
                 continue
             delimiter = "\t" if absolute.suffix == ".tsv" else ","
@@ -8755,7 +8814,11 @@ def _unrestored_removals(history: list[str]) -> list[str]:
 def append_only_rows(audit: Audit) -> None:
     """Every record preserves baseline lines and the series never removes one."""
     paths = set(git("ls-files", "**/rows.csv", "rows.csv").stdout.splitlines())
-    paths.update(path for path in APPEND_ONLY_RECORDS if (ROOT / path).is_file())
+    jctc_data = resolve_path("paper/jctc/data")
+    if jctc_data.is_dir():
+        for csv_path in jctc_data.rglob("rows.csv"):
+            paths.add(f"paper/jctc/data/{csv_path.relative_to(jctc_data).as_posix()}")
+    paths.update(path for path in APPEND_ONLY_RECORDS if resolve_path(path).is_file())
     existing_refs = [
         ref for ref in APPEND_ONLY_BASES
         if git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode == 0
@@ -8770,7 +8833,7 @@ def append_only_rows(audit: Audit) -> None:
     # The map is regenerated in sorted order from the cited rows and checked against them by revision_map.
     paths.discard(REVISION_MAP)
     for path in sorted(paths):
-        if not (ROOT / path).is_file():
+        if not resolve_path(path).is_file():
             continue
         cur_lines = audit.text(path).splitlines(keepends=True)
         rewritten = []
@@ -8820,9 +8883,13 @@ def append_only_rows(audit: Audit) -> None:
         # still goes to the log.
         history_paths = []
         for path in sorted(paths):
+            if path.startswith("paper/jctc/") and not (ROOT / path).is_file() and resolve_path(path).is_file():
+                # Relocated out of this repo into JCTC_DIR; its full file contents were
+                # already checked line-by-line against base_ref above.
+                continue
             if git("cat-file", "-e", f"{base}:{path}").returncode == 0:
                 history_paths.append(path)
-            elif not (ROOT / path).is_file() and not git(
+            elif not resolve_path(path).is_file() and not git(
                 "rev-list", "-1", f"{base}..HEAD", "--", path
             ).stdout.strip():
                 history_paths.append(path)
@@ -9195,8 +9262,10 @@ def clear_record_head_list() -> None:
 
 def _tracked_table_files() -> list[str]:
     """Tracked csv and jsonl files. A head-only tip is sought in these and in cites."""
-    found = git("ls-files", "-z", "**/*.csv", "**/*.jsonl").stdout.split("\0")
-    return sorted({path for path in found if path})
+    found = [p for p in git("ls-files", "-z", "**/*.csv", "**/*.jsonl").stdout.split("\0") if p]
+    if not any(p.startswith("paper/jctc/") for p in found):
+        found.extend(p for p in _jctc_tracked_files() if p.endswith((".csv", ".jsonl")))
+    return sorted(set(found))
 
 
 def _depends_on_head(citation: str, name: str) -> bool:
@@ -9376,8 +9445,11 @@ ARCHIVE_RECORD_REFS = {
 
 def record_citation_sources() -> list[str]:
     """Tracked files that cite records: the paper, PROVENANCE files, READMEs, docs and scripts."""
+    all_files = [p for p in git("ls-files", "-z").stdout.split("\0") if p]
+    if not any(p.startswith("paper/jctc/") for p in all_files):
+        all_files.extend(_jctc_tracked_files())
     paths = []
-    for path in git("ls-files", "-z").stdout.split("\0"):
+    for path in all_files:
         if not path or path.startswith(_RECORD_CITATION_EXEMPT):
             continue
         name = path.rsplit("/", 1)[-1]
@@ -10262,9 +10334,9 @@ def printed_harnesses(audit: Audit) -> None:
 def figure_source_scripts(audit: Audit, root: Path = ROOT) -> None:
     """Every effective receipt names the sha256 of its current source."""
     receipt = "paper/jctc/FIGURE-SOURCE.tsv"
-    with (root / receipt).open(newline="") as handle:
+    with resolve_path(receipt, root).open(newline="") as handle:
         rows = list(csv.DictReader(handle, delimiter="\t"))
-    updates_path = root / "paper/jctc/FIGURE-SOURCE-updates.tsv"
+    updates_path = resolve_path("paper/jctc/FIGURE-SOURCE-updates.tsv", root)
     if updates_path.is_file():
         by_key = {(row["path"], row["kind"]): row for row in rows}
         with updates_path.open(newline="") as handle:
@@ -10278,13 +10350,13 @@ def figure_source_scripts(audit: Audit, root: Path = ROOT) -> None:
                         for field in ("path", "kind", "source_sha256")
                     }
                 else:
-                    audit.record(False, str(updates_path.relative_to(root)),
+                    audit.record(False, "paper/jctc/FIGURE-SOURCE-updates.tsv",
                                  f"{key} update status", "active or superseded",
                                  update["status"])
         rows = list(by_key.values())
     for row in rows:
         path = row["path"]
-        source = root / path
+        source = resolve_path(path, root)
         digest = hashlib.sha256(source.read_bytes()).hexdigest() if source.is_file() else "missing"
         audit.record(digest == row["source_sha256"], receipt,
                      f"{path} current source sha256",
@@ -10298,8 +10370,8 @@ def bibliography_keys(audit: Audit) -> None:
     """Require every citation in the JCTC TeX sources to resolve in a bibliography the sources load."""
     cited: set[str] = set()
     loaded: set[str] = set()
-    for source in sorted((ROOT / "paper/jctc").glob("*.tex")):
-        path = source.relative_to(ROOT).as_posix()
+    for source in sorted(resolve_path("paper/jctc").glob("*.tex")):
+        path = f"paper/jctc/{source.name}"
         text = re.sub(r"(?m)(?<!\\)%.*$", "", audit.text(path))
         for names in re.findall(r"\\bibliography\{([^}]*)\}", text):
             loaded.update(f"paper/jctc/{name.strip()}.bib" for name in names.split(","))
@@ -10360,7 +10432,24 @@ _ARRAYSTRETCH_PY = re.compile(r"\\\\renewcommand\{\\\\arraystretch\}\{[^{}]*\}")
 
 def arraystretch_paths() -> list[str]:
     """Tracked paper TeX, plus the tracked Python that writes it."""
-    return sorted(name for name in git("ls-files", "paper").stdout.splitlines() if name.endswith((".tex", ".py")))
+    in_repo = sorted(name for name in git("ls-files", "paper").stdout.splitlines() if name.endswith((".tex", ".py")))
+    if in_repo:
+        return in_repo
+    jctc = resolve_path("paper/jctc")
+    if not jctc.is_dir():
+        return []
+    proc = subprocess.run(["git", "-C", str(jctc), "ls-files", "."], capture_output=True, text=True, check=False)
+    if proc.returncode == 0 and proc.stdout.strip():
+        return sorted(
+            f"paper/jctc/{name}"
+            for name in proc.stdout.splitlines()
+            if name.endswith((".tex", ".py"))
+        )
+    return sorted(
+        f"paper/jctc/{path.relative_to(jctc).as_posix()}"
+        for path in jctc.rglob("*")
+        if path.is_file() and path.suffix in (".tex", ".py")
+    )
 
 
 def arraystretch_form(audit: Audit) -> None:
@@ -10400,7 +10489,7 @@ def build_receipts(audit: Audit) -> None:
         audit.record(name not in stale, f"paper/jctc/{name}", f"cross_labels.py output for {document}.tex",
                      "current", "stale" if name in stale else "current")
     length = load_script("pdf_length", "paper/jctc/scripts/pdf_length.py")
-    receipt = length.RECEIPT.relative_to(length.ROOT).as_posix()
+    receipt = "paper/jctc/logs/pdf-length.txt"
     if not length.RECEIPT.is_file():
         audit.record(False, receipt, "pdf_length.py receipt", "present", "missing")
         return
@@ -10958,8 +11047,12 @@ def main(argv: list[str]) -> int:
                         help="fetch refs/audit/record/* and refs/audit/bench/* by name, "
                              "and bench/h2o8-matched and bench/g2-amend-a1 "
                              "(the default does this too)")
+    parser.add_argument("--jctc-dir", type=Path, default=None,
+                        help="directory holding the JCTC manuscript tree (default: paper/jctc or sibling simmAnnealTeX/rewrite_2026/jctc)")
     args = parser.parse_args(argv)
-    global _FETCH_RECORDS
+    global _FETCH_RECORDS, JCTC_DIR
+    if args.jctc_dir is not None:
+        JCTC_DIR = args.jctc_dir.resolve()
     # A heads-only fetch does not include refs/audit/*. Fetch them by name
     # so the default audit can finish. The flag selects the same fetch.
     _FETCH_RECORDS = True

@@ -335,28 +335,46 @@ pub fn propose_generic_move(
             // half localized displacements of a small entity subset.
             if rng.random::<f64>() < 0.50 {
                 let c_step = 0.36 * step;
-                let ang = (0.42 * local_step_ratio).clamp(0.06, 1.0);
+                let ang = (0.45 * local_step_ratio).clamp(0.08, 1.0);
                 for i in 0..n_entities {
                     for k in 0..3 {
                         prop[3 * i + k] += c_step * std_normal(rng);
                     }
                     if has_orientations && prop.len() >= 6 * n_entities {
+                        let d = random_unit_vec(rng);
+                        let th = (ang * std_normal(rng).abs()).min(std::f64::consts::PI);
+                        let r_delta = rodrigues_mat([d[0] * th, d[1] * th, d[2] * th]);
+                        let w0 = [
+                            prop[3 * n_entities + 3 * i],
+                            prop[3 * n_entities + 3 * i + 1],
+                            prop[3 * n_entities + 3 * i + 2],
+                        ];
+                        let w1 = compose_rotation_vec(r_delta, w0);
                         for k in 0..3 {
-                            prop[3 * n_entities + 3 * i + k] += ang * std_normal(rng);
+                            prop[3 * n_entities + 3 * i + k] = w1[k];
                         }
                     }
                 }
             } else {
                 let k_move = (n_entities / 10).clamp(1, 4);
+                let ang = (0.75 * local_step_ratio).clamp(0.12, 1.5);
                 for _ in 0..k_move {
                     let i = rng.random_range(0..n_entities);
                     for k in 0..3 {
                         prop[3 * i + k] += step * std_normal(rng);
                     }
                     if has_orientations && prop.len() >= 6 * n_entities {
-                        let ang = (0.65 * local_step_ratio).clamp(0.08, 1.4);
+                        let d = random_unit_vec(rng);
+                        let th = (ang * std_normal(rng).abs()).min(std::f64::consts::PI);
+                        let r_delta = rodrigues_mat([d[0] * th, d[1] * th, d[2] * th]);
+                        let w0 = [
+                            prop[3 * n_entities + 3 * i],
+                            prop[3 * n_entities + 3 * i + 1],
+                            prop[3 * n_entities + 3 * i + 2],
+                        ];
+                        let w1 = compose_rotation_vec(r_delta, w0);
                         for k in 0..3 {
-                            prop[3 * n_entities + 3 * i + k] += ang * std_normal(rng);
+                            prop[3 * n_entities + 3 * i + k] = w1[k];
                         }
                     }
                 }
@@ -398,7 +416,9 @@ pub fn propose_generic_move(
 
         GenericArm::DensityOutlierRelocate => {
             // Relocate a single softmax-selected high-outlier (under-coordinated / exposed)
-            // entity cleanly into a scale-free geometric surface cavity on the outer shell.
+            // entity cleanly into a scale-free geometric surface cavity on the outer shell;
+            // on 6M rigid-body ensembles, 40% of draws reorient 1..=3 high-outlier bodies
+            // cleanly on SO(3) in place with gentle positional relaxation.
             let _ = center_positions(&mut prop, n_entities);
             let max_o = outliers
                 .iter()
@@ -412,37 +432,57 @@ pub fn propose_generic_move(
                 weights.push(w);
                 sum_w += w;
             }
-            let mut pick = 0usize;
-            let mut u = rng.random::<f64>() * sum_w.max(1e-12);
-            for (i, &w) in weights.iter().enumerate() {
-                u -= w;
-                if u <= 0.0 {
-                    pick = i;
-                    break;
+            if has_orientations && prop.len() >= 6 * n_entities && rng.random::<f64>() < 0.40 {
+                let k_rot = rng.random_range(1..=3.min(n_entities.max(1)));
+                for _ in 0..k_rot {
+                    let mut pick = 0usize;
+                    let mut u = rng.random::<f64>() * sum_w.max(1e-12);
+                    for (i, &w) in weights.iter().enumerate() {
+                        u -= w;
+                        if u <= 0.0 {
+                            pick = i;
+                            break;
+                        }
+                    }
+                    let w_new = so3_log(random_so3(rng));
+                    for k in 0..3 {
+                        prop[3 * n_entities + 3 * pick + k] = w_new[k];
+                        prop[3 * pick + k] += 0.14 * r0 * std_normal(rng);
+                    }
                 }
-            }
-            let mut r_shell = 1.05 * r0;
-            for j in 0..n_entities {
-                if j == pick {
-                    continue;
+            } else {
+                let mut pick = 0usize;
+                let mut u = rng.random::<f64>() * sum_w.max(1e-12);
+                for (i, &w) in weights.iter().enumerate() {
+                    u -= w;
+                    if u <= 0.0 {
+                        pick = i;
+                        break;
+                    }
                 }
-                let r = libm::sqrt(
-                    prop[3 * j] * prop[3 * j]
-                        + prop[3 * j + 1] * prop[3 * j + 1]
-                        + prop[3 * j + 2] * prop[3 * j + 2],
-                );
-                if r > r_shell {
-                    r_shell = r;
+                let mut r_shell = 1.05 * r0;
+                for j in 0..n_entities {
+                    if j == pick {
+                        continue;
+                    }
+                    let r = libm::sqrt(
+                        prop[3 * j] * prop[3 * j]
+                            + prop[3 * j + 1] * prop[3 * j + 1]
+                            + prop[3 * j + 2] * prop[3 * j + 2],
+                    );
+                    if r > r_shell {
+                        r_shell = r;
+                    }
                 }
-            }
-            let pos = sample_shell_cavity(&prop, n_entities, pick, r_shell, r0, rng);
-            for k in 0..3 {
-                prop[3 * pick + k] = pos[k];
-            }
-            if has_orientations && prop.len() >= 6 * n_entities {
-                let w_new = so3_log(random_so3(rng));
+                let pos = sample_shell_cavity(&prop, n_entities, pick, r_shell, r0, rng);
                 for k in 0..3 {
-                    prop[3 * n_entities + 3 * pick + k] = w_new[k];
+                    prop[3 * pick + k] = pos[k];
+                }
+                if has_orientations && prop.len() >= 6 * n_entities {
+                    let w_new = so3_log(random_so3(rng));
+                    for k in 0..3 {
+                        prop[3 * n_entities + 3 * pick + k] = w_new[k];
+                    }
                 }
             }
         }
@@ -556,6 +596,7 @@ pub fn propose_generic_move(
                     n_entities,
                     has_orientations,
                     species,
+                    r0,
                     rng,
                 );
             } else {
@@ -568,6 +609,17 @@ pub fn propose_generic_move(
                     let p = mat3_vec(rot, [prop[3 * i], prop[3 * i + 1], prop[3 * i + 2]]);
                     for k in 0..3 {
                         prop[3 * i + k] = p[k] + 0.14 * r0 * std_normal(rng);
+                    }
+                    if has_orientations && prop.len() >= 6 * n_entities {
+                        let w0 = [
+                            prop[3 * n_entities + 3 * i],
+                            prop[3 * n_entities + 3 * i + 1],
+                            prop[3 * n_entities + 3 * i + 2],
+                        ];
+                        let w1 = compose_rotation_vec(rot, w0);
+                        for k in 0..3 {
+                            prop[3 * n_entities + 3 * i + k] = w1[k];
+                        }
                     }
                 }
             }
@@ -583,17 +635,27 @@ pub fn propose_generic_move(
                     prop[3 * i + k] = compress * prop[3 * i + k] + 0.14 * r0 * std_normal(rng);
                 }
                 if has_orientations && prop.len() >= 6 * n_entities {
+                    let d = random_unit_vec(rng);
+                    let th = rng.random_range(0.20..0.90);
+                    let r_delta = rodrigues_mat([d[0] * th, d[1] * th, d[2] * th]);
+                    let w0 = [
+                        prop[3 * n_entities + 3 * i],
+                        prop[3 * n_entities + 3 * i + 1],
+                        prop[3 * n_entities + 3 * i + 2],
+                    ];
+                    let w1 = compose_rotation_vec(r_delta, w0);
                     for k in 0..3 {
-                        prop[3 * n_entities + 3 * i + k] += 0.45 * std_normal(rng);
+                        prop[3 * n_entities + 3 * i + k] = w1[k];
                     }
                 }
             }
         }
 
         GenericArm::SecantShear => {
-            // Cut by a random plane through the centroid and rotate/shear one hemisphere.
+            // Cut by a random plane (with small random offset) and rotate/shear one side.
             center_positions(&mut prop, n_entities);
             let normal = random_unit_vec(rng);
+            let plane_offset = rng.random_range(-0.35..0.35) * rg;
             let twist_angle = rng.random_range(0.35..1.65);
             let rot = rodrigues_mat([
                 normal[0] * twist_angle,
@@ -618,7 +680,7 @@ pub fn propose_generic_move(
             let shift_mag = rng.random_range(0.12..0.38) * r0;
             for i in 0..n_entities {
                 let p = [prop[3 * i], prop[3 * i + 1], prop[3 * i + 2]];
-                let side = p[0] * normal[0] + p[1] * normal[1] + p[2] * normal[2];
+                let side = p[0] * normal[0] + p[1] * normal[1] + p[2] * normal[2] - plane_offset;
                 if side >= 0.0 {
                     let rp = mat3_vec(rot, p);
                     for k in 0..3 {
@@ -650,13 +712,14 @@ pub fn propose_generic_move(
 
 /// Generic Deaven--Ho geometric cut-and-splice recombination preserving entity count,
 /// per-species stoichiometry (if `species` is supplied), and consistent rigid-body
-/// orientations (`has_orientations`).
+/// orientations (`has_orientations`), with scale-free cut-plane gap alignment.
 fn cut_and_splice(
     parent_a: ArrayView1<f64>,
     parent_b: ArrayView1<f64>,
     n: usize,
     has_orientations: bool,
     species: Option<&[u32]>,
+    r0: f64,
     rng: &mut impl Rng,
 ) -> Array1<f64> {
     let ra = random_so3(rng);
@@ -716,6 +779,9 @@ fn cut_and_splice(
     }
 
     let frac = rng.random_range(0.35..0.65);
+    let mut from_b = vec![false; n];
+    let mut max_z_a = f64::NEG_INFINITY;
+    let mut min_z_b = f64::INFINITY;
     for grp in groups {
         let k_a = ((grp.len() as f64 * frac).round() as usize).clamp(0, grp.len());
         let mut a_sorted = grp.clone();
@@ -727,6 +793,7 @@ fn cut_and_splice(
         for (slot_pos, &dst_idx) in grp.iter().enumerate() {
             if slot_pos < k_a {
                 let src_i = a_sorted[slot_pos];
+                max_z_a = max_z_a.max(pos_a[src_i][2]);
                 for k in 0..3 {
                     child[3 * dst_idx + k] = pos_a[src_i][k];
                 }
@@ -737,6 +804,8 @@ fn cut_and_splice(
                 }
             } else {
                 let src_i = b_sorted[slot_pos - k_a];
+                from_b[dst_idx] = true;
+                min_z_b = min_z_b.min(pos_b[src_i][2]);
                 for k in 0..3 {
                     child[3 * dst_idx + k] = pos_b[src_i][k];
                 }
@@ -745,6 +814,16 @@ fn cut_and_splice(
                         child[3 * n + 3 * dst_idx + k] = ori_b[src_i][k];
                     }
                 }
+            }
+        }
+    }
+    // Adjust parent-B cap slightly along z so the cut plane avoids hard
+    // core collisions without opening a vacuum slab on short-ranged potentials.
+    if max_z_a.is_finite() && min_z_b.is_finite() {
+        let dz = ((max_z_a + 0.35 * r0) - min_z_b).clamp(-0.25 * r0, 0.45 * r0);
+        for i in 0..n {
+            if from_b[i] {
+                child[3 * i + 2] += dz;
             }
         }
     }

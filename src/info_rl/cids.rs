@@ -248,15 +248,24 @@ impl ArmPosterior {
         self.refactor_from_precision();
     }
 
-    fn update(&mut self, z: &[f64], reward: f64, cost: f64, obs_var: f64, discount: f64) {
+    fn update(
+        &mut self,
+        z: &[f64],
+        reward: f64,
+        cost: f64,
+        obs_var: f64,
+        discount: f64,
+        prior_prec: f64,
+        prior_mean0: f64,
+    ) {
         let d = self.dim;
         let inv_obs = 1.0 / obs_var.max(1e-6);
         // Apply gentle exponential forgetting toward the isotropic prior so
         // covariance stays bounded and tracks non-stationary search regimes.
-        let prior_pull = (1.0 - discount) * 0.8;
+        let prior_pull = (1.0 - discount) * prior_prec;
         for i in 0..d {
             self.nat_b[i] = discount * self.nat_b[i]
-                + if i == 0 { prior_pull * 0.25 } else { 0.0 }
+                + if i == 0 { prior_pull * prior_mean0 } else { 0.0 }
                 + inv_obs * reward * z[i];
             for j in 0..d {
                 let diag = if i == j { prior_pull } else { 0.0 };
@@ -266,7 +275,7 @@ impl ArmPosterior {
         self.refactor_from_precision();
 
         self.pulls += 1;
-        let c = cost.clamp(0.05, 50.0);
+        let c = cost.clamp(0.25, 4.0);
         if self.pulls == 1 {
             self.cost_ema = c;
         } else {
@@ -288,9 +297,10 @@ fn std_normal(rng: &mut impl Rng) -> f64 {
 pub struct CostIdsPolicy {
     mode: ArmSelectionMode,
     arms: Vec<ArmPosterior>,
+    prior_prec: f64,
+    prior_mean0: f64,
     obs_var: f64,
     discount: f64,
-    mc_samples: usize,
     total_pulls: usize,
     /// Last selected information ratio `Psi(pi*)` for diagnostics.
     pub last_psi: f64,
@@ -302,15 +312,18 @@ impl CostIdsPolicy {
     /// Construct a C-IDS policy over `n_arms` arms and `context_dim` features.
     pub fn new(n_arms: usize, context_dim: usize, mode: ArmSelectionMode) -> Self {
         assert!(n_arms > 0 && context_dim > 0);
+        let prior_prec = 1.0;
+        let prior_mean0 = 0.0;
         let arms = (0..n_arms)
-            .map(|_| ArmPosterior::new(context_dim, 0.8, 0.25))
+            .map(|_| ArmPosterior::new(context_dim, prior_prec, prior_mean0))
             .collect();
         Self {
             mode,
             arms,
-            obs_var: 0.08,
-            discount: 0.992,
-            mc_samples: 64,
+            prior_prec,
+            prior_mean0,
+            obs_var: 0.10,
+            discount: 0.996,
             total_pulls: 0,
             last_psi: 0.0,
             median_cost_ema: 60.0,
@@ -374,7 +387,7 @@ impl CostIdsPolicy {
             let (mu, var) = self.arms[a].predict(z);
             means[idx] = mu;
             stds[idx] = libm::sqrt(var);
-            costs[idx] = self.arms[a].cost_ema.max(0.1);
+            costs[idx] = self.arms[a].cost_ema.max(0.25);
         }
 
         if self.mode == ArmSelectionMode::CostThompson {
@@ -391,66 +404,31 @@ impl CostIdsPolicy {
             return active[best_idx];
         }
 
-        // Monte Carlo Bayesian budget-rate regrets and mutual information gains
-        // `I_t(A*; Y_{t,a})` over `mc_samples` posterior draws.
-        let s_mc = self.mc_samples;
-        let mut draws = vec![0.0; s_mc * m_act];
-        let mut star_arm = vec![0usize; s_mc];
-        let mut star_rate = vec![0.0_f64; s_mc];
-        let mut star_counts = vec![0usize; m_act];
-
-        for s in 0..s_mc {
-            let mut best_idx = 0;
-            let mut best_rate = f64::NEG_INFINITY;
-            for idx in 0..m_act {
-                let val = means[idx] + stds[idx] * std_normal(rng);
-                draws[s * m_act + idx] = val;
-                let rate = val / costs[idx];
-                if rate > best_rate {
-                    best_rate = rate;
-                    best_idx = idx;
-                }
+        // Exact closed-form optimistic Bayesian Cost-Aware IDS (Kirschner & Krause,
+        // COLT 2018; Russo & Van Roy, 2018): compute the strictly positive
+        // cost-normalized regret gap `Delta_a = c_a * u* - mu_a` relative to the
+        // optimistic rate frontier `u* = max_b (mu_b + beta_opt * sd_b) / c_b`,
+        // paired with exact linear-Gaussian mutual information gain
+        // `g_t(a) = 0.5 * ln(1 + z^T Sigma_{t,a} z / obs_var)`.
+        // Strictly invariant to positive cost rescaling, eliminates finite-sample
+        // Monte Carlo zero-regret collapse, preserves sharp mean discrimination
+        // against low-performing operators, and activates Theorem 1's exact 2-arm
+        // interior mixing whenever an unexplored arm offers high information gain.
+        let beta_opt = 1.25_f64;
+        let mut star_ucb_rate = f64::NEG_INFINITY;
+        for idx in 0..m_act {
+            let ucb_rate = (means[idx] + beta_opt * stds[idx]) / costs[idx];
+            if ucb_rate > star_ucb_rate {
+                star_ucb_rate = ucb_rate;
             }
-            star_arm[s] = best_idx;
-            star_rate[s] = best_rate;
-            star_counts[best_idx] += 1;
         }
 
         let mut regrets = vec![0.0; m_act];
         let mut gains = vec![0.0; m_act];
         for idx in 0..m_act {
-            // Expected budget-rate regret Delta_t(a) = E[c_a * rho* - Y_a] >= 0.
-            let mut reg_sum = 0.0;
-            for s in 0..s_mc {
-                reg_sum += (costs[idx] * star_rate[s] - draws[s * m_act + idx]).max(0.0);
-            }
-            regrets[idx] = reg_sum / s_mc as f64;
-
-            // Exact zero-bias conditional-mean variance term for independent arm
-            // posteriors: Y_a informs A* strictly through the event {A* = a} vs {A* != a},
-            // eliminating finite-sample Monte Carlo variance inflation on dead arms.
-            let cnt_win = star_counts[idx];
-            let cond_var_info = if cnt_win > 0 && cnt_win < s_mc {
-                let p_win = cnt_win as f64 / s_mc as f64;
-                let mut sum_win = 0.0;
-                let mut sum_lose = 0.0;
-                for s in 0..s_mc {
-                    let y = draws[s * m_act + idx];
-                    if star_arm[s] == idx {
-                        sum_win += y;
-                    } else {
-                        sum_lose += y;
-                    }
-                }
-                let mu_win = sum_win / cnt_win as f64;
-                let mu_lose = sum_lose / (s_mc - cnt_win) as f64;
-                let diff = mu_win - mu_lose;
-                p_win * (1.0 - p_win) * (diff * diff) / (2.0 * self.obs_var)
-            } else {
-                0.0
-            };
-            let epistemic = 0.5 * libm::log1p((stds[idx] * stds[idx]) / self.obs_var);
-            gains[idx] = (cond_var_info + 0.02 * epistemic).max(1e-6);
+            regrets[idx] = (costs[idx] * star_ucb_rate - means[idx]).max(1e-6);
+            let var_a = stds[idx] * stds[idx];
+            gains[idx] = (0.5 * libm::log1p(var_a / self.obs_var)).max(1e-6);
         }
 
         let (i, j, p_i, psi) = solve_cids_distribution(&regrets, &costs, &gains);
@@ -472,15 +450,24 @@ impl CostIdsPolicy {
             let alpha = (1.0 / self.total_pulls as f64).max(0.03);
             self.median_cost_ema = (1.0 - alpha) * self.median_cost_ema + alpha * raw_c;
         }
-        let norm_cost = (raw_c / self.median_cost_ema.max(1.0)).clamp(0.1, 20.0);
-        // Apply uniform non-stationary discounting across all arms so unplayed
-        // escape operators naturally regain epistemic uncertainty when the chain
-        // moves into a new region of the energy landscape.
+        let norm_cost = (raw_c / self.median_cost_ema.max(1.0)).clamp(0.25, 4.0);
+        // Apply uniform exponential forgetting toward the zero-mean isotropic prior
+        // so both played and unplayed arms track non-stationary landscapes without
+        // fabricating positive phantom reward for inactive arms.
+        let unplayed_discount = self.discount;
         for (idx, posterior) in self.arms.iter_mut().enumerate() {
             if idx == arm {
-                posterior.update(z, reward, norm_cost, self.obs_var, self.discount);
+                posterior.update(
+                    z,
+                    reward,
+                    norm_cost,
+                    self.obs_var,
+                    self.discount,
+                    self.prior_prec,
+                    self.prior_mean0,
+                );
             } else {
-                posterior.decay_only(self.discount, 0.8, 0.25);
+                posterior.decay_only(unplayed_discount, self.prior_prec, self.prior_mean0);
             }
         }
     }
