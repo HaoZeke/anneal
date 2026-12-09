@@ -26,16 +26,26 @@ sys.modules["crest_equal_panel"] = panel
 SPEC.loader.exec_module(panel)
 
 PANEL = ROOT / "bench" / "crest-equal"
-AUDIT_SPEC = importlib.util.spec_from_file_location("paper_audit_crest", ROOT / "scripts" / "paper_audit.py")
-audit_mod = importlib.util.module_from_spec(AUDIT_SPEC)
-AUDIT_SPEC.loader.exec_module(audit_mod)
-CONSTANTS_SPEC = importlib.util.spec_from_file_location(
-    "paper_constants_crest",
-    ROOT / "paper" / "jctc" / "scripts" / "paper_constants.py",
-)
-constants_mod = importlib.util.module_from_spec(CONSTANTS_SPEC)
-CONSTANTS_SPEC.loader.exec_module(constants_mod)
-RGPOT_REVISION = constants_mod.values()["RgpotRevision"]
+# The audit and the constants live in the manuscript tree, outside this
+# repository. conftest.py skips the tests that name them when it is absent.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from conftest import manuscript_tree  # noqa: E402
+
+MANUSCRIPT = manuscript_tree()
+audit_mod = None
+RGPOT_REVISION = None
+if MANUSCRIPT is not None:
+    os.environ.setdefault("ANNEAL_REPO_ROOT", str(ROOT))
+    AUDIT_SPEC = importlib.util.spec_from_file_location("paper_audit_crest", MANUSCRIPT / "audit" / "paper_audit.py")
+    audit_mod = importlib.util.module_from_spec(AUDIT_SPEC)
+    AUDIT_SPEC.loader.exec_module(audit_mod)
+    CONSTANTS_SPEC = importlib.util.spec_from_file_location(
+        "paper_constants_crest",
+        MANUSCRIPT / "scripts" / "paper_constants.py",
+    )
+    constants_mod = importlib.util.module_from_spec(CONSTANTS_SPEC)
+    CONSTANTS_SPEC.loader.exec_module(constants_mod)
+    RGPOT_REVISION = constants_mod.values()["RgpotRevision"]
 
 
 def committed(name: str) -> list[dict[str, str]]:

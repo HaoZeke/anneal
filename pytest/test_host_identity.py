@@ -29,7 +29,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import machine_provenance  # noqa: E402
 
 ROOTS = (
-    "scripts", "bench", "paper/jctc/scripts", "examples", "benches", "src", "python", "tests",
+    "scripts", "bench", "examples", "benches", "src", "python", "tests",
     "experiments", "workflow", ".github", "docs/source",
 )
 SUFFIXES = {".py", ".sh", ".bash", ".sbatch", ".slurm", ".smk", ".rs", ".yml", ".yaml"}

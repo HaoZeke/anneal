@@ -281,38 +281,6 @@ jobs:
             exit 1
           fi
 
-      # scripts/paper_audit.py recomputes every paper and bench-table number
-      # from the committed rows and checks the revision each row cites. A
-      # revision is resolved when a fetched remote ref contains it, when
-      # bench/revision-aliases.csv verifies it, or when the recorded
-      # code_tree matches a fetched tree. bench/unreachable-revisions.csv
-      # gives the reason for each revision that stays unresolved. Every branch of origin is fetched, and a branch
-      # the alias table names that cannot be fetched fails here. The audit
-      # exits 2 when the checkout is shallow or an alias target is absent,
-      # and exits 1 on drift or an unresolved revision with no reason.
-      # The audit fetches refs/audit/record/* and refs/audit/bench/*
-      # by full name. A heads-only fetch does not include them. This
-      # step passes --fetch-records; the default invocation fetches
-      # them too.
-      - name: Paper audit
-        if: ${{ !cancelled() }}
-        run: |
-          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-            git fetch --no-tags --unshallow origin '+refs/heads/*:refs/remotes/origin/*'
-          else
-            git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
-          fi
-          branches=$(python3 -c 'import csv
-          rows = csv.DictReader(l for l in open("bench/revision-aliases.csv") if not l.startswith("#"))
-          print("\n".join(sorted({r["branch"] for r in rows if r["branch"]})))')
-          for branch in $branches; do
-            git rev-parse --verify --quiet "refs/remotes/origin/$branch" >/dev/null || {
-              echo "::error::bench/revision-aliases.csv names $branch, which cannot be fetched from origin"
-              exit 1
-            }
-          done
-          python3 scripts/paper_audit.py --fetch-records
-
   test:
     name: Test (${{ matrix.os }}, py ${{ matrix.python-version }})
     needs: changes
@@ -326,7 +294,7 @@ jobs:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
 
     steps:
-      # pytest/test_paper_audit.py looks up the revision every committed row
+      # The row tests look up the revision every committed row
       # cites, and checks that each entry of bench/revision-aliases.csv is
       # on a branch fetched from GitHub. A shallow clone has neither.
       - uses: actions/checkout@v6
