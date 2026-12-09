@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) anneal developers
 """Paired PET-MAD 1.0.2 + GPridge (libgpr_optim.so gpr_bq_t) InfoRL-BH Benchmark.
 
 Compares three paired global-optimization arms under identical starting geometries,

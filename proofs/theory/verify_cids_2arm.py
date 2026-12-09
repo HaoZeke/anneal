@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) anneal developers
 """Exact SymPy derivation and numerical verification of 2-arm C-IDS closed form."""
 
 import numpy as np

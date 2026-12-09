@@ -1,3 +1,4 @@
+# Copyright (c) anneal developers
 """Collection rules for checkouts without the manuscript tree.
 
 The manuscript, its tables, the audit of both and the scripts that write

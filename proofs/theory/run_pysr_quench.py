@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) anneal developers
 """Run PySR symbolic regression over real partial-to-full quench trajectories.
 
 Cross-validates the grammar-guided sparse symbolic regression Pareto frontier

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) anneal developers
 """Exact SymPy verification of Gibbs-KL variational duality, convexity, and affine invariance."""
 
 import numpy as np

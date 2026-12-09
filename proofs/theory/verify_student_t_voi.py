@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) anneal developers
 """Exact SymPy derivation and quadrature verification of Student-t EVQC."""
 
 import numpy as np

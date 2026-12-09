@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) anneal developers
 """Symbolic regression discovery of dimensionless quench-drop scaling laws.
 
 Consumes genuine partial-to-full quench trajectory logs produced by the
