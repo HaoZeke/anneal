@@ -36,9 +36,9 @@ pub use descriptor_space::soap_basis::{
     CONTACT_CUTOFF, SoapSpec, contact_cutoff, jacobian, jacobian_ace, jacobian_nu3, jacobian_z,
     local_nu3, local_nu3_z, local_spectra, local_spectra_z, power_spectrum,
 };
-pub(crate) use descriptor_space::soap_basis::{dweight_n, weight_n};
 #[cfg(test)]
 use descriptor_space::soap_basis::{accumulate_dp, lm_to_l};
+pub(crate) use descriptor_space::soap_basis::{dweight_n, weight_n};
 
 fn mobile_mask(n_at: usize, mobile: Option<&[usize]>) -> Vec<bool> {
     match mobile {

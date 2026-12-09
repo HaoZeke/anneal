@@ -34,10 +34,7 @@ pub fn gibbs_kl_and_deriv(energies: &[f64], beta: f64) -> (f64, f64) {
     if m <= 1 || !beta.is_finite() || beta <= 0.0 {
         return (0.0, 0.0);
     }
-    let e_min = energies
-        .iter()
-        .copied()
-        .fold(f64::INFINITY, f64::min);
+    let e_min = energies.iter().copied().fold(f64::INFINITY, f64::min);
     // Shift by e_min so every exponent `-beta * (e_i - e_min)` is <= 0.
     let mut sum_w = 0.0_f64;
     let mut sum_wd = 0.0_f64;
@@ -139,7 +136,11 @@ pub fn solve_gibbs_kl(energies: &[f64], target_kl: f64) -> Option<GibbsSolution>
         } else {
             hi = u;
         }
-        let next = if dkl > 1e-18 { u - diff / dkl } else { 0.5 * (lo + hi) };
+        let next = if dkl > 1e-18 {
+            u - diff / dkl
+        } else {
+            0.5 * (lo + hi)
+        };
         if next > lo && next < hi {
             u = next;
         } else {
@@ -211,8 +212,9 @@ impl GibbsKlController {
     /// `stag_norm in [0, 1]`, Good--Turing unseen mass `unseen_mass in [0, 1]`,
     /// and optional dimensionless acceptance-rate multiplier `kl_scale`.
     pub fn target_kl(&self, stag_norm: f64, unseen_mass: f64) -> f64 {
-        let pressure = (0.65 * stag_norm.clamp(0.0, 1.0) + 0.35 * (1.0 - unseen_mass.clamp(0.0, 1.0)))
-            .clamp(0.0, 1.0);
+        let pressure = (0.65 * stag_norm.clamp(0.0, 1.0)
+            + 0.35 * (1.0 - unseen_mass.clamp(0.0, 1.0)))
+        .clamp(0.0, 1.0);
         // Linear interpolation in log-KL space smoothly raises T* under stall.
         let log_hi = libm::log(self.kl_exploit);
         let log_lo = libm::log(self.kl_explore);
@@ -243,8 +245,8 @@ impl GibbsKlController {
         unseen_mass: f64,
         kl_mult: f64,
     ) -> GibbsSolution {
-        let eps = (self.target_kl(stag_norm, unseen_mass) * kl_mult.clamp(0.35, 1.80))
-            .clamp(0.06, 1.35);
+        let eps =
+            (self.target_kl(stag_norm, unseen_mass) * kl_mult.clamp(0.35, 1.80)).clamp(0.06, 1.35);
         let mut slice: Vec<f64> = energies.iter().copied().filter(|e| e.is_finite()).collect();
         if slice.len() >= 6 {
             slice.sort_by(|a, b| a.total_cmp(b));
@@ -293,7 +295,9 @@ mod tests {
 
     #[test]
     fn gibbs_kl_is_exactly_affine_scale_invariant() {
-        let base = vec![-173.92, -173.25, -172.88, -171.90, -170.50, -169.10, -168.40, -165.00];
+        let base = vec![
+            -173.92, -173.25, -172.88, -171.90, -170.50, -169.10, -168.40, -165.00,
+        ];
         let target_kl = 0.45;
         let sol0 = solve_gibbs_kl(&base, target_kl).expect("base solution");
         assert!((sol0.kl - target_kl).abs() < 1e-10);
@@ -305,7 +309,8 @@ mod tests {
                 let scaled: Vec<f64> = base.iter().map(|&e| alpha * e + gamma).collect();
                 let sol = solve_gibbs_kl(&scaled, target_kl).expect("scaled solution");
                 let rel_beta = (sol.beta * alpha - sol0.beta).abs() / sol0.beta;
-                let rel_temp = (sol.temperature / alpha - sol0.temperature).abs() / sol0.temperature;
+                let rel_temp =
+                    (sol.temperature / alpha - sol0.temperature).abs() / sol0.temperature;
                 // Account for float64 input rounding when |gamma| >> alpha * span.
                 let cond = (gamma.abs() / (alpha * base_span)).max(1.0);
                 let tol = (1e-10 * cond).min(1e-5);

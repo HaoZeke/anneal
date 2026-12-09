@@ -150,8 +150,6 @@ pub mod graphkey;
 pub mod hessian_fit;
 /// Per-epoch run history returned by `run_rs`.
 pub mod history;
-/// Unified information-theoretic descriptor-RL global optimization engine.
-pub mod info_rl;
 /// nng REQ/REP for [`crate::methods::minima_hopping::MinimumHistory`] observe / mark_accepted.
 #[cfg(feature = "history-nng")]
 pub mod history_nng;
@@ -164,6 +162,8 @@ pub mod hmc;
 /// *J. Chem. Theory Comput.* **2017**, *13* (1), 125-134.
 /// <https://doi.org/10.1021/acs.jctc.5b01216>
 pub mod hypersphere;
+/// Unified information-theoretic descriptor-RL global optimization engine.
+pub mod info_rl;
 /// Invert known wells so rgmin does not walk a Leave back into them.
 pub mod known_basin;
 /// Sketch-map embedding of a minima book: farthest-point landmarks, MDS

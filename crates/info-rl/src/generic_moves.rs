@@ -391,7 +391,8 @@ pub fn propose_generic_move(
                     continue;
                 }
                 let u = std_normal(rng);
-                let denom = libm::sqrt(0.5 * (std_normal(rng).powi(2) + std_normal(rng).powi(2)) + 0.25);
+                let denom =
+                    libm::sqrt(0.5 * (std_normal(rng).powi(2) + std_normal(rng).powi(2)) + 0.25);
                 let amp = (scale * (u / denom)).clamp(-0.85 * r0, 0.85 * r0);
                 let dir = random_unit_vec(rng);
                 for k in 0..3 {
@@ -420,10 +421,7 @@ pub fn propose_generic_move(
             // on 6M rigid-body ensembles, 40% of draws reorient 1..=3 high-outlier bodies
             // cleanly on SO(3) in place with gentle positional relaxation.
             let _ = center_positions(&mut prop, n_entities);
-            let max_o = outliers
-                .iter()
-                .copied()
-                .fold(f64::NEG_INFINITY, f64::max);
+            let max_o = outliers.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             let mut weights = Vec::with_capacity(n_entities);
             let mut sum_w = 0.0;
             for i in 0..n_entities {
@@ -569,7 +567,10 @@ pub fn propose_generic_move(
                     ];
                     let r_rel = mat3_vec(rot, rel);
                     for k in 0..3 {
-                        prop[3 * i + k] = pc[k] + r_rel[k] + shift_mag * shift_dir[k] + 0.08 * r0 * std_normal(rng);
+                        prop[3 * i + k] = pc[k]
+                            + r_rel[k]
+                            + shift_mag * shift_dir[k]
+                            + 0.08 * r0 * std_normal(rng);
                     }
                     if has_orientations && prop.len() >= 6 * n_entities {
                         let w0 = [
@@ -603,7 +604,9 @@ pub fn propose_generic_move(
                 // Fallback before archive has >= 2 basins: global collective twist.
                 let axis = random_unit_vec(rng);
                 for i in 0..n_entities {
-                    let dot = prop[3 * i] * axis[0] + prop[3 * i + 1] * axis[1] + prop[3 * i + 2] * axis[2];
+                    let dot = prop[3 * i] * axis[0]
+                        + prop[3 * i + 1] * axis[1]
+                        + prop[3 * i + 2] * axis[2];
                     let ang = 0.55 * (dot / rg.max(1e-6));
                     let rot = rodrigues_mat([axis[0] * ang, axis[1] * ang, axis[2] * ang]);
                     let p = mat3_vec(rot, [prop[3 * i], prop[3 * i + 1], prop[3 * i + 2]]);
@@ -684,7 +687,8 @@ pub fn propose_generic_move(
                 if side >= 0.0 {
                     let rp = mat3_vec(rot, p);
                     for k in 0..3 {
-                        prop[3 * i + k] = rp[k] + shift_mag * shift_dir[k] + 0.06 * r0 * std_normal(rng);
+                        prop[3 * i + k] =
+                            rp[k] + shift_mag * shift_dir[k] + 0.06 * r0 * std_normal(rng);
                     }
                     if has_orientations && prop.len() >= 6 * n_entities {
                         let w0 = [
@@ -725,37 +729,38 @@ fn cut_and_splice(
     let ra = random_so3(rng);
     let rb = random_so3(rng);
 
-    let rotate_cloud = |src: ArrayView1<f64>, rot: [[f64; 3]; 3]| -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
-        let mut com = [0.0; 3];
-        for i in 0..n {
-            com[0] += src[3 * i];
-            com[1] += src[3 * i + 1];
-            com[2] += src[3 * i + 2];
-        }
-        let inv = 1.0 / n as f64;
-        for k in 0..3 {
-            com[k] *= inv;
-        }
-        let mut pos = Vec::with_capacity(n);
-        let mut ori = Vec::with_capacity(if has_orientations { n } else { 0 });
-        for i in 0..n {
-            let p = [
-                src[3 * i] - com[0],
-                src[3 * i + 1] - com[1],
-                src[3 * i + 2] - com[2],
-            ];
-            pos.push(mat3_vec(rot, p));
-            if has_orientations && src.len() >= 6 * n {
-                let w = [
-                    src[3 * n + 3 * i],
-                    src[3 * n + 3 * i + 1],
-                    src[3 * n + 3 * i + 2],
-                ];
-                ori.push(compose_rotation_vec(rot, w));
+    let rotate_cloud =
+        |src: ArrayView1<f64>, rot: [[f64; 3]; 3]| -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
+            let mut com = [0.0; 3];
+            for i in 0..n {
+                com[0] += src[3 * i];
+                com[1] += src[3 * i + 1];
+                com[2] += src[3 * i + 2];
             }
-        }
-        (pos, ori)
-    };
+            let inv = 1.0 / n as f64;
+            for k in 0..3 {
+                com[k] *= inv;
+            }
+            let mut pos = Vec::with_capacity(n);
+            let mut ori = Vec::with_capacity(if has_orientations { n } else { 0 });
+            for i in 0..n {
+                let p = [
+                    src[3 * i] - com[0],
+                    src[3 * i + 1] - com[1],
+                    src[3 * i + 2] - com[2],
+                ];
+                pos.push(mat3_vec(rot, p));
+                if has_orientations && src.len() >= 6 * n {
+                    let w = [
+                        src[3 * n + 3 * i],
+                        src[3 * n + 3 * i + 1],
+                        src[3 * n + 3 * i + 2],
+                    ];
+                    ori.push(compose_rotation_vec(rot, w));
+                }
+            }
+            (pos, ori)
+        };
 
     let (pos_a, ori_a) = rotate_cloud(parent_a, ra);
     let (pos_b, ori_b) = rotate_cloud(parent_b, rb);

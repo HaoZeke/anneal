@@ -239,7 +239,8 @@ impl ArmPosterior {
         let d = self.dim;
         let pull = (1.0 - discount) * prior_prec;
         for i in 0..d {
-            self.nat_b[i] = discount * self.nat_b[i] + if i == 0 { pull * prior_mean0 } else { 0.0 };
+            self.nat_b[i] =
+                discount * self.nat_b[i] + if i == 0 { pull * prior_mean0 } else { 0.0 };
             for j in 0..d {
                 let diag = if i == j { pull } else { 0.0 };
                 self.prec[i * d + j] = discount * self.prec[i * d + j] + diag;
@@ -265,11 +266,16 @@ impl ArmPosterior {
         let prior_pull = (1.0 - discount) * prior_prec;
         for i in 0..d {
             self.nat_b[i] = discount * self.nat_b[i]
-                + if i == 0 { prior_pull * prior_mean0 } else { 0.0 }
+                + if i == 0 {
+                    prior_pull * prior_mean0
+                } else {
+                    0.0
+                }
                 + inv_obs * reward * z[i];
             for j in 0..d {
                 let diag = if i == j { prior_pull } else { 0.0 };
-                self.prec[i * d + j] = discount * self.prec[i * d + j] + diag + inv_obs * z[i] * z[j];
+                self.prec[i * d + j] =
+                    discount * self.prec[i * d + j] + diag + inv_obs * z[i] * z[j];
             }
         }
         self.refactor_from_precision();
@@ -358,7 +364,9 @@ impl CostIdsPolicy {
     /// Select an arm given context `z` and an availability mask `allowed`.
     pub fn select(&mut self, z: &[f64], allowed: &[bool], rng: &mut impl Rng) -> usize {
         let k = self.arms.len();
-        let active: Vec<usize> = (0..k).filter(|&i| allowed.get(i).copied().unwrap_or(true)).collect();
+        let active: Vec<usize> = (0..k)
+            .filter(|&i| allowed.get(i).copied().unwrap_or(true))
+            .collect();
         if active.is_empty() {
             return 0;
         }
@@ -433,7 +441,11 @@ impl CostIdsPolicy {
 
         let (i, j, p_i, psi) = solve_cids_distribution(&regrets, &costs, &gains);
         self.last_psi = psi;
-        let pick_local = if i == j || rng.random::<f64>() < p_i { i } else { j };
+        let pick_local = if i == j || rng.random::<f64>() < p_i {
+            i
+        } else {
+            j
+        };
         active[pick_local]
     }
 
@@ -529,7 +541,11 @@ mod tests {
             let mut total_reward = 0.0;
             let mut total_cost = 0usize;
             for step in 0..300 {
-                let ctx = if step % 2 == 0 { [1.0, 0.0] } else { [1.0, 1.0] };
+                let ctx = if step % 2 == 0 {
+                    [1.0, 0.0]
+                } else {
+                    [1.0, 1.0]
+                };
                 let a = pol.select(&ctx, &[true, true, true], &mut rng);
                 let (r_mean, cost) = if step % 2 == 0 {
                     match a {

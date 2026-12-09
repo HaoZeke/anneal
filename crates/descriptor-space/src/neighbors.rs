@@ -229,11 +229,8 @@ pub fn cutoff_pairs(
                                 continue;
                             }
                             let shift = lattice_shift(sa, sb, sc);
-                            let displacement = [
-                                raw[0] + shift[0],
-                                raw[1] + shift[1],
-                                raw[2] + shift[2],
-                            ];
+                            let displacement =
+                                [raw[0] + shift[0], raw[1] + shift[1], raw[2] + shift[2]];
                             let length2 = dot3(displacement, displacement);
                             if !(length2 < cutoff2) || length2 <= 1e-24 {
                                 continue;
@@ -290,11 +287,8 @@ pub fn cutoff_pairs(
                                 continue;
                             }
                             let shift = lattice_shift(sa, sb, sc);
-                            let displacement = [
-                                raw[0] + shift[0],
-                                raw[1] + shift[1],
-                                raw[2] + shift[2],
-                            ];
+                            let displacement =
+                                [raw[0] + shift[0], raw[1] + shift[1], raw[2] + shift[2]];
                             let length2 = dot3(displacement, displacement);
                             if length2 < cutoff2 && length2 > 1e-24 {
                                 consider(&mut chosen, length2, displacement);

@@ -98,8 +98,8 @@ fn all_public_version_metadata_matches_manifest() {
         "crates/gpr-surrogate",
         "crates/info-rl",
     ] {
-        let member_manifest_path =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("{member_dir}/Cargo.toml"));
+        let member_manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("{member_dir}/Cargo.toml"));
         if is_unpacked_crate() && !member_manifest_path.is_file() {
             use std::io::Write;
             let msg = format!(
