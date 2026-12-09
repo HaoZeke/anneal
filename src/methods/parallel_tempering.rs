@@ -10,11 +10,36 @@
 use rand::Rng;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
+use rayon::prelude::*;
 
 use crate::cool::Cooling;
 use crate::exchange::{Exchange, MetropolisExchange};
 use crate::history::{EpochLine, History, State};
 use crate::sampler::Sampler;
+
+fn advance_chain<S: Sampler<f64>>(
+    sampler: &S,
+    state: &mut State,
+    rng: &mut StdRng,
+    epoch: usize,
+    steps: usize,
+    record: bool,
+) -> (usize, usize, Vec<f64>) {
+    let mut accepted = 0usize;
+    let mut rejected = 0usize;
+    let mut trace = Vec::new();
+    for _ in 0..steps {
+        if sampler.step(state, epoch, rng) {
+            accepted += 1;
+        } else {
+            rejected += 1;
+        }
+        if record {
+            trace.push(state.cur.val);
+        }
+    }
+    (accepted, rejected, trace)
+}
 
 /// Per-temperature chain state for a PT run.
 #[derive(Clone, Debug)]
@@ -157,6 +182,12 @@ impl<S: Sampler<f64>, E: Exchange<f64>> ParallelTemperingSampler<S, E> {
     /// pair swaps every `swap_period` steps. The Cool inside the inner
     /// sampler is ignored at the chain temperature; the swap rule
     /// targets the Boltzmann distribution at each chain's fixed temp.
+    ///
+    /// Chains share the calling thread. One proposal finishes on every
+    /// chain before the next proposal starts, and the swap is drawn on
+    /// that same thread. The weak-scaling table does not time this
+    /// function with extra threads. It runs the same ladder in one
+    /// process per worker.
     pub fn run<C>(&self, _cooling: &C, n_epochs: usize, seed: u64) -> PtResult
     where
         C: Cooling<f64>,
@@ -249,6 +280,226 @@ impl<S: Sampler<f64>, E: Exchange<f64>> ParallelTemperingSampler<S, E> {
             swap_accepts,
             log_z_ratio_est,
             log_z_ratio_se,
+        }
+    }
+
+    /// Runs each chain for a full swap interval before the next chain.
+    ///
+    /// One worker stays on the calling thread. More than one worker runs
+    /// those intervals at the same time, then the calling thread draws the
+    /// swap. A Python or CUTEst objective holds the interpreter lock, so
+    /// this fan-out does not measure the ladder. The weak-scaling table
+    /// uses one process per worker instead. Each chain keeps the generator
+    /// seeded in [`Self::run`]. The caller stop flag is read between swaps.
+    pub fn run_threads<C>(
+        &self,
+        _cooling: &C,
+        n_epochs: usize,
+        seed: u64,
+        threads: usize,
+    ) -> PtResult
+    where
+        C: Cooling<f64>,
+    {
+        let m = self.temps.len();
+        let threads = threads.max(1);
+        let pool = if threads > 1 {
+            Some(
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .expect("rayon pool"),
+            )
+        } else {
+            None
+        };
+        let mut rngs: Vec<StdRng> = (0..m)
+            .map(|c| StdRng::seed_from_u64(seed.wrapping_add(c as u64)))
+            .collect();
+        let mut swap_rng = StdRng::seed_from_u64(seed.wrapping_add(m as u64 + 1));
+        let mut states: Vec<State> = rngs
+            .iter_mut()
+            .map(|rng| self.sampler.initial_state(rng))
+            .collect();
+        let mut chain_histories: Vec<History> = states
+            .iter()
+            .map(|s| History::with_capacity(n_epochs, s.best.clone()))
+            .collect();
+        let mut best_val = f64::INFINITY;
+        let mut best_pos = states[0].cur.pos.to_vec();
+        let mut swap_attempts = 0;
+        let mut swap_accepts = 0;
+        let mut hot_energies = Vec::with_capacity(n_epochs.saturating_mul(self.k_inner));
+
+        'epochs: for epoch in 0..n_epochs {
+            if crate::caller_stop::raised() {
+                break;
+            }
+            let mut accepted = vec![0usize; m];
+            let mut rejected = vec![0usize; m];
+            let period = self.swap_period.max(1);
+            let mut done = 0usize;
+            while done < self.k_inner {
+                if crate::caller_stop::raised() {
+                    break 'epochs;
+                }
+                let chunk = period.min(self.k_inner - done);
+                let hot = m.saturating_sub(1);
+                let stepped: Vec<(usize, usize, Vec<f64>)> = if let Some(pool) = pool.as_ref() {
+                    pool.install(|| {
+                        states
+                            .par_iter_mut()
+                            .zip(rngs.par_iter_mut())
+                            .enumerate()
+                            .map(|(c, (state, rng))| {
+                                advance_chain(&self.sampler, state, rng, epoch, chunk, c == hot)
+                            })
+                            .collect()
+                    })
+                } else {
+                    states
+                        .iter_mut()
+                        .zip(rngs.iter_mut())
+                        .enumerate()
+                        .map(|(c, (state, rng))| {
+                            advance_chain(&self.sampler, state, rng, epoch, chunk, c == hot)
+                        })
+                        .collect()
+                };
+                for (c, (took, missed, trace)) in stepped.into_iter().enumerate() {
+                    accepted[c] += took;
+                    rejected[c] += missed;
+                    if c == hot {
+                        hot_energies.extend(trace);
+                    }
+                    if states[c].best.val < best_val {
+                        best_val = states[c].best.val;
+                        best_pos = states[c].best.pos.to_vec();
+                    }
+                }
+                done += chunk;
+                if m >= 2 && done.is_multiple_of(period) {
+                    let i = swap_rng.random_range(0..m - 1);
+                    let alpha = self.exchange.swap_accept_prob(
+                        states[i].cur.val,
+                        self.temps[i],
+                        states[i + 1].cur.val,
+                        self.temps[i + 1],
+                    );
+                    swap_attempts += 1;
+                    let u: f64 = swap_rng.random();
+                    if u < alpha {
+                        states.swap(i, i + 1);
+                        swap_accepts += 1;
+                    }
+                }
+            }
+            for c in 0..m {
+                chain_histories[c].epochs.push(EpochLine {
+                    epoch,
+                    temp: self.temps[c],
+                    accepted: accepted[c],
+                    rejected: rejected[c],
+                    best_val: states[c].best.val,
+                });
+            }
+        }
+
+        for history in &mut chain_histories {
+            history.refresh_stationarity_flags();
+        }
+        let (log_z_ratio_est, log_z_ratio_se) = if self.exchange.satisfies_detailed_balance() {
+            estimate_log_z_ratio(&hot_energies, self.temps[0], self.temps[m - 1])
+        } else {
+            (f64::NAN, f64::NAN)
+        };
+
+        PtResult {
+            chain_histories,
+            best_pos,
+            best_val,
+            swap_attempts,
+            swap_accepts,
+            log_z_ratio_est,
+            log_z_ratio_se,
+        }
+    }
+}
+
+impl
+    ParallelTemperingSampler<
+        crate::variant::BoltzmannVariant<crate::potentials::PairPotential>,
+        crate::exchange::MetropolisExchange,
+    >
+{
+    /// Runs [`Self::run`] on `workers` processes.
+    ///
+    /// Worker 0 stays in this process. Each other worker is `worker_bin`
+    /// with the `pt-worker` argument, which enters [`process_worker`].
+    /// One worker stays on the calling thread and does not read `worker_bin`.
+    /// Chain `c` uses the generator seeded with `seed + c`. The swap
+    /// generator is seeded with `seed + chain count + 1`. With the caller
+    /// stop flag clear, the energies, positions, swap counts, and accept
+    /// counts match [`Self::run`].
+    pub fn run_processes<C>(
+        &self,
+        _cooling: &C,
+        n_epochs: usize,
+        seed: u64,
+        workers: usize,
+        worker_bin: Option<&std::path::Path>,
+    ) -> PtResult
+    where
+        C: Cooling<f64>,
+    {
+        super::pt_process::run(self, n_epochs, seed, workers, worker_bin)
+    }
+}
+
+/// Reads the `pt-worker` protocol on standard input.
+pub fn process_worker() {
+    super::pt_process::process_worker();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cool::LogCool;
+    use crate::potentials::PairPotential;
+    use crate::variant::boltzmann;
+
+    fn ladder(threads: usize) -> PtResult {
+        let potential = PairPotential::lennard_jones(4);
+        let sampler = boltzmann(potential, 0.8, 0.38).expect("variant");
+        let temps = geometric_ladder(0.05, 0.8, 4);
+        let tempering = ParallelTemperingSampler::new(sampler, temps, 6, 2);
+        let cooling = LogCool::new(0.8, 2.0);
+        tempering.run_threads(&cooling, 2, 11, threads)
+    }
+
+    #[test]
+    fn threaded_steps_match_the_serial_ladder() {
+        let serial = ladder(1);
+        let threaded = ladder(2);
+        assert_eq!(serial.best_val.to_bits(), threaded.best_val.to_bits());
+        assert_eq!(serial.best_pos, threaded.best_pos);
+        assert_eq!(serial.swap_attempts, threaded.swap_attempts);
+        assert_eq!(serial.swap_accepts, threaded.swap_accepts);
+        assert_eq!(serial.chain_histories.len(), threaded.chain_histories.len());
+        for (left, right) in serial
+            .chain_histories
+            .iter()
+            .zip(threaded.chain_histories.iter())
+        {
+            assert_eq!(left.epochs.len(), right.epochs.len());
+            for (epoch_left, epoch_right) in left.epochs.iter().zip(right.epochs.iter()) {
+                assert_eq!(epoch_left.accepted, epoch_right.accepted);
+                assert_eq!(epoch_left.rejected, epoch_right.rejected);
+                assert_eq!(
+                    epoch_left.best_val.to_bits(),
+                    epoch_right.best_val.to_bits()
+                );
+            }
         }
     }
 }
