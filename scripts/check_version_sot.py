@@ -133,7 +133,13 @@ def main() -> int:
         fail(errors, f"first Cargo.toml version line is {first_version}")
 
     lock = anneal_version.load_toml(ROOT / "Cargo.lock")
-    for crate in ("anneal-core", "anneal-python"):
+    for crate in (
+        "anneal-core",
+        "anneal-python",
+        "descriptor-space",
+        "gpr-surrogate",
+        "info-rl",
+    ):
         locked = [
             pkg.get("version")
             for pkg in lock.get("package", [])
@@ -142,13 +148,20 @@ def main() -> int:
         if locked != [version]:
             fail(errors, f"Cargo.lock {crate} version is {locked}")
 
-    member_path = ROOT / "crates" / "anneal-python" / "Cargo.toml"
-    member = member_path.read_text(encoding="utf-8")
-    if "version.workspace = true" not in member:
-        fail(errors, "crates/anneal-python/Cargo.toml does not inherit the workspace version")
-    if re.search(r'(?m)^version = "[0-9]+\.[0-9]+\.[0-9]+"', member):
-        fail(errors, "crates/anneal-python/Cargo.toml has its own version")
-    member_toml = anneal_version.load_toml(member_path)
+    for rel_member in (
+        "crates/anneal-python/Cargo.toml",
+        "crates/descriptor-space/Cargo.toml",
+        "crates/gpr-surrogate/Cargo.toml",
+        "crates/info-rl/Cargo.toml",
+    ):
+        member_path = ROOT / rel_member
+        member = member_path.read_text(encoding="utf-8")
+        if "version.workspace = true" not in member:
+            fail(errors, f"{rel_member} does not inherit the workspace version")
+        if re.search(r'(?m)^version = "[0-9]+\.[0-9]+\.[0-9]+"', member):
+            fail(errors, f"{rel_member} has its own version")
+
+    member_toml = anneal_version.load_toml(ROOT / "crates" / "anneal-python" / "Cargo.toml")
     core_dependency = member_toml["dependencies"]["anneal-core"]
     if core_dependency.get("version") != version:
         fail(
@@ -156,6 +169,21 @@ def main() -> int:
             "crates/anneal-python anneal-core dependency version is "
             f"{core_dependency.get('version')}",
         )
+
+    root_toml = anneal_version.load_toml(ROOT / "Cargo.toml")
+    for dep_name in ("descriptor-space", "gpr-surrogate", "info-rl"):
+        dep_ver = root_toml["dependencies"][dep_name].get("version")
+        if dep_ver != version:
+            fail(errors, f"Cargo.toml {dep_name} dependency version is {dep_ver}")
+
+    info_rl_toml = anneal_version.load_toml(ROOT / "crates" / "info-rl" / "Cargo.toml")
+    for dep_name in ("descriptor-space", "gpr-surrogate"):
+        dep_ver = info_rl_toml["dependencies"][dep_name].get("version")
+        if dep_ver != version:
+            fail(
+                errors,
+                f"crates/info-rl/Cargo.toml {dep_name} dependency version is {dep_ver}",
+            )
     handwritten = [
         line
         for line in cargo_text.splitlines()

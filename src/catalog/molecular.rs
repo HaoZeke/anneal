@@ -1,7 +1,7 @@
 //! GFN2-xTB water-cluster catalog identity.
 //!
 //! The catalog uses the same fixed-dimensional multiscale invariant schema as
-//! clusters and surfaces through [`descriptor_space`]. The GFN2 engine,
+//! clusters and surfaces through [`descriptor_space()`]. The GFN2 engine,
 //! atomic species, flexible Cartesian degrees of freedom, and coordinate
 //! dimension remain in the system signature, so sharing a descriptor schema
 //! never merges PES state. Water groups remain proposal metadata and do not

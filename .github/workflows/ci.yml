@@ -87,11 +87,11 @@ jobs:
       # needs an earlier setup step runs only when that setup succeeded.
       # `!cancelled()` lets a cancelled, superseded run still stop.
       - name: cargo fmt
-        run: cargo fmt -- --check
+        run: cargo fmt -p anneal-core -p descriptor-space -p gpr-surrogate -p info-rl -p anneal-python -- --check
 
       - name: cargo clippy (default features)
         if: ${{ !cancelled() }}
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --exclude anneal-python --all-targets -- -D warnings
 
       # The rgpot-ex examples load rgpot through libloading. They need no
       # native dependency, so they are linted here on their own.
@@ -106,14 +106,16 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo clippy --all-targets --features rgsaddle -- -D warnings
 
-      # `cargo package` writes anneal-core-${version}.crate and verifies
-      # it. The next step extracts that crate, drops the development
-      # cargo config and the lockfile, and checks the default features
-      # plus `rgsaddle,python` against crates.io.
+      # `cargo package --workspace --exclude anneal-python` writes and verifies
+      # every publishable workspace crate in dependency order. The next step
+      # extracts them, drops the development cargo config and the lockfile,
+      # patches sibling workspace crates from their extracted `.crate`
+      # archives, and checks anneal-core's default features plus
+      # `rgsaddle,python` against crates.io.
       - name: Package the crate
         id: package
         if: ${{ !cancelled() }}
-        run: cargo package
+        run: cargo package --workspace --exclude anneal-python
 
       - name: Check packaged default features against crates.io
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
@@ -125,11 +127,23 @@ jobs:
           crate="${target}/package/anneal-core-${version}.crate"
           test -f "$crate"
           work=$(mktemp -d)
+          for sibling in descriptor-space gpr-surrogate info-rl; do
+            sib_crate="${target}/package/${sibling}-${version}.crate"
+            test -f "$sib_crate"
+            tar -xzf "$sib_crate" -C "$work"
+          done
           tar -xzf "$crate" -C "$work"
-          pkg=$(find "$work" -mindepth 1 -maxdepth 1 -type d)
+          pkg="${work}/anneal-core-${version}"
           test -d "$pkg"
           rm -rf "$pkg/.cargo"
           rm -f "$pkg/Cargo.lock"
+          mkdir -p "$pkg/.cargo"
+          cat > "$pkg/.cargo/config.toml" <<EOF
+          [patch.crates-io]
+          descriptor-space = { path = "${work}/descriptor-space-${version}" }
+          gpr-surrogate = { path = "${work}/gpr-surrogate-${version}" }
+          info-rl = { path = "${work}/info-rl-${version}" }
+          EOF
           (
             cd "$pkg"
             cargo generate-lockfile
@@ -528,7 +542,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' }}
 
       - name: cargo test
-        run: cargo test
+        run: cargo test --workspace --exclude anneal-python
 
   # pip builds the release sdist from its own files only. Installing it in a
   # fresh virtualenv catches a path the sdist leaves out. pytest runs from

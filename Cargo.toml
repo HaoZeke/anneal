@@ -108,9 +108,16 @@ python-host = ["python"]
 rgpot-ex = []
 
 [dependencies]
+# [[[cog
+# v = anneal_version.package_version()
+# cog.outl('descriptor-space = { version = "%s", path = "crates/descriptor-space" }' % v)
+# cog.outl('gpr-surrogate    = { version = "%s", path = "crates/gpr-surrogate" }' % v)
+# cog.outl('info-rl          = { version = "%s", path = "crates/info-rl" }' % v)
+# ]]]
 descriptor-space = { version = "0.12.0", path = "crates/descriptor-space" }
 gpr-surrogate    = { version = "0.12.0", path = "crates/gpr-surrogate" }
 info-rl          = { version = "0.12.0", path = "crates/info-rl" }
+# [[[end]]]
 petgraph = { version = "0.8", optional = true }
 nauty-pet = { version = "0.14", optional = true }
 

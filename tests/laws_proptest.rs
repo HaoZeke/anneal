@@ -47,8 +47,12 @@ proptest! {
     fn l1_continuous_r_n_contains_is_dim_check(dim in 1usize..=8, seed in any::<u64>()) {
         let n = ContinuousR_n::new(dim);
         let mut rng = StdRng::seed_from_u64(seed);
-        let i = Array1::from_iter((0..dim).map(|_| (rng.random::<f64>() - 0.5) * 10.0));
-        let j = Array1::from_iter((0..dim).map(|_| (rng.random::<f64>() - 0.5) * 10.0));
+        let i = Array1::from_iter(
+            (0..dim).map(|_| (rand::Rng::random::<f64>(&mut rng) - 0.5) * 10.0),
+        );
+        let j = Array1::from_iter(
+            (0..dim).map(|_| (rand::Rng::random::<f64>(&mut rng) - 0.5) * 10.0),
+        );
         prop_assert!(<ContinuousR_n as Neighborhood<f64>>::contains(&n, i.view(), j.view()));
     }
 }

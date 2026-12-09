@@ -2,7 +2,7 @@
 //!
 //! Re-exports the standalone [`::info_rl`] primitives (`gibbs_kl`, `cids`,
 //! `renyi_bias`, `voi_screen`, `descriptor`, `generic_moves`) alongside the
-//! `anneal-core` basin-hopping driver [`engine`].
+//! `anneal-core` basin-hopping driver [`crate::info_rl::engine`].
 
 pub use ::info_rl::{cids, descriptor, generic_moves, gibbs_kl, renyi_bias, voi_screen};
 pub mod engine;

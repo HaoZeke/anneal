@@ -246,33 +246,39 @@ fn packaged_crate_is_under_ten_mebibytes() {
     let target = tempfile::tempdir().expect("create temp target dir");
     let output = Command::new(cargo_bin())
         .arg("package")
+        .arg("--workspace")
+        .arg("--exclude")
+        .arg("anneal-python")
         .arg("--allow-dirty")
         .arg("--no-verify")
         .env("CARGO_TARGET_DIR", target.path())
         .current_dir(manifest_dir())
         .output()
-        .expect("cargo package --no-verify");
+        .expect("cargo package --workspace --no-verify");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "cargo package --no-verify failed:\n{stderr}"
+        "cargo package --workspace --no-verify failed:\n{stderr}"
     );
-    assert_no_omitted_target_warnings("cargo package --no-verify", &stderr);
+    assert_no_omitted_target_warnings("cargo package --workspace --no-verify", &stderr);
 
-    let crate_name = format!(
-        "{}-{}.crate",
+    for pkg_name in [
+        "descriptor-space",
+        "gpr-surrogate",
+        "info-rl",
         env!("CARGO_PKG_NAME"),
-        env!("CARGO_PKG_VERSION")
-    );
-    let crate_path = target.path().join("package").join(crate_name);
-    let size = fs::metadata(&crate_path)
-        .unwrap_or_else(|err| panic!("missing {}: {err}", crate_path.display()))
-        .len();
-    assert!(
-        size <= 10 * 1024 * 1024,
-        "crate is {size} bytes, above 10 MiB: {}",
-        crate_path.display()
-    );
+    ] {
+        let crate_name = format!("{pkg_name}-{}.crate", env!("CARGO_PKG_VERSION"));
+        let crate_path = target.path().join("package").join(crate_name);
+        let size = fs::metadata(&crate_path)
+            .unwrap_or_else(|err| panic!("missing {}: {err}", crate_path.display()))
+            .len();
+        assert!(
+            size <= 10 * 1024 * 1024,
+            "crate is {size} bytes, above 10 MiB: {}",
+            crate_path.display()
+        );
+    }
 }
 
 #[test]
@@ -287,19 +293,24 @@ fn cargo_package_with_verification_succeeds() {
     let target = tempfile::tempdir().expect("create temp target dir");
     let output = Command::new(cargo_bin())
         .arg("package")
+        .arg("--workspace")
+        .arg("--exclude")
+        .arg("anneal-python")
         .arg("--allow-dirty")
         .env("CARGO_TARGET_DIR", target.path())
         .env("CARGO_PROFILE_TEST_DEBUG", "line-tables-only")
         .env("CARGO_INCREMENTAL", "0")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
+        .env("RUSTC_WRAPPER", "")
         .current_dir(manifest_dir())
         .output()
-        .expect("cargo package");
+        .expect("cargo package --workspace");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "cargo package (with verification) failed:\n{stderr}"
+        "cargo package --workspace (with verification) failed:\n{stderr}"
     );
-    assert_no_omitted_target_warnings("cargo package", &stderr);
+    assert_no_omitted_target_warnings("cargo package --workspace", &stderr);
 }
 
 #[test]
@@ -314,27 +325,50 @@ fn extracted_crate_runs_its_test_suite() {
     let package_target = tempfile::tempdir().expect("create temp package target dir");
     let pkg_output = Command::new(cargo_bin())
         .arg("package")
+        .arg("--workspace")
+        .arg("--exclude")
+        .arg("anneal-python")
         .arg("--allow-dirty")
         .arg("--no-verify")
         .env("CARGO_TARGET_DIR", package_target.path())
         .current_dir(manifest_dir())
         .output()
-        .expect("cargo package --no-verify");
+        .expect("cargo package --workspace --no-verify");
     let pkg_stderr = String::from_utf8_lossy(&pkg_output.stderr);
     assert!(
         pkg_output.status.success(),
-        "cargo package --no-verify failed:\n{pkg_stderr}"
+        "cargo package --workspace --no-verify failed:\n{pkg_stderr}"
     );
-    assert_no_omitted_target_warnings("cargo package --no-verify", &pkg_stderr);
+    assert_no_omitted_target_warnings("cargo package --workspace --no-verify", &pkg_stderr);
 
-    let stem = format!("{}-{}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+    let version = env!("CARGO_PKG_VERSION");
+    let extract_dir = tempfile::tempdir().expect("create temp extract dir");
+    for sibling in ["descriptor-space", "gpr-surrogate", "info-rl"] {
+        let sib_crate = package_target
+            .path()
+            .join("package")
+            .join(format!("{sibling}-{version}.crate"));
+        assert!(sib_crate.is_file(), "missing {}", sib_crate.display());
+        let tar_status = Command::new("tar")
+            .arg("-xzf")
+            .arg(&sib_crate)
+            .arg("-C")
+            .arg(extract_dir.path())
+            .status()
+            .expect("tar -xzf sibling .crate");
+        assert!(
+            tar_status.success(),
+            "tar failed to extract {sibling} .crate"
+        );
+    }
+
+    let stem = format!("{}-{version}", env!("CARGO_PKG_NAME"));
     let crate_path = package_target
         .path()
         .join("package")
         .join(format!("{stem}.crate"));
     assert!(crate_path.is_file(), "missing {}", crate_path.display());
 
-    let extract_dir = tempfile::tempdir().expect("create temp extract dir");
     let tar_status = Command::new("tar")
         .arg("-xzf")
         .arg(&crate_path)
@@ -350,9 +384,38 @@ fn extracted_crate_runs_its_test_suite() {
         "extracted .crate omitted tests/package_contract.rs"
     );
     let _ = fs::remove_dir_all(unpacked.join(".cargo"));
+    let _ = fs::remove_file(unpacked.join("Cargo.lock"));
+    fs::create_dir_all(unpacked.join(".cargo")).expect("create unpacked .cargo dir");
+    let patch_config = format!(
+        "[patch.crates-io]\n\
+         descriptor-space = {{ path = {:?} }}\n\
+         gpr-surrogate = {{ path = {:?} }}\n\
+         info-rl = {{ path = {:?} }}\n",
+        extract_dir
+            .path()
+            .join(format!("descriptor-space-{version}")),
+        extract_dir.path().join(format!("gpr-surrogate-{version}")),
+        extract_dir.path().join(format!("info-rl-{version}")),
+    );
+    fs::write(unpacked.join(".cargo/config.toml"), patch_config)
+        .expect("write unpacked patch config");
 
     let child_tmp = tempfile::tempdir().expect("create temp child tmpdir");
     let test_target = tempfile::tempdir().expect("create temp unpacked target dir");
+    let lock_output = Command::new(cargo_bin())
+        .arg("generate-lockfile")
+        .env("CARGO_TARGET_DIR", test_target.path())
+        .env("TMPDIR", child_tmp.path())
+        .current_dir(&unpacked)
+        .output()
+        .expect("cargo generate-lockfile in extracted .crate");
+    assert!(
+        lock_output.status.success(),
+        "extracted .crate failed `cargo generate-lockfile`:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&lock_output.stdout),
+        String::from_utf8_lossy(&lock_output.stderr)
+    );
+
     let check_output = Command::new(cargo_bin())
         .arg("check")
         .arg("--locked")
@@ -360,6 +423,8 @@ fn extracted_crate_runs_its_test_suite() {
         .env("CARGO_TARGET_DIR", test_target.path())
         .env("CARGO_PROFILE_TEST_DEBUG", "line-tables-only")
         .env("CARGO_INCREMENTAL", "0")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
+        .env("RUSTC_WRAPPER", "")
         .env("TMPDIR", child_tmp.path())
         .current_dir(&unpacked)
         .output()
@@ -379,6 +444,8 @@ fn extracted_crate_runs_its_test_suite() {
         .env("CARGO_TARGET_DIR", test_target.path())
         .env("CARGO_PROFILE_TEST_DEBUG", "line-tables-only")
         .env("CARGO_INCREMENTAL", "0")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
+        .env("RUSTC_WRAPPER", "")
         .current_dir(&unpacked)
         .output()
         .expect("cargo test --locked --lib potentials:: in extracted .crate");
@@ -419,6 +486,8 @@ fn extracted_crate_runs_its_test_suite() {
         .env("CARGO_TARGET_DIR", test_target.path())
         .env("CARGO_PROFILE_TEST_DEBUG", "line-tables-only")
         .env("CARGO_INCREMENTAL", "0")
+        .env("CARGO_BUILD_RUSTC_WRAPPER", "")
+        .env("RUSTC_WRAPPER", "")
         .env("TMPDIR", child_tmp.path())
         .current_dir(&unpacked)
         .output()

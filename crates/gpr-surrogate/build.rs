@@ -27,6 +27,10 @@ fn main() {
         }
         println!("cargo:rustc-link-search=native={dir}");
         println!("cargo:rustc-link-lib=dylib=gpr_optim");
+        // Note: Cargo applies `cargo:rustc-link-arg` only to this crate's own
+        // test/bin targets; downstream crates linking `gpr-surrogate` with the
+        // `gpr` feature emit their own rpath (as `anneal-core`'s build.rs does)
+        // or set LD_LIBRARY_PATH / DYLD_LIBRARY_PATH at runtime.
         println!("cargo:rustc-link-arg=-Wl,-rpath,{dir}");
         println!("cargo:rerun-if-env-changed=GPR_OPTIM_LIB_DIR");
     }

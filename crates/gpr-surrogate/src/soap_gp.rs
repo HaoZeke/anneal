@@ -1,19 +1,19 @@
 //! Gradient-enhanced Gaussian process over structures, with a SOAP kernel.
 //!
-//! # Why this and not `crate::gpr`
+//! # Why this and not the `gpr` C-API wrapper
 //!
 //! `gpr_optim` carries a gradient-enhanced process already, and binding it was
 //! the right first move: reusing a maintained implementation beats writing one.
 //! Two measurements taken through that binding say it cannot serve as an
-//! acquisition surface at this cluster size, and both are recorded in
-//! `crate::gpr`'s module docs.
+//! acquisition surface at this cluster size, and both are recorded in the
+//! optional `gpr` module docs (enabled via the `gpr` crate feature).
 //!
 //! Its kernel compares pair `(i, j)` of one structure with pair `(i, j)` of
 //! another, so it is not invariant to relabeling the points. On 13 points a
 //! relabeling that changes nothing physical moved the posterior mean by 218
 //! standard deviations and raised the reported standard deviation from 1.42e-4
-//! to 9.74e-1. That is fixable, by canonicalising with
-//! `crate::shape::CanonicalOrder`, at 2.4 ms per structure.
+//! to 9.74e-1. That is fixable, by canonicalising coordinates with
+//! `anneal_core::shape::CanonicalOrder`, at 2.4 ms per structure.
 //!
 //! The cost is not fixable through that C API. At 38 points with 20
 //! observations a prediction takes 3116 ms, of which 3.46 ms is the posterior
@@ -31,8 +31,8 @@
 //!
 //! `k(A, B) = sigma^2 (pA . pB)^zeta` on normalised structure descriptors. With
 //! `aA` the descriptor-space image of a coordinate direction on `A`, that is
-//! `aA = JA u` for `JA` the Jacobian `crate::morphology::SoapFeatures`
-//! returns:
+//! `aA = JA u` for `JA` the descriptor Jacobian (for example from
+//! `anneal_core::morphology::SoapFeatures`):
 //!
 //! ```text
 //! dk/duB      = sigma^2 zeta d^(zeta-1) (pA . aB)
@@ -194,8 +194,8 @@ impl SoapGp {
     /// with the descriptor Jacobian.
     ///
     /// `p` is the normalised descriptor of length `D`; `jacobian` is
-    /// `(D, 3N)` row-major; `gradient` is length `3N`. Both come from
-    /// `crate::morphology::SoapFeatures::describe`.
+    /// `(D, 3N)` row-major; `gradient` is length `3N` (for example from
+    /// `anneal_core::morphology::SoapFeatures::describe`).
     pub fn observe(
         &mut self,
         p: &[f64],
@@ -383,8 +383,8 @@ impl SoapGp {
 
     /// Lower confidence bound as a score to be maximised, `-(mean - kappa sd)`.
     ///
-    /// kappa = 2 is what GOFEE and BEACON both use; see
-    /// `crate::gpr::Acquisition` for the sweep behind it.
+    /// kappa = 2 is what GOFEE and BEACON both use; see the optional `gpr`
+    /// module's `Acquisition` docs for the sweep behind it.
     pub fn lower_confidence_bound(&mut self, p: &[f64], kappa: f64) -> f64 {
         let (mean, sd) = self.predict(p);
         -(mean - kappa * sd)

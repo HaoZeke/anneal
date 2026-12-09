@@ -231,34 +231,41 @@ fn crate_publication_keeps_cargo_verification_enabled() {
 }
 
 #[test]
-fn crate_publication_publishes_anneal_core_alone_at_the_canonical_version() {
+fn crate_publication_publishes_workspace_crates_in_topological_order() {
     let workflow = release();
     let publish = job(&workflow, "publish-crate");
     let (_, upload) = step(publish, "cargo publish");
     let lines = script(upload);
 
-    // One cargo publish in the job, and it is the last command of the step,
-    // so nothing before it can stand in for it or add a second package.
+    // One cargo publish command in the job, driven by a topological loop over
+    // the four publishable workspace crates.
     let publishes: Vec<_> = steps(publish)
         .iter()
         .filter(|step| step["run"].is_string())
         .flat_map(script)
         .filter(|line| line.contains("cargo publish"))
         .collect();
-    assert_eq!(publishes, ["cargo publish --locked -p anneal-core"]);
-    assert_eq!(lines.last().copied(), publishes.first().copied());
+    assert_eq!(publishes, [r#"cargo publish --locked -p "${crate}""#]);
+    assert!(
+        lines.contains(&"for crate in descriptor-space gpr-surrogate info-rl anneal-core; do"),
+        "publish loop must follow topological order: {lines:?}"
+    );
 
-    // The probe asks crates.io for the same crate it then publishes.
+    // The probe asks crates.io for each crate before publishing it.
     let probe = lines
         .iter()
         .position(|line| line.contains("curl"))
         .expect("crates.io probe");
+    let publish_idx = lines
+        .iter()
+        .position(|line| line.contains("cargo publish"))
+        .expect("cargo publish line");
     assert!(
-        lines[probe].contains("https://crates.io/api/v1/crates/anneal-core/${ver}"),
+        lines[probe].contains("https://crates.io/api/v1/crates/${crate}/${ver}"),
         "{}",
         lines[probe]
     );
-    assert!(probe < lines.len() - 1, "probe runs before the publish");
+    assert!(probe < publish_idx, "probe runs before the publish");
 
     // The version both use is what the repository says, not what the text
     // of the command looks like.
@@ -373,7 +380,11 @@ fn crate_publication_has_a_registry_fallback_for_git_dependencies() {
     assert!(!workflow.contains("anneal-core-*.crate"));
     assert!(!workflow.contains("tail -1"));
     assert!(!workflow.contains("cargo publish --dry-run --no-verify"));
-    assert!(workflow.contains("cargo clippy --all-targets -- -D warnings"));
+    assert!(
+        workflow.contains(
+            "cargo clippy --workspace --exclude anneal-python --all-targets -- -D warnings"
+        )
+    );
     assert!(workflow.contains("cargo clippy --all-targets --features rgpot-ex -- -D warnings"));
     assert!(workflow.contains("cargo clippy --all-targets --all-features -- -D warnings"));
     assert!(workflow.contains("rm -rf \"$pkg/.cargo\""));
@@ -732,7 +743,10 @@ fn ci_runs_default_everywhere_and_gates_macos_python() {
     );
     assert_eq!(default["runs-on"].as_str(), Some("${{ matrix.os }}"));
     let (_, default_test) = step(default, "cargo test");
-    assert_eq!(script(default_test), ["cargo test"]);
+    assert_eq!(
+        script(default_test),
+        ["cargo test --workspace --exclude anneal-python"]
+    );
     assert_binding(default_test);
 
     assert_eq!(needs(features), BTreeSet::from(["changes"]));
@@ -903,7 +917,12 @@ fn ci_lint_reports_every_check_after_a_red_fmt() {
     let lint = job(&workflow, "lint");
     let (fmt_at, fmt) = step(lint, "cargo fmt");
 
-    assert_eq!(script(fmt), ["cargo fmt -- --check"]);
+    assert_eq!(
+        script(fmt),
+        [
+            "cargo fmt -p anneal-core -p descriptor-space -p gpr-surrogate -p info-rl -p anneal-python -- --check"
+        ]
+    );
     assert_binding(fmt);
     assert_blocking(&workflow, "lint");
     for later in &steps(lint)[fmt_at + 1..] {
@@ -917,7 +936,7 @@ fn ci_lint_reports_every_check_after_a_red_fmt() {
     for (name, command) in [
         (
             "cargo clippy (default features)",
-            "cargo clippy --all-targets -- -D warnings",
+            "cargo clippy --workspace --exclude anneal-python --all-targets -- -D warnings",
         ),
         (
             "cargo clippy (rgpot-ex)",
@@ -962,7 +981,10 @@ fn ci_packages_the_crate_and_checks_it_against_crates_io() {
     let (check_at, check) = step(lint, "Check packaged default features against crates.io");
 
     assert_eq!(package["id"].as_str(), Some("package"));
-    assert_eq!(script(package), ["cargo package"]);
+    assert_eq!(
+        script(package),
+        ["cargo package --workspace --exclude anneal-python"]
+    );
     assert_runs_after_failures(package);
     assert!(package_at < check_at);
     assert_eq!(

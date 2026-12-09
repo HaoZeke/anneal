@@ -24,5 +24,11 @@ gpr = ["dep:gpr-surrogate", "gpr-surrogate/gpr"]
 ndarray = "0.17"
 rand = "0.9"
 libm = { version = "0.2.16", default-features = false }
+# [[[cog
+# v = anneal_version.package_version()
+# cog.outl('descriptor-space = { version = "%s", path = "../descriptor-space", optional = true }' % v)
+# cog.outl('gpr-surrogate = { version = "%s", path = "../gpr-surrogate", optional = true }' % v)
+# ]]]
 descriptor-space = { version = "0.12.0", path = "../descriptor-space", optional = true }
 gpr-surrogate = { version = "0.12.0", path = "../gpr-surrogate", optional = true }
+# [[[end]]]
