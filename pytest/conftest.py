@@ -16,6 +16,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
+# Manuscript scripts find this checkout through ANNEAL_REPO_ROOT, whichever
+# test file loads them first.
+os.environ.setdefault("ANNEAL_REPO_ROOT", str(ROOT))
 TOKENS = ("paper/jctc", "audit_mod", "RGPOT_REVISION")
 
 
