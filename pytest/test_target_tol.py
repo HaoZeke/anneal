@@ -22,10 +22,16 @@ if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
 import target_tol as py_target_tol  # noqa: E402
+from conftest import manuscript_tree  # noqa: E402
 
 
 def _load_module(name: str, rel_path: str):
-    path = ROOT / rel_path
+    prefix = "paper/jctc/"
+    if rel_path.startswith(prefix):
+        # conftest skips the callers when there is no manuscript tree.
+        path = manuscript_tree() / rel_path[len(prefix):]
+    else:
+        path = ROOT / rel_path
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
