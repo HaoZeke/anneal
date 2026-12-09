@@ -138,25 +138,26 @@ pub struct InfoRlOutcome {
 impl InfoRlOutcome {
     /// Convert into [`Outcome`] for seamless drop-in compatibility with existing harnesses.
     pub fn into_cluster_outcome(self) -> Outcome {
-        let mut out = Outcome::default();
-        out.best = self.best_energy;
-        out.best_state = Some(self.best_state);
-        out.final_state = Some(self.final_state);
-        out.final_energy = self.final_energy;
-        out.hops = self.hops;
-        out.accepted = self.accepted;
-        out.basins = self.basins;
-        out.visit_counts = self.visit_counts;
-        out.screened_out = self.screened_out;
-        out.returned = self.early_returns;
-        out.jumps = self.jumps;
-        out.charged = self.charged;
-        out.arms = self
-            .arm_stats
-            .into_iter()
-            .map(|(name, draws, accepts, best, _)| (name, draws, accepts, best))
-            .collect();
-        out
+        Outcome {
+            best: self.best_energy,
+            best_state: Some(self.best_state),
+            final_state: Some(self.final_state),
+            final_energy: self.final_energy,
+            hops: self.hops,
+            accepted: self.accepted,
+            basins: self.basins,
+            visit_counts: self.visit_counts,
+            screened_out: self.screened_out,
+            returned: self.early_returns,
+            jumps: self.jumps,
+            charged: self.charged,
+            arms: self
+                .arm_stats
+                .into_iter()
+                .map(|(name, draws, accepts, best, _)| (name, draws, accepts, best))
+                .collect(),
+            ..Default::default()
+        }
     }
 }
 
@@ -375,9 +376,9 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
     );
     if !cur_e.is_finite() {
         cur_x = start.to_owned();
-        if let Some((e, _)) =
-            ledger.with_charge_name(ChargeName::Closure, |led| charged_eval(objective, led, cur_x.view()))
-        {
+        if let Some((e, _)) = ledger.with_charge_name(ChargeName::Closure, |led| {
+            charged_eval(objective, led, cur_x.view())
+        }) {
             cur_e = e;
         }
     }
@@ -457,7 +458,8 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
         // Stagnation escape jump: jump to a diverse elite basin in the archive when deeply stalled.
         if stag_hops >= cfg.stall_jump_hops
             && archive.len() >= 3
-            && let Some((idx, seed_basin)) = archive.select_escape_seed(&cur_desc.phi, t_star, &mut rng)
+            && let Some((idx, seed_basin)) =
+                archive.select_escape_seed(&cur_desc.phi, t_star, &mut rng)
         {
             cur_x = seed_basin.state.clone();
             cur_e = seed_basin.energy;
@@ -500,9 +502,8 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
         #[cfg_attr(not(feature = "gpr"), allow(unused_variables))]
         let (mut proposal, trial_phi): (Array1<f64>, Option<Vec<f64>>) = {
             #[cfg(feature = "gpr")]
-            let use_multi = cfg.use_gpr_surrogate
-                && archive.gpr_trial_trained()
-                && rng.random::<f64>() >= 0.20;
+            let use_multi =
+                cfg.use_gpr_surrogate && archive.gpr_trial_trained() && rng.random::<f64>() >= 0.20;
             #[cfg(not(feature = "gpr"))]
             let use_multi = false;
 
@@ -614,18 +615,28 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
         }
 
         // Phase 1: Partial screening quench (`screen_steps` L-BFGS steps).
-        let (e_part, x_part, screen_evals, e0, e_mid, de_tot_raw, de_late_raw, g0_norm, gk_norm, part_conv) =
-            lbfgs_quench(
-                objective,
-                ledger,
-                proposal.view(),
-                cfg.screen_steps,
-                cfg.record_gradient,
-                Some(t_star),
-                cur_desc.r0,
-                ChargeName::Screen,
-                None,
-            );
+        let (
+            e_part,
+            x_part,
+            screen_evals,
+            e0,
+            e_mid,
+            de_tot_raw,
+            de_late_raw,
+            g0_norm,
+            gk_norm,
+            part_conv,
+        ) = lbfgs_quench(
+            objective,
+            ledger,
+            proposal.view(),
+            cfg.screen_steps,
+            cfg.record_gradient,
+            Some(t_star),
+            cur_desc.r0,
+            ChargeName::Screen,
+            None,
+        );
 
         let abort_cost_floor = (cids.median_cost().round() as usize).max(1);
         if !e_part.is_finite() {
@@ -705,10 +716,7 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
                 let mu_fused = (w_voi * decision.pred_mean + w_gp * gp_mu) / (w_voi + w_gp);
                 let sd_fused = libm::sqrt(1.0 / (w_voi + w_gp));
                 let evqc_fused = crate::info_rl::voi_screen::evqc_student_t(
-                    mu_fused,
-                    sd_fused,
-                    tau_energy,
-                    12.0,
+                    mu_fused, sd_fused, tau_energy, 12.0,
                 ) / t_star.max(1e-300);
                 let thresh = voi.cost_threshold();
                 if !decision.continue_quench && evqc_fused > 1.25 * thresh {
@@ -824,7 +832,7 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
             }
             VisitKind::Novel(i) => {
                 visits.2 += 1;
-                revisit_ema = 0.88 * revisit_ema;
+                revisit_ema *= 0.88;
                 Some(i)
             }
         };
@@ -869,8 +877,7 @@ pub fn run_info_rl<O: DifferentiableObjective<f64> + ?Sized>(
                         let drop_cur = ((cur_e - e_final) / t_star.max(1e-300)).max(0.0);
                         let step_nov =
                             (1.0 - archive.kernel(&fin_desc.phi, &cur_desc.phi)).clamp(0.0, 1.0);
-                        let info_bonus =
-                            (0.55 * nov + 0.45 * libm::tanh(mi_gain)).clamp(0.0, 1.0);
+                        let info_bonus = (0.55 * nov + 0.45 * libm::tanh(mi_gain)).clamp(0.0, 1.0);
                         let downhill = if drop_cur > 0.0 {
                             0.65 * libm::tanh(drop_cur)
                         } else {
@@ -1101,15 +1108,24 @@ mod tests {
             let mut led_s = Ledger::new(4_000);
             let out_s = run_info_rl(&scaled, &cfg_s, &mut led_s, start.view(), 31);
             assert_eq!(out_s.hops, out0.hops, "hops diverged at alpha={alpha}");
-            assert_eq!(out_s.basins, out0.basins, "basins diverged at alpha={alpha}");
-            assert_eq!(out_s.charged, out0.charged, "charged diverged at alpha={alpha}");
+            assert_eq!(
+                out_s.basins, out0.basins,
+                "basins diverged at alpha={alpha}"
+            );
+            assert_eq!(
+                out_s.charged, out0.charged,
+                "charged diverged at alpha={alpha}"
+            );
             assert_eq!(
                 out_s.screened_out, out0.screened_out,
                 "screened_out diverged at alpha={alpha}"
             );
             let rel = ((out_s.best_energy / alpha) - out0.best_energy).abs()
                 / out0.best_energy.abs().max(1.0);
-            assert!(rel < 1e-12, "best_energy diverged at alpha={alpha}: rel={rel:.3e}");
+            assert!(
+                rel < 1e-12,
+                "best_energy diverged at alpha={alpha}: rel={rel:.3e}"
+            );
         }
     }
 }

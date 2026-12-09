@@ -99,11 +99,7 @@ pub fn student_t_cdf(z: f64, nu: f64) -> f64 {
     }
     let x = nu / (nu + z * z);
     let ib = betai(0.5 * nu, 0.5, x);
-    if z > 0.0 {
-        1.0 - 0.5 * ib
-    } else {
-        0.5 * ib
-    }
+    if z > 0.0 { 1.0 - 0.5 * ib } else { 0.5 * ib }
 }
 
 /// Exact Student-t Expected Value of Quench Continuation `E[(tau - Y)_+]` where
@@ -119,8 +115,8 @@ pub fn evqc_student_t(mu: f64, s: f64, tau: f64, nu: f64) -> f64 {
         return (tau - mu).max(0.0);
     }
     let z = (tau - mu) / s;
-    let val = (tau - mu) * student_t_cdf(z, nu)
-        + s * ((nu + z * z) / (nu - 1.0)) * student_t_pdf(z, nu);
+    let val =
+        (tau - mu) * student_t_cdf(z, nu) + s * ((nu + z * z) / (nu - 1.0)) * student_t_pdf(z, nu);
     val.max((tau - mu).max(0.0))
 }
 
@@ -412,7 +408,8 @@ impl VoiQuenchScreen {
             self.nat_b[i] = disc * self.nat_b[i] + y * feat.psi[i];
             for j in 0..5 {
                 let ridge = if i == j { (1.0 - disc) * 0.5 } else { 0.0 };
-                self.prec[i * 5 + j] = disc * self.prec[i * 5 + j] + ridge + feat.psi[i] * feat.psi[j];
+                self.prec[i * 5 + j] =
+                    disc * self.prec[i * 5 + j] + ridge + feat.psi[i] * feat.psi[j];
             }
         }
         // Exact sequential NIG update for (a_n, b_n):

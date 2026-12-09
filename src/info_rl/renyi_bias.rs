@@ -278,12 +278,7 @@ impl RenyiDescriptorArchive {
     }
 
     /// Check whether a candidate descriptor matches an existing basin (scale-free).
-    pub fn find_matching_basin(
-        &self,
-        phi: &[f64],
-        energy: f64,
-        t_star: f64,
-    ) -> Option<usize> {
+    pub fn find_matching_basin(&self, phi: &[f64], energy: f64, t_star: f64) -> Option<usize> {
         if self.basins.is_empty() {
             return None;
         }
@@ -721,8 +716,7 @@ impl RenyiDescriptorArchive {
             && let Some((mu_oof, _)) = self.gpr_trial_predict(&phi_trial)
         {
             let err_z = ((e_final - mu_oof) / self.gpr_trial_y_std).clamp(-5.0, 5.0);
-            let dev_z =
-                ((e_final - self.gpr_trial_y_mean) / self.gpr_trial_y_std).clamp(-5.0, 5.0);
+            let dev_z = ((e_final - self.gpr_trial_y_mean) / self.gpr_trial_y_std).clamp(-5.0, 5.0);
             let err2 = err_z * err_z;
             let dev2 = dev_z * dev_z;
             self.trial_oof_n += 1;
@@ -867,7 +861,7 @@ mod tests {
     fn renyi_repulsion_is_scale_invariant_in_descriptors_and_affine_in_energy() {
         let mut a1 = RenyiDescriptorArchive::new(true, 0.5, 64, false);
         let mut a2 = RenyiDescriptorArchive::new(true, 0.5, 64, false);
-        let pts = vec![
+        let pts = [
             vec![0.0, 0.0, 0.0],
             vec![1.0, 0.2, 0.1],
             vec![0.1, 1.3, 0.4],
@@ -881,13 +875,24 @@ mod tests {
             let e = -10.0 + i as f64;
             a1.register(p.clone(), e, Array1::zeros(3), 1.0, i, None);
             let ps: Vec<f64> = p.iter().map(|&v| v * alpha_phi).collect();
-            a2.register(ps, alpha_e * e + shift_e, Array1::zeros(3), alpha_e, i, None);
+            a2.register(
+                ps,
+                alpha_e * e + shift_e,
+                Array1::zeros(3),
+                alpha_e,
+                i,
+                None,
+            );
         }
         let q = vec![0.5, 0.5, 0.5];
         let qs: Vec<f64> = q.iter().map(|&v| v * alpha_phi).collect();
         let v1 = a1.repulsion(&q, 1.0, 0.5);
         let v2 = a2.repulsion(&qs, alpha_e, 0.5);
-        assert!((v2 / alpha_e - v1).abs() < 1e-10, "v1={v1}, v2/a={}", v2 / alpha_e);
+        assert!(
+            (v2 / alpha_e - v1).abs() < 1e-10,
+            "v1={v1}, v2/a={}",
+            v2 / alpha_e
+        );
     }
 
     #[test]
@@ -899,6 +904,9 @@ mod tests {
         let (v1, _) = arch.gp_conditional_mi(&q);
         arch.register(vec![0.6, 0.4, 0.2], -6.0, Array1::zeros(3), 1.0, 1, None);
         let (v2, _) = arch.gp_conditional_mi(&q);
-        assert!(v0 >= v1 - 1e-12 && v1 >= v2 - 1e-12, "v0={v0}, v1={v1}, v2={v2}");
+        assert!(
+            v0 >= v1 - 1e-12 && v1 >= v2 - 1e-12,
+            "v0={v0}, v1={v1}, v2={v2}"
+        );
     }
 }
