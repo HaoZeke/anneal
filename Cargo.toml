@@ -39,6 +39,8 @@ include = [
     "/Cargo.toml",
     "/LICENSE.txt",
     "/README.md",
+    "/bench/arch-chains/lj/arch_chains_lj.rs",
+    "/bench/arch-scaling/throughput/arch_throughput.rs",
     "/bench/lj104-lattice/v2/h2h_cap.f90",
     "/benches/**",
     "/build.rs",
@@ -374,6 +376,16 @@ required-features = ["bank-rpc"]
 [[example]]
 name = "lj_board_row"
 required-features = []
+
+[[example]]
+name = "arch_chains_lj"
+path = "bench/arch-chains/lj/arch_chains_lj.rs"
+required-features = ["bank-rpc"]
+
+[[example]]
+name = "arch_throughput"
+path = "bench/arch-scaling/throughput/arch_throughput.rs"
+required-features = ["bank-rpc"]
 
 # featomic's static metatensor core is built by cmake, and that cmake runs
 # `cargo rustc` while the parent cargo still holds the target-directory lock.
