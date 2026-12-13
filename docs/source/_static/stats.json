@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_utc": "2026-12-13T13:10:12Z",
+  "updated_utc": "2026-12-13T17:11:10Z",
   "project": {
     "name": "anneal",
     "slug": "anneal",
@@ -16,7 +16,7 @@
       "versions": 6,
       "url": "https://crates.io/crates/anneal-core",
       "status": "ok",
-      "fetched_at": "2026-12-13T13:10:12Z"
+      "fetched_at": "2026-12-13T17:11:10Z"
     }
   },
   "pypi": {
@@ -30,7 +30,7 @@
       "last_month": 403,
       "downloads": 3470,
       "status": "ok",
-      "fetched_at": "2026-12-13T13:10:12Z"
+      "fetched_at": "2026-12-13T17:11:10Z"
     }
   },
   "conda_forge": {},
@@ -48,7 +48,7 @@
     "release_downloads": 54,
     "contributors": 1,
     "status": "ok",
-    "fetched_at": "2026-12-13T13:10:12Z"
+    "fetched_at": "2026-12-13T17:11:10Z"
   },
   "scholarly": {
     "works": [
@@ -61,7 +61,7 @@
         "openalex_citations": 0,
         "citations": 0,
         "status": "ok",
-        "fetched_at": "2026-12-13T13:10:12Z"
+        "fetched_at": "2026-12-13T17:11:10Z"
       },
       {
         "doi": "10.48550/arXiv.2302.02811",
@@ -72,7 +72,7 @@
         "openalex_citations": 0,
         "citations": 0,
         "status": "ok",
-        "fetched_at": "2026-12-13T13:10:12Z"
+        "fetched_at": "2026-12-13T17:11:10Z"
       }
     ],
     "zenodo": [
@@ -84,7 +84,7 @@
         "unique_downloads": 87,
         "unique_views": 741,
         "status": "ok",
-        "fetched_at": "2026-12-13T13:10:12Z"
+        "fetched_at": "2026-12-13T17:11:10Z"
       },
       {
         "record_id": "20672620",
@@ -94,14 +94,14 @@
         "unique_downloads": 78,
         "unique_views": 94,
         "status": "ok",
-        "fetched_at": "2026-12-13T13:10:12Z"
+        "fetched_at": "2026-12-13T17:11:10Z"
       }
     ],
     "total_citations": 0,
     "zenodo_downloads": 165,
     "zenodo_views": 835,
     "status": "ok",
-    "fetched_at": "2026-12-13T13:10:12Z"
+    "fetched_at": "2026-12-13T17:11:10Z"
   },
   "antics": {
     "mode": "dashboard",
@@ -115,7 +115,7 @@
     "top_sources": [],
     "top_countries": [],
     "status": "ok",
-    "fetched_at": "2026-12-13T13:10:12Z"
+    "fetched_at": "2026-12-13T17:11:10Z"
   },
   "ecosystems": [],
   "totals": {

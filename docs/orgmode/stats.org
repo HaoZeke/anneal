@@ -75,4 +75,4 @@ Documentation pages on =anneal.rgoswami.me= use cookieless, privacy-respecting [
 
 This page and =docs/source/_static/stats.json= are regenerated automatically
 each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
-Last updated: *2026-12-13T13:10:12Z*.
+Last updated: *2026-12-13T17:11:10Z*.
