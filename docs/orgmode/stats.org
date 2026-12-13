@@ -2,45 +2,33 @@
 #+TITLE: Usage & Adoption Statistics
 #+AUTHOR: Rohit Goswami
 
-Public, aggregate adoption and distribution metrics for ~anneal~ refreshed
-automatically each week from public registry and scholarly APIs. Machine-readable
-snapshot (including longitudinal history): [[https://anneal.rgoswami.me/_static/stats.json][stats.json]].
+Public, aggregate adoption and distribution metrics for ~anneal~ are refreshed automatically each week from public registry and scholarly APIs.
+Machine-readable snapshot (including longitudinal history): [[https://anneal.rgoswami.me/_static/stats.json][stats.json]].
 
 #+begin_export rst
 .. note::
 
    **Privacy guarantee**: ``anneal`` and ``anneal-core`` contain **zero** runtime telemetry and never phone home. All figures below come exclusively from public package registries (crates.io, PyPI), GitHub, Zenodo, open bibliographic indexes, and cookieless Antics documentation aggregates.
 
-.. grid:: 1 2 4 4
-   :gutter: 2
+.. list-table:: Adoption Summary
+   :header-rows: 1
+   :widths: auto
 
-   .. grid-item-card:: Total Downloads
-      :text-align: center
-
-      **3,833**
-
-      crates.io + PyPI + GitHub + Zenodo
-
-   .. grid-item-card:: GitHub Community
-      :text-align: center
-
-      **6 stars | 0 forks**
-
-      11 releases (v0.12.0)
-
-   .. grid-item-card:: Scholarly Citations
-      :text-align: center
-
-      **0**
-
-      2 tracked DOI(s)
-
-   .. grid-item-card:: Distribution Channels
-      :text-align: center
-
-      **3 channels**
-
-      crates.io + PyPI + GitHub + Zenodo
+   * - Metric
+     - Value
+     - Scope
+   * - **Total Downloads**
+     - **3,833**
+     - crates.io + PyPI + GitHub + Zenodo
+   * - **GitHub Community**
+     - **6 stars | 0 forks**
+     - 11 releases (v0.12.0)
+   * - **Scholarly Citations**
+     - **0**
+     - 2 tracked DOI(s)
+   * - **Distribution Channels**
+     - **3 channels**
+     - crates.io + PyPI + GitHub + Zenodo
 
 .. figure:: /_static/adoption_summary.svg
    :alt: Bar chart of anneal cumulative downloads by distribution channel
@@ -73,6 +61,5 @@ Documentation pages on =anneal.rgoswami.me= use cookieless, privacy-respecting [
 
 * Updating These Statistics
 
-This page and =docs/source/_static/stats.json= are regenerated automatically
-each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
+This page and =docs/source/_static/stats.json= are regenerated automatically each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
 Last updated: *2026-12-13T17:11:10Z*.
