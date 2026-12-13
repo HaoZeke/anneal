@@ -1,0 +1,144 @@
+{
+  "schema_version": 1,
+  "updated_utc": "2026-12-13T13:10:12Z",
+  "project": {
+    "name": "anneal",
+    "slug": "anneal",
+    "docs_url": "https://anneal.rgoswami.me",
+    "repo": "HaoZeke/anneal"
+  },
+  "crates": {
+    "anneal-core": {
+      "name": "anneal-core",
+      "latest_version": "0.9.0",
+      "downloads": 144,
+      "recent_downloads": 7,
+      "versions": 6,
+      "url": "https://crates.io/crates/anneal-core",
+      "status": "ok",
+      "fetched_at": "2026-12-13T13:10:12Z"
+    }
+  },
+  "pypi": {
+    "anneal": {
+      "name": "anneal",
+      "url": "https://pypi.org/project/anneal/",
+      "latest_version": "0.11.1",
+      "releases": 18,
+      "last_day": 3,
+      "last_week": 18,
+      "last_month": 403,
+      "downloads": 3470,
+      "status": "ok",
+      "fetched_at": "2026-12-13T13:10:12Z"
+    }
+  },
+  "conda_forge": {},
+  "npm": {},
+  "cran": {},
+  "github": {
+    "repo": "HaoZeke/anneal",
+    "url": "https://github.com/HaoZeke/anneal",
+    "stars": 6,
+    "forks": 0,
+    "watchers": 1,
+    "open_issues": 61,
+    "release_count": 11,
+    "latest_tag": "v0.12.0",
+    "release_downloads": 54,
+    "contributors": 1,
+    "status": "ok",
+    "fetched_at": "2026-12-13T13:10:12Z"
+  },
+  "scholarly": {
+    "works": [
+      {
+        "doi": "10.5281/zenodo.10672746",
+        "label": "anneal (Zenodo)",
+        "kind": "paper",
+        "own": true,
+        "crossref_citations": 0,
+        "openalex_citations": 0,
+        "citations": 0,
+        "status": "ok",
+        "fetched_at": "2026-12-13T13:10:12Z"
+      },
+      {
+        "doi": "10.48550/arXiv.2302.02811",
+        "label": "SA Design Patterns (2023)",
+        "kind": "paper",
+        "own": true,
+        "crossref_citations": 0,
+        "openalex_citations": 0,
+        "citations": 0,
+        "status": "ok",
+        "fetched_at": "2026-12-13T13:10:12Z"
+      }
+    ],
+    "zenodo": [
+      {
+        "record_id": "10672746",
+        "doi": "10.5281/zenodo.10672746",
+        "label": "Zenodo Software Concept Archive",
+        "note": "all versions",
+        "unique_downloads": 87,
+        "unique_views": 741,
+        "status": "ok",
+        "fetched_at": "2026-12-13T13:10:12Z"
+      },
+      {
+        "record_id": "20672620",
+        "doi": "10.5281/zenodo.20672620",
+        "label": "Zenodo Reproducibility Archive",
+        "note": "paper data",
+        "unique_downloads": 78,
+        "unique_views": 94,
+        "status": "ok",
+        "fetched_at": "2026-12-13T13:10:12Z"
+      }
+    ],
+    "total_citations": 0,
+    "zenodo_downloads": 165,
+    "zenodo_views": 835,
+    "status": "ok",
+    "fetched_at": "2026-12-13T13:10:12Z"
+  },
+  "antics": {
+    "mode": "dashboard",
+    "period": "30d",
+    "embed": false,
+    "domain": "anneal.rgoswami.me",
+    "dashboard_url": "https://antics.turtletech.us",
+    "visitor_days": 0,
+    "pageviews": 0,
+    "top_pages": [],
+    "top_sources": [],
+    "top_countries": [],
+    "status": "ok",
+    "fetched_at": "2026-12-13T13:10:12Z"
+  },
+  "ecosystems": [],
+  "totals": {
+    "all_downloads": 3833,
+    "crates_downloads": 144,
+    "pypi_downloads": 3470,
+    "conda_forge_downloads": 0,
+    "github_release_downloads": 54,
+    "zenodo_downloads": 165,
+    "citations": 0
+  },
+  "history": [
+    {
+      "date": "2026-12-13",
+      "all_downloads": 3833,
+      "crates_downloads": 144,
+      "pypi_downloads": 3470,
+      "conda_forge_downloads": 0,
+      "github_releases": 54,
+      "github_stars": 6,
+      "citations": 0,
+      "antics_visitor_days": 0,
+      "antics_pageviews": 0
+    }
+  ]
+}

@@ -1,0 +1,78 @@
+#+OPTIONS: author:nil
+#+TITLE: Usage & Adoption Statistics
+#+AUTHOR: Rohit Goswami
+
+Public, aggregate adoption and distribution metrics for ~anneal~ refreshed
+automatically each week from public registry and scholarly APIs. Machine-readable
+snapshot (including longitudinal history): [[https://anneal.rgoswami.me/_static/stats.json][stats.json]].
+
+#+begin_export rst
+.. note::
+
+   **Privacy guarantee**: ``anneal`` and ``anneal-core`` contain **zero** runtime telemetry and never phone home. All figures below come exclusively from public package registries (crates.io, PyPI), GitHub, Zenodo, open bibliographic indexes, and cookieless Antics documentation aggregates.
+
+.. grid:: 1 2 4 4
+   :gutter: 2
+
+   .. grid-item-card:: Total Downloads
+      :text-align: center
+
+      **3,833**
+
+      crates.io + PyPI + GitHub + Zenodo
+
+   .. grid-item-card:: GitHub Community
+      :text-align: center
+
+      **6 stars | 0 forks**
+
+      11 releases (v0.12.0)
+
+   .. grid-item-card:: Scholarly Citations
+      :text-align: center
+
+      **0**
+
+      2 tracked DOI(s)
+
+   .. grid-item-card:: Distribution Channels
+      :text-align: center
+
+      **3 channels**
+
+      crates.io + PyPI + GitHub + Zenodo
+
+.. figure:: /_static/adoption_summary.svg
+   :alt: Bar chart of anneal cumulative downloads by distribution channel
+   :align: center
+   :width: 100%
+
+   Cumulative tracked downloads as of 2026-12-13 UTC (updated weekly via GitHub Actions).
+#+end_export
+
+* Package Registries & Releases
+
+| Channel | Package / Artifact | Latest | Total Downloads | Recent / Notes |
+|---------+--------------------+--------+-----------------+----------------|
+| [[https://crates.io/crates/anneal-core][crates.io]] | =anneal-core= | =0.9.0= | 144 | 7 (90d), 6 versions |
+| [[https://pypi.org/project/anneal/][PyPI]] | =anneal= | =0.11.1= | 3,470 | 403 (30d), 18 releases |
+| [[https://github.com/HaoZeke/anneal/releases][GitHub Releases]] | =Release assets & installers= | =v0.12.0= | 54 | 11 tagged releases |
+
+* Scholarly Impact & Reproducibility Archives
+
+| Source | Identifier | Citations / Downloads | Views / Notes |
+|--------+------------+-----------------------+---------------|
+| anneal (Zenodo) | [[https://doi.org/10.5281/zenodo.10672746][doi:10.5281/zenodo.10672746]] | 0 (Crossref) / 0 (OpenAlex) | paper |
+| SA Design Patterns (2023) | [[https://doi.org/10.48550/arXiv.2302.02811][doi:10.48550/arXiv.2302.02811]] | 0 (Crossref) / 0 (OpenAlex) | paper |
+| Zenodo Software Concept Archive | [[https://doi.org/10.5281/zenodo.10672746][doi:10.5281/zenodo.10672746]] | 87 unique downloads | 741 unique views all versions |
+| Zenodo Reproducibility Archive | [[https://doi.org/10.5281/zenodo.20672620][doi:10.5281/zenodo.20672620]] | 78 unique downloads | 94 unique views paper data |
+
+* Documentation Traffic
+
+Documentation pages on =anneal.rgoswami.me= use cookieless, privacy-respecting [[https://antics.turtletech.us/][Antics]] analytics. View the live read-only public dashboard: [[https://antics.turtletech.us][Antics public dashboard]].
+
+* Updating These Statistics
+
+This page and =docs/source/_static/stats.json= are regenerated automatically
+each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
+Last updated: *2026-12-13T13:10:12Z*.

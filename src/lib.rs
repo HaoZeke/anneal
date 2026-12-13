@@ -88,6 +88,7 @@ pub mod catalog_rpc;
 /// nng pub/sub census bus between the replicas of one cooperative run.
 #[cfg(feature = "bank-rpc")]
 pub mod census_bus;
+pub mod citations;
 /// Versioned objective bridge compatibility descriptors.
 pub mod compatibility;
 /// Collective variables from the spectrum of the visited-basin graph.
