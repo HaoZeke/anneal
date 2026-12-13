@@ -1,9 +1,0 @@
-The two clean rebuilds match.
-
-All nineteen files in figs/ match.
-
-The pin SOURCE_DATE_EPOCH is 0.
-
-The pin PYTHONHASHSEED is 0.
-
-figstyle.save drops CreationDate, ModDate and Creator.

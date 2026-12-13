@@ -1,2 +1,0 @@
-The receipt labels the host from hostname.
-The executable path uses the placeholder target/release.
