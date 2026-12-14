@@ -58,6 +58,9 @@ pub mod Catalog_capnp {
 pub mod accept;
 /// ACE ν=3 / λ-SOAP CG contraction of a spherical expansion.
 pub mod ace;
+/// Pure-Rust bridge to `rgdesc-core` for SOAP, ACE, pullback, and DECAF clustering.
+#[cfg(feature = "rgdesc")]
+pub mod rgdesc_bridge;
 /// Stan-style windowed adaptation: `trait Adapter<T, S>`.
 pub mod adapter;
 /// Cost-augmenting bias operators (well-tempered metadynamics, etc.).
@@ -78,6 +81,8 @@ pub mod calibrate;
 pub mod caller_stop;
 /// Declarative campaign configuration: TOML in, channels explicit.
 pub mod campaign;
+/// Method-aware runtime citations (`citations.toml`).
+pub mod citations;
 /// Turns a cap of a cluster about a local symmetry axis.
 pub mod cap_twist;
 /// Event catalogue keyed by local topology.

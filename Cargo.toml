@@ -77,6 +77,8 @@ graphkey = ["dep:petgraph", "dep:nauty-pet"]
 # featomic SOAP power spectrum leftover. Off by default because the
 # metatensor C core is built from source by cmake.
 featomic = ["dep:featomic", "dep:metatensor"]
+# Pure-Rust SOAP, ACE nu=3, pullback, and DECAF leader clustering via rgdesc-core.
+rgdesc = ["dep:rgdesc-core"]
 # Neighbour construction through the vesin cell lists.
 vesin-nl = []
 # Cap'n Proto shared bank. Chains are separate processes.
@@ -139,6 +141,7 @@ libc = { version = "0.2", optional = true }
 # C core so SLURM tasks do not need LD_LIBRARY_PATH.
 featomic   = { version = "0.6.0", features = ["metatensor-static"], optional = true }
 metatensor = { version = "=0.2.3", optional = true }
+rgdesc-core = { path = "../../OmniPotentRPC/rgdesc/crates/rgdesc-core", version = "0.1.0", optional = true }
 # The Thomson cover is pinned to one bit pattern. The `arch` feature
 # switches sqrt and fma to the host, so both targets use the soft path.
 libm = { version = "0.2.16", default-features = false }
