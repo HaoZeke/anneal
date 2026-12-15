@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_utc": "2026-12-13T17:11:10Z",
+  "updated_utc": "2026-12-15T00:54:53Z",
   "project": {
     "name": "anneal",
     "slug": "anneal",
@@ -16,7 +16,7 @@
       "versions": 6,
       "url": "https://crates.io/crates/anneal-core",
       "status": "ok",
-      "fetched_at": "2026-12-13T17:11:10Z"
+      "fetched_at": "2026-12-15T00:54:53Z"
     }
   },
   "pypi": {
@@ -25,12 +25,12 @@
       "url": "https://pypi.org/project/anneal/",
       "latest_version": "0.11.1",
       "releases": 18,
-      "last_day": 3,
-      "last_week": 18,
-      "last_month": 403,
+      "last_day": 0,
+      "last_week": 13,
+      "last_month": 401,
       "downloads": 3470,
       "status": "ok",
-      "fetched_at": "2026-12-13T17:11:10Z"
+      "fetched_at": "2026-12-15T00:54:53Z"
     }
   },
   "conda_forge": {},
@@ -41,14 +41,14 @@
     "url": "https://github.com/HaoZeke/anneal",
     "stars": 6,
     "forks": 0,
-    "watchers": 1,
+    "watchers": 2,
     "open_issues": 61,
     "release_count": 11,
     "latest_tag": "v0.12.0",
-    "release_downloads": 54,
-    "contributors": 1,
+    "release_downloads": 56,
+    "contributors": 2,
     "status": "ok",
-    "fetched_at": "2026-12-13T17:11:10Z"
+    "fetched_at": "2026-12-15T00:54:53Z"
   },
   "scholarly": {
     "works": [
@@ -61,7 +61,7 @@
         "openalex_citations": 0,
         "citations": 0,
         "status": "ok",
-        "fetched_at": "2026-12-13T17:11:10Z"
+        "fetched_at": "2026-12-15T00:54:53Z"
       },
       {
         "doi": "10.48550/arXiv.2302.02811",
@@ -72,7 +72,7 @@
         "openalex_citations": 0,
         "citations": 0,
         "status": "ok",
-        "fetched_at": "2026-12-13T17:11:10Z"
+        "fetched_at": "2026-12-15T00:54:53Z"
       }
     ],
     "zenodo": [
@@ -81,27 +81,27 @@
         "doi": "10.5281/zenodo.10672746",
         "label": "Zenodo Software Concept Archive",
         "note": "all versions",
-        "unique_downloads": 87,
+        "unique_downloads": 91,
         "unique_views": 741,
         "status": "ok",
-        "fetched_at": "2026-12-13T17:11:10Z"
+        "fetched_at": "2026-12-15T00:54:53Z"
       },
       {
         "record_id": "20672620",
         "doi": "10.5281/zenodo.20672620",
         "label": "Zenodo Reproducibility Archive",
         "note": "paper data",
-        "unique_downloads": 78,
+        "unique_downloads": 79,
         "unique_views": 94,
         "status": "ok",
-        "fetched_at": "2026-12-13T17:11:10Z"
+        "fetched_at": "2026-12-15T00:54:53Z"
       }
     ],
     "total_citations": 0,
-    "zenodo_downloads": 165,
+    "zenodo_downloads": 170,
     "zenodo_views": 835,
     "status": "ok",
-    "fetched_at": "2026-12-13T17:11:10Z"
+    "fetched_at": "2026-12-15T00:54:53Z"
   },
   "antics": {
     "mode": "dashboard",
@@ -115,16 +115,16 @@
     "top_sources": [],
     "top_countries": [],
     "status": "ok",
-    "fetched_at": "2026-12-13T17:11:10Z"
+    "fetched_at": "2026-12-15T00:54:53Z"
   },
   "ecosystems": [],
   "totals": {
-    "all_downloads": 3833,
+    "all_downloads": 3840,
     "crates_downloads": 144,
     "pypi_downloads": 3470,
     "conda_forge_downloads": 0,
-    "github_release_downloads": 54,
-    "zenodo_downloads": 165,
+    "github_release_downloads": 56,
+    "zenodo_downloads": 170,
     "citations": 0
   },
   "history": [
@@ -135,6 +135,18 @@
       "pypi_downloads": 3470,
       "conda_forge_downloads": 0,
       "github_releases": 54,
+      "github_stars": 6,
+      "citations": 0,
+      "antics_visitor_days": 0,
+      "antics_pageviews": 0
+    },
+    {
+      "date": "2026-12-15",
+      "all_downloads": 3840,
+      "crates_downloads": 144,
+      "pypi_downloads": 3470,
+      "conda_forge_downloads": 0,
+      "github_releases": 56,
       "github_stars": 6,
       "citations": 0,
       "antics_visitor_days": 0,

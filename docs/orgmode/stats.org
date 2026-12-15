@@ -18,7 +18,7 @@ Machine-readable snapshot (including longitudinal history): [[https://anneal.rgo
      - Value
      - Scope
    * - **Total Downloads**
-     - **3,833**
+     - **3,840**
      - crates.io + PyPI + GitHub + Zenodo
    * - **GitHub Community**
      - **6 stars | 0 forks**
@@ -35,7 +35,7 @@ Machine-readable snapshot (including longitudinal history): [[https://anneal.rgo
    :align: center
    :width: 100%
 
-   Cumulative tracked downloads as of 2026-12-13 UTC (updated weekly via GitHub Actions).
+   Cumulative tracked downloads as of 2026-12-15 UTC (updated weekly via GitHub Actions).
 #+end_export
 
 * Package Registries & Releases
@@ -43,8 +43,8 @@ Machine-readable snapshot (including longitudinal history): [[https://anneal.rgo
 | Channel | Package / Artifact | Latest | Total Downloads | Recent / Notes |
 |---------+--------------------+--------+-----------------+----------------|
 | [[https://crates.io/crates/anneal-core][crates.io]] | =anneal-core= | =0.9.0= | 144 | 7 (90d), 6 versions |
-| [[https://pypi.org/project/anneal/][PyPI]] | =anneal= | =0.11.1= | 3,470 | 403 (30d), 18 releases |
-| [[https://github.com/HaoZeke/anneal/releases][GitHub Releases]] | =Release assets & installers= | =v0.12.0= | 54 | 11 tagged releases |
+| [[https://pypi.org/project/anneal/][PyPI]] | =anneal= | =0.11.1= | 3,470 | 401 (30d), 18 releases |
+| [[https://github.com/HaoZeke/anneal/releases][GitHub Releases]] | =Release assets & installers= | =v0.12.0= | 56 | 11 tagged releases |
 
 * Scholarly Impact & Reproducibility Archives
 
@@ -52,8 +52,8 @@ Machine-readable snapshot (including longitudinal history): [[https://anneal.rgo
 |--------+------------+-----------------------+---------------|
 | anneal (Zenodo) | [[https://doi.org/10.5281/zenodo.10672746][doi:10.5281/zenodo.10672746]] | 0 (Crossref) / 0 (OpenAlex) | paper |
 | SA Design Patterns (2023) | [[https://doi.org/10.48550/arXiv.2302.02811][doi:10.48550/arXiv.2302.02811]] | 0 (Crossref) / 0 (OpenAlex) | paper |
-| Zenodo Software Concept Archive | [[https://doi.org/10.5281/zenodo.10672746][doi:10.5281/zenodo.10672746]] | 87 unique downloads | 741 unique views all versions |
-| Zenodo Reproducibility Archive | [[https://doi.org/10.5281/zenodo.20672620][doi:10.5281/zenodo.20672620]] | 78 unique downloads | 94 unique views paper data |
+| Zenodo Software Concept Archive | [[https://doi.org/10.5281/zenodo.10672746][doi:10.5281/zenodo.10672746]] | 91 unique downloads | 741 unique views all versions |
+| Zenodo Reproducibility Archive | [[https://doi.org/10.5281/zenodo.20672620][doi:10.5281/zenodo.20672620]] | 79 unique downloads | 94 unique views paper data |
 
 * Documentation Traffic
 
@@ -62,4 +62,4 @@ Documentation pages on =anneal.rgoswami.me= use cookieless, privacy-respecting [
 * Updating These Statistics
 
 This page and =docs/source/_static/stats.json= are regenerated automatically each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
-Last updated: *2026-12-13T17:11:10Z*.
+Last updated: *2026-12-15T00:54:53Z*.
