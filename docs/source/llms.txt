@@ -1,0 +1,23 @@
+# anneal
+
+> Bound-constrained global optimization and simulated annealing library in Rust with Python and C bindings, built on typed ND objective primitives from eindir.
+
+- Documentation: https://anneal.rgoswami.me/
+- Full plain-text reference: https://anneal.rgoswami.me/llms-full.txt
+- Repository: https://github.com/HaoZeke/anneal
+- Software DOI: https://doi.org/10.5281/zenodo.10672746
+- Crate: `anneal-core` / `anneal`
+- Python package: `anneal`
+
+## Ecosystem
+
+- [Research Portal](https://research.rgoswami.me/software/) -- Software portfolio, adoption stats, and papers
+- [eindir](https://eindir.rgoswami.me/) -- Typed primitives for ND objectives and sampling
+- [eOn](https://eondocs.org/) -- Long-timescale atomistic kinetics and saddle searches
+- [GPRidge](https://gpridge.rgoswami.me/) -- Gaussian-process surrogate saddle-point acceleration
+- [rgpot](https://rgpot.rgoswami.me/) -- Potential-energy library and Cap'n Proto RPC server
+- [rgsafemath](https://rgsafemath.rgoswami.me/) -- Certified IEEE-754 kernels and Q16.112 Ozaki-II GEMM
+- [d-SEAMS](https://docs.dseams.info/) -- Deferred structural elucidation for molecular trajectories
+- [rgpycrumbs](https://rgpycrumbs.rgoswami.me/) -- Reproducible scientific Python CLI and plotting helpers
+- [chemparseplot](https://chemparseplot.rgoswami.me/) -- Publication plots for NEB, surfaces, and trajectories
+- [rsx-rs](https://rsx.rgoswami.me/) -- Exact Gram and certified statistical genetics kernels
