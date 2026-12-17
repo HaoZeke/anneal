@@ -86,7 +86,10 @@ pub fn pullback_step(
 }
 
 /// DECAF-style Euclidean leader clustering delegated to `rgdesc-core`.
-pub fn cluster_descriptors(features: ArrayView2<'_, f64>, radius: f64) -> Result<Vec<usize>, DescError> {
+pub fn cluster_descriptors(
+    features: ArrayView2<'_, f64>,
+    radius: f64,
+) -> Result<Vec<usize>, DescError> {
     Ok(leader_cluster(features, radius)?.assignments)
 }
 
@@ -96,7 +99,12 @@ mod tests {
 
     #[test]
     fn rgdesc_bridge_soap_ace_and_pullback_smoke() {
-        let pos = [[0.0, 0.0, 0.0], [1.1, 0.2, 0.0], [0.4, 1.3, 0.5], [-0.8, 0.5, 1.1]];
+        let pos = [
+            [0.0, 0.0, 0.0],
+            [1.1, 0.2, 0.0],
+            [0.4, 1.3, 0.5],
+            [-0.8, 0.5, 1.1],
+        ];
         let (mat, jac) = eval_soap_with_jacobian(&pos, None, None, SoapSpec::default()).unwrap();
         assert_eq!(mat.nrows(), 4);
         assert_eq!(jac.nrows(), mat.len());
@@ -104,11 +112,20 @@ mod tests {
 
         let desired = Array1::from_elem(jac.nrows(), 1e-3);
         let weights = Array1::ones(jac.nrows());
-        let pb = pullback_step(jac.view(), desired.view(), weights.view(), vec![false; 12], 1e-2, 0.1).unwrap();
+        let pb = pullback_step(
+            jac.view(),
+            desired.view(),
+            weights.view(),
+            vec![false; 12],
+            1e-2,
+            0.1,
+        )
+        .unwrap();
         assert_eq!(pb.step.len(), 12);
         assert!(pb.step.iter().all(|x| x.is_finite()));
 
-        let (ace_vals, ace_jac) = eval_ace_with_jacobian(&pos, None, None, AceConfig::default()).unwrap();
+        let (ace_vals, ace_jac) =
+            eval_ace_with_jacobian(&pos, None, None, AceConfig::default()).unwrap();
         assert!(!ace_vals.is_empty());
         assert_eq!(ace_jac.ncols(), 12);
     }
