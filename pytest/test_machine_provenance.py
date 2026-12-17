@@ -3012,14 +3012,19 @@ def test_the_provenance_docs_describe_unrecorded_ids_and_no_host_read():
     source = (ROOT / "scripts" / "machine_provenance.py").read_text()
     readme = (ROOT / "bench" / "gmin-h2h" / "README.md").read_text()
     docs = " ".join((ROOT / "docs" / "benchmark-row-provenance.md").read_text().split())
-    fragment = (ROOT / "docs/newsfragments/+machine-fields-one-reader.changed.rst").read_text()
+    # Towncrier folded the fragment into the 0.13.0 notes and deleted the file.
+    changelog = (ROOT / "CHANGELOG.md").read_text()
+    marker = "which reads no host identifier."
+    at = changelog.find(marker)
+    assert at != -1
+    note = changelog[changelog.rfind("\n- ", 0, at) + 1 : changelog.find("\n", at)]
     for phrase in ("/etc/machine-id", "product_uuid", "IOPlatformUUID", "ioreg", "machine_id_path"):
         assert phrase not in source, phrase
         assert phrase not in readme, phrase
         assert phrase not in docs, phrase
-        assert phrase not in fragment, phrase
-    assert "reads no host identifier" in fragment
-    assert "read the machine id" not in fragment
+        assert phrase not in note, phrase
+    assert "reads no host identifier" in note
+    assert "read the machine id" not in note
     assert "unrecorded" in source
     assert "unrecorded" in readme
     assert "new rows write the literal `unrecorded`" in readme
