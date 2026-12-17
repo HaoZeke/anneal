@@ -2074,6 +2074,13 @@ from anneal.chemfit import (  # noqa: E402
     run_fitter,
     unflatten_parameters,
 )
+from anneal._citations import (  # noqa: E402
+    enable_atexit_citations as _enable_atexit_citations,
+    format_bibtex as citation_bibtex,
+    please_cite as _please_cite,
+)
+
+_enable_atexit_citations()
 
 
 def __getattr__(name):

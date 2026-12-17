@@ -1,0 +1,62 @@
+schema_version = 1
+
+[meta]
+software = "anneal"
+slug = "anneal"
+env_disable = "ANNEAL_NO_CITE"
+bibtex_filename = "anneal_citations.bib"
+banner_header = "Please cite the following works for the methods used in this anneal run:"
+
+[[entries]]
+key = "anneal_software"
+label = "anneal (Zenodo)"
+own = true
+always = true
+doi = "10.5281/zenodo.10672746"
+citation = "Goswami et al., anneal: typed simulated-annealing components (Zenodo)"
+trigger = "Base anneal library (always included)"
+bibtex = '''@software{goswami_anneal_software,
+  author = {Goswami, Rohit and Goswami, Ruhila and Goswami, Amrita and Sallermann, Moritz and Goswami, Sonaly and Goswami, Debabrata},
+  title  = {anneal: typed simulated-annealing components},
+  year   = {2026},
+  doi    = {10.5281/zenodo.10672746},
+  url    = {https://anneal.rgoswami.me}
+}'''
+
+[[entries]]
+key = "anneal_patterns"
+label = "SA Design Patterns (2023)"
+own = true
+always = true
+doi = "10.48550/arXiv.2302.02811"
+citation = "Goswami, Unified Software Design Patterns for Simulated Annealing (arXiv:2302.02811, 2023)"
+trigger = "Typed Cool/Neigh/Move/Accept composition algebra"
+bibtex = '''@misc{goswami2023unified,
+  author        = {Goswami, Rohit},
+  title         = {Unified Software Design Patterns for Simulated Annealing},
+  year          = {2023},
+  eprint        = {2302.02811},
+  archiveprefix = {arXiv},
+  primaryclass  = {cs.SE},
+  doi           = {10.48550/arXiv.2302.02811},
+  url           = {https://arxiv.org/abs/2302.02811}
+}'''
+
+[[entries]]
+key = "tsallis_gsa"
+label = "Generalized SA (1996)"
+own = false
+always = false
+doi = "10.1016/S0378-4371(96)00271-3"
+citation = "Tsallis & Stariolo, Physica A 233(1-2), 395-406 (1996)"
+trigger = "Generalized Simulated Annealing (Gsa) cooling/visiting presets"
+bibtex = '''@article{tsallis1996generalized,
+  author  = {Tsallis, Constantino and Stariolo, Daniel A.},
+  title   = {Generalized simulated annealing},
+  journal = {Physica A: Statistical Mechanics and its Applications},
+  year    = {1996},
+  volume  = {233},
+  number  = {1--2},
+  pages   = {395--406},
+  doi     = {10.1016/S0378-4371(96)00271-3}
+}'''
