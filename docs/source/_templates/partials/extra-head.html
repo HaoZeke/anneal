@@ -1,3 +1,25 @@
 <!-- Antics analytics -->
 <script defer src="https://antics-api.turtletech.us/antics.js"></script>
 <script>window.antics=window.antics||{event:function(){}};document.addEventListener('click',function(e){var a=e.target.closest('a');if(a&&a.hostname&&a.hostname!==location.hostname)antics.event('Outbound Link',{url:a.href})});</script>
+{%- if seo_url %}
+<link rel="canonical" href="{{ seo_url|e }}" />
+<meta property="og:url" content="{{ seo_url|e }}" />
+{%- endif %}
+{%- if seo_title %}
+<meta property="og:title" content="{{ seo_title|e }}" />
+<meta name="twitter:title" content="{{ seo_title|e }}" />
+{%- endif %}
+{%- if seo_description %}
+<meta property="og:description" content="{{ seo_description|e }}" />
+<meta name="twitter:description" content="{{ seo_description|e }}" />
+{%- endif %}
+{%- if seo_image %}
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="{{ seo_image|e }}" />
+<meta property="og:image:alt" content="{{ seo_image_alt|e }}" />
+<meta name="twitter:image:alt" content="{{ seo_image_alt|e }}" />
+{%- endif %}
+<link rel="alternate" type="text/plain" href="https://anneal.rgoswami.me/llms.txt" title="LLMs summary" />
+{%- if seo_jsonld %}
+<script type="application/ld+json">{{ seo_jsonld|safe }}</script>
+{%- endif %}

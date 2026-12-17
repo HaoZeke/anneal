@@ -18,9 +18,10 @@ zenodo_records = [
 ]
 
 [antics]
-mode = "dashboard"
-share_token = ""
+mode = "share"
+share_token = "4f98cfe6-7430-4cfb-b736-77de5ba6f8ae"
 domain = "anneal.rgoswami.me"
+dashboard_url = "https://antics.turtletech.us/share/4f98cfe6-7430-4cfb-b736-77de5ba6f8ae"
 period = "30d"
 embed = false
 

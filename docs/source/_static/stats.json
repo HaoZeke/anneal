@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_utc": "2026-12-15T00:54:53Z",
+  "updated_utc": "2026-12-17T00:31:06Z",
   "project": {
     "name": "anneal",
     "slug": "anneal",
@@ -16,7 +16,7 @@
       "versions": 6,
       "url": "https://crates.io/crates/anneal-core",
       "status": "ok",
-      "fetched_at": "2026-12-15T00:54:53Z"
+      "fetched_at": "2026-12-17T00:31:06Z"
     }
   },
   "pypi": {
@@ -25,12 +25,12 @@
       "url": "https://pypi.org/project/anneal/",
       "latest_version": "0.11.1",
       "releases": 18,
-      "last_day": 0,
-      "last_week": 13,
-      "last_month": 401,
-      "downloads": 3470,
+      "last_day": 65,
+      "last_week": 78,
+      "last_month": 462,
+      "downloads": 3529,
       "status": "ok",
-      "fetched_at": "2026-12-15T00:54:53Z"
+      "fetched_at": "2026-12-17T00:31:06Z"
     }
   },
   "conda_forge": {},
@@ -48,7 +48,7 @@
     "release_downloads": 56,
     "contributors": 2,
     "status": "ok",
-    "fetched_at": "2026-12-15T00:54:53Z"
+    "fetched_at": "2026-12-17T00:31:06Z"
   },
   "scholarly": {
     "works": [
@@ -61,7 +61,7 @@
         "openalex_citations": 0,
         "citations": 0,
         "status": "ok",
-        "fetched_at": "2026-12-15T00:54:53Z"
+        "fetched_at": "2026-12-17T00:31:06Z"
       },
       {
         "doi": "10.48550/arXiv.2302.02811",
@@ -72,7 +72,7 @@
         "openalex_citations": 0,
         "citations": 0,
         "status": "ok",
-        "fetched_at": "2026-12-15T00:54:53Z"
+        "fetched_at": "2026-12-17T00:31:06Z"
       }
     ],
     "zenodo": [
@@ -81,50 +81,129 @@
         "doi": "10.5281/zenodo.10672746",
         "label": "Zenodo Software Concept Archive",
         "note": "all versions",
-        "unique_downloads": 91,
-        "unique_views": 741,
+        "unique_downloads": 100,
+        "unique_views": 754,
         "status": "ok",
-        "fetched_at": "2026-12-15T00:54:53Z"
+        "fetched_at": "2026-12-17T00:31:06Z"
       },
       {
         "record_id": "20672620",
         "doi": "10.5281/zenodo.20672620",
         "label": "Zenodo Reproducibility Archive",
         "note": "paper data",
-        "unique_downloads": 79,
+        "unique_downloads": 82,
         "unique_views": 94,
         "status": "ok",
-        "fetched_at": "2026-12-15T00:54:53Z"
+        "fetched_at": "2026-12-17T00:31:06Z"
       }
     ],
     "total_citations": 0,
-    "zenodo_downloads": 170,
-    "zenodo_views": 835,
+    "zenodo_downloads": 182,
+    "zenodo_views": 848,
     "status": "ok",
-    "fetched_at": "2026-12-15T00:54:53Z"
+    "fetched_at": "2026-12-17T00:31:06Z"
   },
   "antics": {
-    "mode": "dashboard",
+    "mode": "share",
     "period": "30d",
     "embed": false,
     "domain": "anneal.rgoswami.me",
-    "dashboard_url": "https://antics.turtletech.us",
-    "visitor_days": 0,
-    "pageviews": 0,
-    "top_pages": [],
-    "top_sources": [],
-    "top_countries": [],
+    "dashboard_url": "https://antics.turtletech.us/share/4f98cfe6-7430-4cfb-b736-77de5ba6f8ae",
+    "visitor_days": 40759,
+    "pageviews": 101047,
+    "top_pages": [
+      {
+        "label": "/crates/anneal_core",
+        "visitors": 37872,
+        "pageviews": 94154
+      },
+      {
+        "label": "Crawler",
+        "visitors": 3323,
+        "pageviews": 6288
+      },
+      {
+        "label": "/tutorials/methods",
+        "visitors": 131,
+        "pageviews": 131
+      },
+      {
+        "label": "/",
+        "visitors": 50,
+        "pageviews": 100
+      },
+      {
+        "label": "/src/methods",
+        "visitors": 21,
+        "pageviews": 21
+      }
+    ],
+    "top_sources": [
+      {
+        "label": "Direct",
+        "visitors": 40756,
+        "pageviews": 101091
+      },
+      {
+        "label": "61.79.198.16",
+        "visitors": 1,
+        "pageviews": 2
+      },
+      {
+        "label": "bing.com",
+        "visitors": 1,
+        "pageviews": 2
+      },
+      {
+        "label": "www.google.com",
+        "visitors": 1,
+        "pageviews": 2
+      },
+      {
+        "label": "www.aocr.org",
+        "visitors": 1,
+        "pageviews": 2
+      }
+    ],
+    "top_countries": [
+      {
+        "label": "SG",
+        "visitors": 755,
+        "pageviews": 32918
+      },
+      {
+        "label": "CN",
+        "visitors": 1082,
+        "pageviews": 28191
+      },
+      {
+        "label": "US",
+        "visitors": 16275,
+        "pageviews": 16506
+      },
+      {
+        "label": "BR",
+        "visitors": 2926,
+        "pageviews": 3008
+      },
+      {
+        "label": "VN",
+        "visitors": 2706,
+        "pageviews": 2852
+      }
+    ],
     "status": "ok",
-    "fetched_at": "2026-12-15T00:54:53Z"
+    "fetched_at": "2026-12-17T00:31:06Z",
+    "title": "Anneal docs"
   },
   "ecosystems": [],
   "totals": {
-    "all_downloads": 3840,
+    "all_downloads": 3911,
     "crates_downloads": 144,
-    "pypi_downloads": 3470,
+    "pypi_downloads": 3529,
     "conda_forge_downloads": 0,
     "github_release_downloads": 56,
-    "zenodo_downloads": 170,
+    "zenodo_downloads": 182,
     "citations": 0
   },
   "history": [
@@ -151,6 +230,18 @@
       "citations": 0,
       "antics_visitor_days": 0,
       "antics_pageviews": 0
+    },
+    {
+      "date": "2026-12-17",
+      "all_downloads": 3911,
+      "crates_downloads": 144,
+      "pypi_downloads": 3529,
+      "conda_forge_downloads": 0,
+      "github_releases": 56,
+      "github_stars": 6,
+      "citations": 0,
+      "antics_visitor_days": 40759,
+      "antics_pageviews": 101047
     }
   ]
 }
