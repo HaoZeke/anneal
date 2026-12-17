@@ -1,0 +1,19 @@
+{
+  "url": "https://context7.com/haozeke/anneal",
+  "public_key": "",
+  "projectTitle": "anneal",
+  "description": "Bound-constrained global optimization and simulated annealing components in Rust with Python and C bindings, built on typed eindir primitives.",
+  "folders": [
+    "docs/source",
+    "examples"
+  ],
+  "excludeFolders": [
+    "target",
+    ".pixi",
+    "docs/build"
+  ],
+  "excludeFiles": [
+    "Cargo.lock",
+    "pixi.lock"
+  ]
+}
