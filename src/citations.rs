@@ -30,7 +30,8 @@ pub struct CitationEntry {
 pub const SOFTWARE: &str = "anneal";
 pub const ENV_DISABLE: &str = "ANNEAL_NO_CITE";
 pub const BIBTEX_FILENAME: &str = "anneal_citations.bib";
-pub const BANNER_HEADER: &str = "Please cite the following works for the methods used in this anneal run:";
+pub const BANNER_HEADER: &str =
+    "Please cite the following works for the methods used in this anneal run:";
 const ALWAYS_MASK: u64 = 3u64;
 
 pub const ENTRIES: [CitationEntry; 3] = [
@@ -122,9 +123,7 @@ pub fn format_banner(bib_written_path: Option<&str>) -> String {
             "Full BibTeX written to: {p} (suppress with --no-cite or {ENV_DISABLE}=1)\n"
         ));
     } else {
-        out.push_str(&format!(
-            "(suppress with --no-cite or {ENV_DISABLE}=1)\n"
-        ));
+        out.push_str(&format!("(suppress with --no-cite or {ENV_DISABLE}=1)\n"));
     }
     out.push_str("------------------------------------------------------------------------\n");
     out
@@ -149,7 +148,9 @@ pub fn emit_citations(out_dir: Option<&Path>, cli_no_cite: bool) {
     }
     let bib_note = out_dir.and_then(|dir| {
         let target = dir.join(BIBTEX_FILENAME);
-        write_bibtex(&target).ok().map(|()| target.display().to_string())
+        write_bibtex(&target)
+            .ok()
+            .map(|()| target.display().to_string())
     });
     let banner = format_banner(bib_note.as_deref());
     let _ = io::stderr().write_all(banner.as_bytes());

@@ -1,1 +1,0 @@
-Campaign and panel scripts stamp ``machine_id`` as the literal ``unrecorded`` through ``machine_columns()``, which reads no host identifier. ``cpu_model`` still comes from that helper. Rows already on disk are not changed.

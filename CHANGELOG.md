@@ -6,6 +6,667 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 <!-- towncrier release notes start -->
 
+## [0.13.0](https://github.com/HaoZeke/anneal/tree/v0.13.0) - 2026-12-17
+
+### Removed
+
+- ``Config::prior_reseed``, ``Config::prior_growth``, ``Config::prior_core``,
+  ``Config::prior_handover`` and ``Config::prior_motif`` are removed, and
+  ``reseed_hops`` is removed from ``ContinuousSymmetry::Measure``.
+  The measure variant's field is ``interval``.
+  ``REMOVED_PRIOR_KEYS`` lists those six names.
+  ``Config`` and ``ContinuousSymmetry`` have no ``#[non_exhaustive]``
+  attribute, so a struct literal or a ``Measure`` pattern that names a
+  removed field fails to compile.
+  ``Config::validate_toml_keys`` and ``Config::validate_json_keys`` return
+  ``RemovedConfigKeyError`` when a document sets one of the six.
+  ``RemovedConfigKeyError`` is exhaustive.
+  Its public fields are ``key: String`` and ``message: String``.
+  ``key`` is the rejected key, path, switch, knockout or environment
+  variable, and ``message`` is the diagnostic ``Display`` writes.
+  A path ``reseed_hops`` or ``continuous_symmetry.reseed_hops`` says the
+  key was removed (inert since 1c1b1238) and that
+  ``ContinuousSymmetry::Measure`` takes only ``interval``.
+  Each other removed key says the key was removed (inert since 1c1b1238)
+  and tells the caller to remove it, naming ``prior_soap`` as what remains.
+  Deserializing ``ContinuousSymmetry`` from TOML or JSON that sets
+  ``reseed_hops`` fails, and the error text names ``reseed_hops`` and
+  says the key was removed.
+  ``CampaignConfig::parse`` reports ``campaign file rejected`` followed by
+  that message.
+  ``anneal.Config.validate_toml`` and ``anneal.Config.validate_json`` raise
+  ``ValueError`` with the message.
+  A ``continuous_symmetry`` dict on ``anneal.Config`` that contains one of
+  the six keys raises ``ValueError`` saying the key was removed (inert
+  since 1c1b1238) and that ``ContinuousSymmetry::Measure`` takes only
+  ``interval``.
+  Reading any of the six names on an ``anneal.Config`` raises
+  ``AttributeError``.
+  ``Config::parse_prior_switches`` returns ``PriorSwitches``, whose
+  fields are ``soap`` and ``all_off``.
+  ``Config::check_removed_env`` and ``Config::check_removed_env_vars``
+  return ``RemovedConfigKeyError`` when ``H2H_HANDOVER``, ``PRIOR_RESEED``,
+  ``PRIOR_GROWTH``, ``PRIOR_CORE``, ``PRIOR_HANDOVER`` or ``PRIOR_MOTIF``
+  has a trimmed value that contains a character. The message says the
+  environment variable was removed (inert since 1c1b1238) and tells the
+  caller to unset it.
+  ``anneal.Config.parse_prior_switches`` raises ``ValueError`` for
+  ``reseed``, ``prior_reseed``, ``growth``, ``prior_growth``, ``core``,
+  ``prior_core``, ``handover``, ``prior_handover``, ``motif`` and
+  ``prior_motif``. The message says the prior switch was removed (inert
+  since 1c1b1238) and names ``soap``, ``0``, ``none`` and ``1`` as the
+  supported tokens.
+  Passing one of the six names as a keyword to ``cluster_search`` raises
+  ``TypeError``.
+- ``soap::fivefold_plateau``, ``soap::extended_scale`` and
+  ``soap::motif_fractions`` are removed. ``fivefold_plateau`` reported a
+  fivefold contact plateau, ``extended_scale`` reported a nearest
+  neighbour outside the Lennard-Jones scale, and ``motif_fractions``
+  returned the ``555``, ``421`` and ``422`` contact fractions.
+
+### Added
+
+- Exposed full ``Outcome``, ``RelaxStats``, ``SearchPhase``, and ``ArchiveOutcome`` diagnostics from ``cluster_search``, ``Ledger`` target/charging/encounter methods, ``best_grad`` from ``polish``, ``hop_state`` from ``global_optimize``, and ``history_attempts`` / ``charged`` from ``box_ensemble_optimize`` and ``ensemble_optimize``.
+- The openconf pairing scorer (``scripts/openconf_h2h/paired_score.py``) writes a ``hit_mirror`` column beside ``hit``.
+  ``hit_mirror`` also accepts a candidate whose reflection is the reference conformer, and it counts that match only when the reflected geometry keeps the stereo key of the input SMILES.
+  A molecule without handedness, or a meso one, accepts the reflection; a chiral molecule never does, since its reflection is the other enantiomer.
+  ``hit`` is unchanged.
+- The presets page lists every name in ``anneal.__all__``, the
+  ``anneal._core`` stub, and ``anneal.chemfit.__all__``. The Rust API
+  page lists every crate-root re-export.
+- With the `featomic` feature, `anneal_core::decaf::featomic_rows` rebuilds the DECAF rows on featomic's `spherical_expansion` calculator (a Dirac density without the centre, with anneal's radial functions tabulated as the basis). It is a test reference: the rows agree with `soap::local_nu3_z` to 1e-12 relative and the classes are identical on an LJ75 cluster and the Grignard endpoints of the Birkholz benchmark. `decaf::atom_classes` and `anneal.decaf_atom_classes` always use anneal's own expansion, and their `descriptor` reads `anneal`. `examples/decaf_cost.rs` times the two. `featomic_rows::hypers` is the tabulated basis, `featomic_rows::expansion` and `featomic_rows::rows` build the reference rows, and `featomic_rows::SPLINE_POINTS` is 2049.
+- ``ChargeName`` names a ledger counter.
+  ``Ledger::charges`` returns those counters as ``ChargeSplit``.
+  ``ChargeSplit::named`` sums every counter except ``unnamed``.
+  ``ChargeSplit::total`` adds ``unnamed`` to that sum.
+  ``ChargeSplit::internal`` sums ``lattice``, ``reoccupy``, ``quench`` and
+  ``settle``. Those four stay out of the Python objective.
+  ``Ledger::with_charge_name`` records its body under the given name and
+  then restores the previous name. A nested call restores the outer name
+  first.
+  ``ChargeSplit::absorb_paid`` merges another split for a paid count.
+  Units above that count are clipped from unnamed, then probe, reoccupy,
+  lattice, settle, quench, closure, check, full and screen.
+  A shortfall is added to unnamed.
+  ``Ledger::assert_named_charges`` returns ``SearchError::UnnamedCharge``
+  when the unnamed count is above zero.
+  ``Ledger::absorb_charges`` folds another ledger's spent into this one
+  through ``absorb_paid``, clipping that spent to the budget still
+  unpaid, and returns whether the side's spent was within
+  ``Ledger::remaining``.
+- ``Config::align_directed_stall_source`` starts a call-clock leave from
+  the recorded best when that state is present. The flag defaults off,
+  so the leave starts from the live walker.
+- ``Config::call_floor_elements`` names each point's atomic number, and
+  ``element_call_floor`` sets that pair's floor to 0.70 of the summed
+  covalent radii or to ``Config::call_floor``, whichever is larger.
+  Si-Si is 1.55 angstroms and C-C is 1.06 angstroms, and a count other
+  than the point count is refused.
+  ``CallFloor`` holds that absolute floor and the optional element list.
+  ``clears_call_floor`` reports whether every coordinate is finite and
+  every pair lies past a floor.
+  ``open_call_floor`` separates pairs at or inside a floor along their
+  axis and returns whether the result clears the floor.
+  ``CallFloor::of`` returns that floor when ``Config::call_floor`` is set,
+  carrying ``Config::call_floor_elements``.
+  ``CallFloor::overlap`` uses ``OVERLAP_CALL_LIMIT`` (0.90) with no element
+  list.
+  ``CallFloor::pair`` is the floor of one pair.
+  ``CallFloor::clears`` reports whether every coordinate is finite and
+  every pair lies past its own floor.
+  ``CallFloor::open`` separates pairs at or inside their floor and returns
+  whether the result clears.
+- ``Config::cap_twist`` adds a cap turn about a local symmetry axis as a
+  stall response for unlabelled atomic chains. The axis and its order come
+  from the best rotational self-map of a pivot's first shell, and the cap
+  is everything beyond half a layer from the pivot. On a call-plateau
+  leave a learned allocator draws the turn against the climb. Off by
+  default, so the paper preset draws the same calls.
+  ``Outcome::cap_escapes`` counts cap-turn stall exits whose energy is
+  finite and whose coordinates ``structure_is_sane`` accepts.
+  ``cap_twist::propose`` returns the coordinates with one cap turned, or
+  the input coordinates when no cap is found.
+- ``Config::capped_lindh_quench`` is false in ``Config::with_scales``.
+  A search quench calls ``anc_quench::anc_minimize_watched`` with
+  ``Config::record_gradient`` as the tolerance when the flag is true,
+  ``Config::species`` is set, ``MoveLibrary::is_molecular`` is true, and
+  ``MoveLibrary::is_rigid_body`` is false.
+  ``cap_atoms`` shortens a trial so the longest atom move is at most the
+  trust radius, and that radius is at most ``anc_quench::MAX_ATOM_STEP``
+  (0.2).
+  ``Outcome::branch_draws`` and ``ArchiveOutcome::branch_draws`` count the
+  fresh-start branches ``Config::branch_on_stall`` actually runs.
+  ``Outcome::branch_spent`` and ``ArchiveOutcome::branch_spent`` count the
+  charged evaluations spent inside those branches.
+  ``Config``, ``Outcome`` and ``ArchiveOutcome`` have no
+  ``#[non_exhaustive]`` attribute and every field is ``pub``, so a struct
+  literal written out field by field has to name the fields added since
+  0.12.0, including ``capped_lindh_quench``, ``cap_escapes``,
+  ``branch_draws`` and ``branch_spent``.
+- ``Config::plateau_heat`` doubles the Metropolis temperature and the
+  lattice-exchange temperature on each escape plateau, up to four times
+  the preset, and returns both to the preset when a new lowest minimum
+  is recorded. The proposal step stays the configured length, the flag
+  defaults off so the walk keeps the preset temperatures, and
+  ``h2h_gmin_proof``, ``h2h_morse`` and ``h2h_metal`` turn it on when
+  ``H2H_PLATEAU_HEAT`` is ``1``.
+- ``Config::polish_on_improve`` polishes the incumbent when a hop
+  improves it, at the component gradient tolerance, and charges every
+  evaluation on that hop's ledger. A polished point at the stop target
+  ends the search on that evaluation. The point replaces the incumbent
+  only when it is lower. The option is off on every preset, so a
+  resolved preset is unchanged. ``H2H_POLISH_ON_IMPROVE=1`` turns it on
+  for the molecular H2H driver.
+- ``Config::recommended_for_pair`` applies ``Config::recommended`` at a
+  unit-depth pair potential's own length scale and unit depth, so
+  Lennard-Jones keeps the diameter the preset was measured in.
+  ``h2h_morse`` uses it when ``H2H_PAIR_SCALE`` is ``1`` and keeps
+  ``Config::recommended`` for every other state of that variable.
+- ``Config::retry_noop_stall_leave`` leaves the plateau clock in place
+  when a directed leave produces no outcome, and consumes the window
+  when a leave runs. The flag defaults off, so an attempted leave
+  consumes its plateau window.
+- ``DEFAULT_HIT_TOL`` is 1.0e-3 and ``SEARCH_HIT_TOL`` is 1.0e-4.
+  ``energy_hits`` is true when ``energy``, ``target`` and ``tol`` are
+  finite, ``tol`` is at least zero, and ``energy <= target + tol``.
+  Both constants and ``energy_hits`` live in ``target_tol``, and the crate
+  root re-exports them.
+  ``anneal._core`` exposes them, and ``anneal`` imports them.
+  The Python ``energy_hits`` defaults ``tol`` to 1e-3.
+- ``FlooredThompson::select_where``, ``DepthAllocator::select_where`` and
+  ``ContextualAllocator::select_where`` draw an arm only when the
+  predicate is true.
+  Each asserts when the predicate accepts nothing.
+  ``FlooredThompson`` and ``DepthAllocator`` say at least one arm must be
+  open, and ``ContextualAllocator`` says at least one move must be open.
+  ``DepthAllocator::select_where`` leaves a parked arm out of the draw.
+- ``Knockouts::parse`` reads a comma-separated list into ``Knockouts``.
+  An empty list is the default. ``prior_soap`` and ``move_choice`` set
+  those fields. Any other token returns ``RemovedConfigKeyError``.
+  ``Knockouts`` and ``Config::apply_knockouts`` switch off named parts of
+  a preset: ``prior_soap`` turns off the fivefold SOAP proposal and
+  ``move_choice`` draws the move arm uniformly. The ``h2h_gmin_proof``,
+  ``h2h_morse`` and ``h2h_metal`` drivers read a comma list of these names
+  from ``H2H_KNOCKOUT``. Unset or empty, a run is bit-identical to the
+  preset, and an unknown name stops the driver.
+- ``PairPotential``, ``BinaryLennardJones``, ``SuttonChen``, ``Gupta``,
+  ``Tip4pCluster``, ``GminTip4p``, the TIP4P chart helpers
+  (``rigid_from_ohh``, ``energy_ohh``, ``block_from_interleaved_gmin``,
+  ``interleaved_gmin_from_block``, ``gmin_tip4p_sites``), and
+  ``anneal.ase.PotentialCalculator`` are exposed to Python. ``cluster_search``
+  and ``quench`` accept native cluster potentials directly without per-call
+  Python callbacks.
+  The Rust structs are ``PyPairPotential``, ``PyBinaryLennardJones``,
+  ``PySuttonChen``, ``PyGupta``, ``PyTip4pCluster`` and ``PyGminTip4p``
+  in the private module ``python::potentials``.
+- ``TRIPLE_BOND_FRACTION`` is 0.77.
+  ``shortest_bond_length`` is that fraction of the summed covalent radii,
+  or the full sum when either atomic number is 1.
+  With species present, contact repair of a declared bond keeps the
+  distance when ``distance + 0.02`` is at least the greater of the bond
+  target and ``shortest_bond_length``, and otherwise moves the pair to
+  that greater length.
+  With no species present, a declared bond is kept when the distance is
+  at least ``bond_target``, and otherwise moved to ``bond_target``.
+- ``anneal.Config`` exposes the full ``cluster_hopping::Config`` preset,
+  builder, digest, and field surface in Python, and ``cluster_search``
+  accepts ``energy_scale`` and a user-configured ``config`` instance while
+  matching ``Config::recommended_with_scales`` and
+  ``Config::for_cluster_with_scales`` exactly on scaled runs.
+- ``anneal`` ships PEP 561 ``py.typed`` metadata and ``.pyi`` stub files for
+  ``anneal``, ``anneal._core``, ``anneal.ase``, ``anneal.device``,
+  ``anneal.chemfit``, ``anneal.tvm_ffi``, and ``anneal._landfold``.
+- ``cluster_search`` returns a ``ledger`` dict that says where the search's budget went.
+  One charge is one oracle evaluation. An energy and a gradient returned together are one charge, and a separate energy call and a separate gradient call are two.
+  ``spent`` equals the sum of ``screen``, ``full``, ``check``, ``closure``, ``quench``, ``settle``, ``lattice``, ``reoccupy`` and ``probe``, in a release build as well as a debug build.
+  A search that finds an unnamed charge returns an error instead of aborting.
+  ``callbacks`` counts raw Python callbacks and ``split_extras`` counts the together-returns, each on its own. The orientation probe is charged once per callback it makes. ``probe_unbacked`` is the probe charges that had no callback, and an early return leaves it at zero. ``callbacks`` plus the internal charges plus ``probe_unbacked`` equals ``spent`` plus ``split_extras``.
+  The dict also counts the relaxations that ``converged`` or were ``capped``, the trials the screen dropped (``screened_out``) or the return test sent home (``returned``), the fresh-start branches run (``branch_draws``), their charged evaluations (``branch_spent``), the line-search geometries refused for overlap (``overlap_rejected``) and the ``basins`` registered.
+  On archive searches, ``charged`` and ``ledger.spent`` are that same charge total.
+  The Python entry point accepts ``branch_on_stall=True`` to run and report the fresh-start branch path.
+  The openconf pairing job (``scripts/openconf_h2h/h2h_job.py``) writes the ledger of each run into its ``job.json``.
+  Head-to-head scoring uses this one unit for both codes. Openconf requests energy and gradient separately, so its count remains ``energy_calls + grad_calls``. An anneal run records ``oracle_calls``, and its ``call_budget`` equals the search budget. A develop run has no ledger, so its ``oracle_calls`` is the harvest count. That count matches ``spent`` when the run charges no lattice pair rows. An atomic lattice run's ``spent`` also counts those rows. A job file with no ``oracle_calls`` still derives twice the search-point budget. Archive search checks the same callback identity as the other Python adapters.
+- ``dmc_population_optimize`` defaults (``target_n=None`` via
+  ``recommend_target_n``, ``steps_per_control=2``, ``beta0=1.0``) now match
+  Rust ``dmc_population_optimize``. ``box_ensemble_optimize``,
+  ``ensemble_optimize``, ``minimize``, and ``global_optimize`` expose the
+  remaining ``BoxEnsembleConfig``, ``GleEscapeConfig``, and
+  ``BoxCoverageConfig`` parameters; ``global_optimize_objective`` accepts
+  ``noise_sigma`` and ``policy``; ``osa_acceptance_rate`` and
+  ``recommend_target_n`` are exported at top level; and ``BasinBias``
+  exposes ``w0 >= 0``, ``merge_radius``, ``height``, ``well_depth``,
+  ``wells``, ``deepest_wells``, and ``cap_basins``.
+- ``gmin_losses2`` compares the parent preset, this tree with Morse
+  lengths on the pair minimum, and GMIN, and writes the rows under
+  ``$OUTPUT`` or ``/work/gmin-losses2``. The Snakemake output is a
+  stamp, so a rerun leaves the tracked table in place.
+- ``lattice::observed_basis_candidate`` builds a compact lattice
+  candidate from a well-conditioned Gabriel tetrahedron in the current
+  geometry. On a directed stall, a search whose geometry is free to move
+  can propose one lattice body grown from a contact tetrahedron of the
+  current structure. The cloud stops at as many sites as the body has
+  distinct 4-point frames. When that count is reached with fewer sites
+  than the structure has points, the stall proposes nothing. Cluster
+  hopping runs this probe once per basin on a side ledger, and only while
+  the remaining budget can pay for every distinct tetrahedron the point
+  count can present. It is on by default under ``Config::recommended``.
+  Rigid-body, molecular, frozen, and active-region configurations skip
+  it. Charging the side quench against the run budget moved the pinned
+  preset-walk and heated fingerprints in
+  ``metropolis_heat_follows_the_plateau`` and
+  ``lattice_exchange_follows_the_plateau`` in ``tests/plateau_heat.rs``.
+- ``methods::surrogate_level::polish_tip4p_minima`` hops on TIP4P from a
+  Cartesian start with oxygen first, then polishes the lowest distinct
+  cages with ``anc_quench::anc_minimize``. The polish keeps up to ``keep``
+  cages, and one cage when ``keep`` is zero.
+  The TIP4P hop leaves the caller's ledger uncharged.
+  Each polish evaluation charges that ledger, and the polish stops when
+  ``Ledger::remaining`` is zero.
+  The return value is ``SurrogatePolish``, with the cheap-model
+  ``calls``, the cheap hop's ``wall_s``, the ``polished`` count, and the
+  lowest finished ``best_energy`` and ``best_state``.
+- ``potentials::kj_per_kcal`` returns the ``readcon_core::units`` factor
+  from kcal to kJ.
+  That factor has the same bits as 4184/1000.
+- ``scripts/openconf_h2h/h2h_paired_stats.py`` compares one arm of a ``rows.csv`` with a base arm on the same seeds.
+  It reports the exact McNemar test on the discordant seeds, the invalid candidates of each arm, the median time per call outside the potential, and the Wilcoxon signed-rank test of those times.
+  The Wilcoxon p is exact for up to 50 pairs, with equal pairs dropped first, and the normal approximation past that.
+  ``scripts/openconf_h2h/rescore_diff.py`` lists the scored cells that differ between two ``rows.csv`` files of the same runs.
+- ``spectral::tridiagonal_jacobi_values`` returns the eigenvalues of a
+  real symmetric tridiagonal matrix, sorted ascending, by Jacobi sweeps.
+  ``spectral::tridiagonal_jacobi`` returns those eigenvalues and the
+  eigenvectors, one per column.
+  An empty diagonal returns an empty result.
+  A subdiagonal shorter than ``n - 1`` panics.
+- ``symmetrise::safe6_nearest_index_calls`` returns how many safe6
+  nearest-image lookups this process has made.
+  The counter is process-wide and stays on.
+- `anneal.decaf_atom_classes(frames, species, rcut=3.5, radius=None)` classifies the atoms of several frames by DECAF. It pools the species-resolved `local_nu3_z` rows of every atom and leader-clusters them. Without a radius it uses half the median distance between pooled rows, the default of `examples/decaf_local_classes.rs`, leaving out rounding-level distances between copies of one environment so a symmetric molecule keeps its equivalent atoms together. Classes are shared across frames. The Rust entry point is `anneal_core::decaf::atom_classes`, returning `Result<AtomClasses, AtomClassesError>`. `AtomClassesError` has variants `NoFrames`, `Ragged(usize, usize)`, `SpeciesLength(usize, usize, usize)`, `NonFinite`, `Cutoff` and `Radius`. `AtomClasses` carries `classes`, `radius`, `leaders` and `descriptor`. `leader_classes` clusters descriptor rows that are already computed, and `descriptor_rows` builds one frame's `local_nu3_z` rows.
+
+### Developer
+
+- A contract test checks that the root crate, the wheel crate and ``Cargo.lock``
+  name one ``rgpot-pair`` revision. Cargo resolves two revisions side by side
+  and links both copies of the kernels, so a bump that misses a manifest is
+  caught here and not in a built wheel.
+- Tests pin that the cluster-hopping torsion move leaves imine, oxime and amidine C=N bonds and azo N=N bonds alone, by bond length against the radii of the bonded atoms.
+- The CI sdist job runs ``scripts/check_installed_anneal.py`` before pytest,
+  as the release workflow does. The earlier check compared the module path
+  with ``python/anneal/__init__.py``, which an install and a shadowing
+  package both fail to match, so it could not fail.
+- The CI workflow contract tests parse ``ci.yml`` as YAML and check steps,
+  jobs and conditions, the way the release workflow tests do. The audit of
+  large files and the step that picks the macOS test matrix also run from
+  the contract tests, in a throwaway repository and shell.
+- The audit helpers run on macOS and on Python 3.10, and the tests start their child Python with ``sys.executable``, never a bare ``python3``.
+  ``paper/jctc/scripts/tblite_receipt.py`` and ``scripts/optbench/anneal_globalopt.py`` read TOML with ``tomli`` when ``tomllib`` is absent, and the ``testing`` extra and the CI test install declare ``tomli`` for Python before 3.11.
+  ``scripts/paper_audit.py`` matches the template switches in old revisions in Python after a fixed-string ``git grep``, since the BSD regex library has no ``\b``.
+  ``scripts/session_metadata.py`` records every CPU where the OS has no ``sched_getaffinity``.
+  ``scripts/machine_provenance.py`` reads the hardware UUID with ``ioreg`` and the CPU brand with ``sysctl`` on macOS; a host that offers neither still raises rather than record an invented value.
+- The release workflow contract tests parse ``release.yml`` as YAML. They check
+  the step order, that a step has no ``if`` or ``continue-on-error``, the exact
+  ``cargo publish`` command and the version it publishes, and the wheel matrix.
+  A step that moves, is skipped or swallows its exit status now fails them.
+- The release workflow's sdist smoke test runs ``scripts/check_installed_anneal.py``.
+  It fails unless ``anneal`` and ``anneal._core`` import from ``site-packages``
+  inside the venv the sdist was installed into. The earlier check compared the
+  module path with ``python/anneal/__init__.py``, which no interpreter started
+  at the repository root can return, so it could not fail.
+- The revision tests in ``pytest/test_paper_audit.py`` take their tip from the remote refs the audit counts as pushed, listed by ``audit_remote_refs()`` in ``scripts/paper_audit.py``, which the revision index reads too: ``origin/develop`` first, then ``origin/main`` while the audit counts it, then the rest of the set.
+  A clone that holds other remote branches, as the CI checkout does, no longer yields the alphabetically first or the newest ref, and the helper fails with a message when no audited branch is present.
+  ``scripts/paper_audit.py`` tests that a commit exists with one ``git cat-file --batch-check`` helper everywhere.
+- ``scripts/paper_audit.py`` fails when a cross-document label file differs from the output of ``cross_labels.py``, or when ``paper/jctc/logs/pdf-length.txt`` is missing, lacks a count, or holds a sha256 that does not match its source.
+  A rendered length outside the limits of ``pdf_length.py`` is reported as expected and does not fail the run.
+  ``pytest/test_paper_audit.py`` copies the paper sources to a scratch root and checks that an edited ``si.tex`` or ``macros.tex`` fails the audit.
+- ``scripts/paper_audit.py`` runs on a Python without numpy.
+  ``scripts/sc96_78_common.py`` imports numpy inside ``write_start``, the only function that draws starts, so the audit, which loads ``scripts/sc96_78_hits.py`` for the Sutton-Chen step, no longer pulls it in.
+  ``pytest/test_paper_audit.py`` runs the whole audit entry point with numpy, scipy and matplotlib refused by an import hook, requires exit status 0 and that no blocked import was even attempted, and checks that the same harness fails for a script that imports numpy.
+
+### Changed
+
+- An auxiliary rigid quench is recorded only when it is finite, sane,
+  stationary and clear of a centre clash, and a walk that has reached its
+  target spends no further evaluations. That record does not move the
+  main chain's stall clock, its escape target, or the reward paid to its
+  move allocator. A rigid contact is the
+  body's span, and not tighter than the cycle move's own threshold, so
+  on TIP4P it stays 2.5 angstroms. A failed chain reversal is not a move,
+  and a custom body can declare its bonds.
+  ``RigidBodyGeometry::new_bonded`` takes the sites, the species and the
+  bonds, and ``RigidBodyGeometry::new`` calls it with an empty bond list.
+  ``RigidBodyGeometry::bonds`` returns that list after each pair is ordered
+  and the list is sorted and deduped.
+  The archive walk no longer indexes past its kernels when every arm
+  reverses a chain, and it ends when it has no proposer.
+  A rigid search restores its separate chain incumbent on a ledger that
+  an atomic search had cleared.
+  The rigid search no longer prints a rigid_diag line to stderr. Its
+  side-walk counts are returned in the outcome as ``Outcome::rigid_path``.
+  That value is ``RigidPathDiag``, with ``shell``, ``archive``,
+  ``recorded``, ``withhold_nonfinite``, ``withhold_insane``,
+  ``withhold_overlap`` and ``withhold_gradient``. The Python
+  ``cluster_search`` carries them as a rigid_path dict for a rigid
+  body. A test checks that a rigid search writes nothing to stderr. ([#160](https://github.com/HaoZeke/anneal/issues/160))
+- A revision that a benchmark row cites must be a full 40-character SHA, a repository URL at a full SHA, or a pinned revision of another project. The record ingest and the ASE panel refresh refuse an abbreviated SHA through one shared validator.
+- A row of the openconf pairing benchmark names its host by a label, never by the machine's own name.
+  The label is ``BENCH_HOST`` when set, ``bench`` inside the bench namespace, and ``unlabelled`` otherwise (``scripts/openconf_h2h/bench_host.py``).
+  Scoring a run directory whose ``job.json`` predates the label no longer stops with a ``KeyError``; its rows read ``unlabelled``.
+- Bench scripts and board examples no longer write a raw hostname. ``host_label`` in ``scripts/machine_provenance.py`` keeps the sandbox name ``bench`` and turns any other name into a salted digest; shell scripts call ``machine_provenance.py host-label``. The TIP4P rerun drops its ``hostname`` column, so fresh output has the columns of the committed artifacts. The kernel boot id is likewise written as a salted digest through ``boot_label``, with ``machine_provenance.py boot-label`` for shell scripts. A test fails when a script reads the host or the boot id another way. Bank and catalog endpoints are logged through ``endpoint_label``, which keeps the port and replaces the host by its label, while the job still dials the real address. The Rust examples read the host name and boot id only in ``examples/common/host_label.rs`` and write ``unknown`` where the kernel gives none.
+- Campaign and panel scripts stamp ``machine_id`` as the literal ``unrecorded`` through ``machine_columns()``, which reads no host identifier. ``cpu_model`` still comes from that helper. Rows already on disk are not changed.
+- Cut fixed per-run overhead in ``cluster_hopping``, ``csm``,
+  ``assignment``, and ``lattice::candidate_from_basis`` while keeping
+  trajectories bit-identical. ``cluster_hopping`` no longer computes a
+  write-only ``PackingBank`` on every accepted hop and hoists environment
+  flag reads out of the acceptance loop. ``candidate_from_basis`` grows and
+  peels lattice clouds with deterministic integer-hashed indexed maps and
+  binary heaps instead of quadratic frontier scans. ``csm`` caches group
+  tables, precomputes class blocks, hashes cached operations without per-op
+  bit-vector allocations, and certifies duals in place. ``assignment``
+  reuses scratch buffers and keeps the AVX2 target region across the
+  shortest-paths, uniqueness, and Kuhn-Munkres loops.
+- Every script, bench runner, paper script and shell wrapper that checks a commit id calls ``scripts/revision_reach.py``: ``is_full_sha`` for a whole id, ``commit_id_pattern`` for text that may quote a prefix, and ``revision_reach.py full-sha`` for the shell. A test fails when a new forty-character hex check or machine id read appears elsewhere, with no exemption for a whole file.
+- Restricted crate publication to a minimal ``Cargo.toml`` include allowlist so
+  large research trees (for example ``paper/`` and ``bench/``) are not packaged,
+  while required crate build inputs remain included.
+- Reuse the coordinate and gradient buffers of a local relaxation check.
+  Objective calls, charged totals, and search results stay the same.
+- Symmetry detection takes the sine and cosine of a rotation once per
+  axis and order instead of once per rotated point. Deviations, detected
+  operations and symmetrised structures are unchanged bit for bit.
+- The full public API diff from 0.12.0 is in
+  [docs/source/api-diff-0.13.0](docs/source/api-diff-0.13.0.rst).
+  Rust items are listed for the default features and for the buildable
+  feature set, and the Python lines are the ``anneal._core`` surface.
+- The release workflow publishes ``anneal-core`` to crates.io only after the
+  sdist and every wheel are built. A tag that cannot reach PyPI no longer
+  leaves a crates.io release that cannot be undone.
+- ``BasinIndex::lookup`` skips a stored centre when the block sums of the
+  two descriptors already put it past the merge radius, before reading
+  the descriptor. The bound allows for the rounding of the sums, so every
+  lookup returns the basin the plain walk returns. It applies to metrics
+  whose new ``BasinMetric::is_euclidean`` is true, which
+  ``EuclideanMetric`` is.
+- ``ClusterKernels`` is ``#[non_exhaustive]``. A struct literal or a
+  ``match`` on it outside the crate no longer compiles without
+  ``ClusterKernels::new`` and a wildcard arm. A later kernel is not a
+  further breaking change.
+  ``ClusterKernels::new`` takes ``binary_lj`` after the Gupta kernel.
+- ``Ledger::hold_tail`` returns a ``TailHold`` for the calls it hid.
+  ``TailHold::calls`` is the count that hold still keeps hidden.
+  ``Ledger::release_tail`` takes that hold back and restores only its calls.
+  Dropping a hold restores whatever it still keeps. A release leaves the
+  hold empty, so the later drop does not restore those calls again. A hold
+  cannot be copied, a second release of it restores nothing, and a hold
+  from another ledger restores nothing, so one caller cannot release
+  another caller's reserve.
+- ``MotifCounts`` is ``LocalPairCounts`` and ``MotifClass`` is
+  ``DescriptorClass``. ``motif_counts`` and ``motif_class`` are
+  ``local_pair_counts`` and ``descriptor_class``. The count fields
+  ``five_fold``, ``fcc`` and ``hcp`` are ``ring_like``,
+  ``branch_disjoint`` and ``branch_shared``.
+  ``SPARSE_FIVE_FOLD_PER_ATOM`` and ``DENSE_FIVE_FOLD_PER_ATOM`` are
+  ``SPARSE_DESCRIPTOR_PER_ATOM`` and ``DENSE_DESCRIPTOR_PER_ATOM``.
+  ``MotifClass::None`` is ``DescriptorClass::Low``. ``descriptor_class``
+  returns ``DescriptorClass::Low`` when the ring-like density is 0, the
+  same density test on which ``motif_class`` returned ``MotifClass::None``.
+  ``Sparse``, ``Moderate`` and ``Dense`` keep their names, and ``index``
+  still returns 0, 1, 2 and 3 for ``Low``, ``Sparse``, ``Moderate`` and
+  ``Dense``. ``LocalPairCounts::contacts`` is the contact-pair count, the
+  field ``MotifCounts::contacts`` carried.
+
+  ``symmetrise::generate_group`` returns
+  ``Result<Vec<Rot>, GroupCapExceeded>``. A set that would pass ``cap``
+  before it closes is ``Err(GroupCapExceeded)``, whose ``elements`` are the
+  operations collected up to ``cap`` and whose ``cap`` is the cap that
+  stopped it. A caller that kept the truncated set takes ``elements``.
+  ``symmetrise::detect`` and ``symmetrise::detect_all`` skip a turn that
+  carries no atom onto another atom. ``symmetrise::best_order_about`` and
+  ``symmetrise::detect_orders`` are new.
+
+  ``Config::detected_symmetry``, set by ``Config::with_detected_symmetry``,
+  is off by default and is in the resolved configuration only when on.
+  On, detection scans every order the point count can hold instead of
+  ``[2, 3, 4, 5, 6]``, symmetry groups must close, tolerantly if the
+  operations are approximate, and the continuous-symmetry measure projects
+  onto the operations detected on the incumbent. Off, the orbit
+  completions of every ``OrbitCore``, the symmetry moves and the
+  continuous-symmetry measure are as before, bit for bit.
+  ``Activation::detected_symmetry`` likewise turns on the force-residual
+  and dominant-axis-order openings, and ``ClusterMove::OrbitComplete`` and
+  ``ClusterMove::PointSymmetrise`` carry a ``detected_symmetry`` field.
+
+  ``csm::propose`` projects onto ``D_5h``, ``C_5`` and ``C_i`` as before.
+  ``csm::propose_for`` takes the flag: on, it projects in the input frame
+  onto the detected operations that carry every atom onto an atom of its
+  own class, and its ``GroupProjection::group`` is ``"detected"``.
+- ``PyClusterConfig`` is defined in the private module ``cluster_config``.
+  ``anneal_core::python`` declares that module with ``mod cluster_config``
+  and the struct stays inside it, so the 0.12.0 path
+  ``anneal_core::python::PyClusterConfig`` is absent.
+  The pyo3 class name is ``Config``.
+  ``anneal._core`` registers that class, and ``anneal`` imports ``Config``
+  from ``anneal._core``.
+- ``archive_search`` returns ``Result<ArchiveOutcome, SearchError>``. A
+  non-finite opening quench is ``SearchError::NoFiniteStart``.
+- ``catalog::molecular::HARTREE_EV``, ``BOHR_ANGSTROM`` and ``WATER_RECORD_GRADIENT`` changed from constants to functions: ``hartree_ev()``, ``bohr_angstrom()`` and ``water_record_gradient()``.
+  Callers replace the path with a call.
+  The factors now come from ``readcon_core::units`` (CODATA 2018), as in rgpot, instead of a typed numeric literal, and the Python scripts read the same factors from ``scripts/codata2018.py``.
+  The values agree with the old literals to the digits the literals carried.
+- ``cluster_search(..., communicating=True)`` and
+  ``cluster_search(..., derived=True)`` now honour ``length_scale`` and
+  ``energy_scale``. Both presets used to ignore those arguments and run
+  at scale 1. A communicating run starts from
+  ``for_cluster_with_scales`` and keeps the orbit, recognition, and
+  surface schedule; the surface beta is
+  ``energy_scale / length_scale**4``. A derived run starts from
+  ``recommended_with_scales`` and still turns on the budget window and
+  the cost-asymmetric Bayes screen.
+- ``dmc_population_optimize`` no longer defaults ``target_n`` to 16 or
+  ``steps_per_control`` to 4. Omitting ``target_n`` now follows
+  ``recommend_target_n(budget, dim)``, which is between 8 and 36 and at
+  most ``budget / 6``. ``steps_per_control`` defaults to 2. ``beta0`` is
+  keyword-only and still defaults to 1. A caller who relied on a
+  population of 16 and 4 steps between controls gets a different
+  schedule.
+- ``lattice_search::run`` now scales the radius of its random starts when
+  ``min_separation`` is wider than the Lennard-Jones preset pair floor of
+  0.85. The radius is multiplied by ``min_separation / 0.85``, so starts
+  spread out for larger separations. At or below 0.85, including the
+  default 0.5, the radius is unchanged. A non-finite ``min_separation``
+  also leaves it unchanged.
+- ``length_scale`` and ``energy_scale`` now change ``ras=True``,
+  ``species``, and ``rigid`` searches. Those runs used to keep the
+  unit-scale start, temperature, and merge radius when a scale was
+  passed. A species or rigid geometry is drawn at ``length_scale``, and
+  its energies follow ``energy_scale``. An archive search uses
+  ``recommended_with_scales``.
+- ``scripts/session_metadata.py`` records ``dirty``, whether ``git status --porcelain`` lists a change or an untracked file, for the checkout and for ``anneal_repro``, and ``openmp_in_use``, the OpenMP runtime named by the libraries mapped into the recorder or by the dynamic section of the command's executable. A runtime or a state that cannot be established is recorded as ``unknown`` or null, never inferred from the installed libraries.
+
+### Fixed
+
+- A GFN2 call that returns success with ``rgpot_xtb_last_eval_flags`` bit 0
+  set (``RGPOT_XTB_EVAL_SCC_RESCUED``) is an unconverged SCC. The worker
+  rejects it, so the energy is not finite and that geometry cannot be
+  stored as a target, a best, or an answer. A dropped status leaves a zero
+  force buffer; a non-finite energy is not accepted as that force.
+  rgpot-core stays crates.io 3.5.1. The flag word is read with ``dlsym``
+  when the loaded engine exports it. That symbol is the rgpot 3.8.0
+  engine ABI (``ac6f6f5f``), which is not on crates.io. An engine without
+  the symbol is unchanged.
+- A ``TailHold`` that went out of scope without ``Ledger::release_tail``
+  kept its calls hidden, so the ledger budget stayed short. Dropping the
+  hold now returns those calls, including on an early return or an error.
+  Releasing the hold and then dropping it still restores them once.
+  A hold is ``Send``. Guards that drop on different threads, or that
+  drop while the ledger grants or hides more calls, no longer lose each
+  other's updates. The ledger budget and its held count change together,
+  so no call stays hidden.
+- A caller stop during the main hop quench now keeps that quench's lowest
+  evaluated state as the run's answer. Side-ledger charges made before the
+  stop are added up to the budget that remains, so the charged count matches
+  the evaluations the run performed.
+- A capped ``BasinIndex`` reuses its latest seat once ``with_cap`` or
+  ``set_cap`` is full. ``push``, ``basin_of`` and a ``BasinBias`` deposit
+  follow that seat, which is what a rigid chain does past 2048 basins.
+- A run closed by its target or a caller stop inside a quench now reports
+  the lowest energy the potential returned, with its geometry. The
+  observed-basis probe and the auxiliary quenches recorded through
+  ``record_quenched_answer`` used to drop that point when the certifying
+  gradient could not be charged on a closed run, so ``Outcome::best``
+  could sit above the lowest evaluated energy. Calls a side quench made
+  before it raised the caller stop are also settled on the run's ledger
+  (``Ledger::charge_many``), so ``Outcome::charged`` matches the
+  potential evaluations the run made.
+- A stall arm that cannot act is now redrawn among the arms not yet
+  tried for that stall. Only the arm that acts is scored, and its
+  score is the energy that action reached, so an idle trail draw no
+  longer leaves the stall posterior at its prior.
+- A tuned-GMIN row is now refused when its harness commit, even an ancestor of HEAD or a repository URL form, lacks the recorded data blob or the tuned.py of HEAD. The one accepted tuned.py rewrite applies only to the recorded harness commit, and a side commit may no longer change a Python file under ``scripts/`` that tuned.py can import.
+- Archive search reconciles its Python charge identity after the callback
+  error is finished, so a ``KeyboardInterrupt`` or another ending exception
+  is re-raised instead of a panic. ``NoFiniteStart`` is a ``ValueError`` and
+  ``UnnamedCharge`` is a ``RuntimeError`` on every Python path.
+  A search compares the screen, full and check charges it added with its own
+  relaxation counters, so a ledger that already holds named charges, such as
+  after ``polish_answer``, is not an abort.
+  ``search_from_with_history`` returns ``SearchError::UnnamedCharge`` when the
+  run ends with an unnamed charge, as it does at the start.
+  ``SearchError`` is ``#[non_exhaustive]``.
+  ``SearchError::UnnamedCharge`` carries ``count: usize``, the unnamed
+  units present when the search refused them.
+  A develop harvest matches ``spent`` only when the run charges no lattice
+  pair rows. An atomic lattice run's ``spent`` also counts those rows.
+- Cap GMIN by ``GRADT=true`` gradient passes while refusing post-abort
+  ``GRADT=false`` energy-only entries and reporting pre-abort energy-only
+  entries separately, and key every GMIN build cache on source revision,
+  tarball digest, cap and patch contents, and compile options.
+- Crate packages now exclude Python bytecode and cache directories created while
+  testing the scripts, keeping generated files out of the published archive.
+- Every benchmark row writer now reads the ``ANNEAL_MACHINE_ID`` and ``ANNEAL_CPU_MODEL`` hand-off that the row provenance notes describe, through ``machine_columns()``. Only one of the two, or an identity that is not a salted SHA-256 digest, is refused. The unused ``environment()`` helper is gone.
+- Kernel installation now selects its packaged fallback inside ``anneal-core``
+  instead of exposing a private configuration name to crates that call the
+  installation macro.
+- Native rigid-potential searches now keep internal evaluations in block
+  coordinates while translating interleaved Python inputs and outputs.
+  Structured ``Config.reoccupy`` and ``Config.hmc`` values reject mismatched
+  point counts, and ``rigid_body_geometry`` is read-only so rigid-body
+  invariants stay atomic. The ASE adapter rejects unsupported restart files,
+  honours ``master=False`` for trajectory output, and preserves ASE's
+  one-shot semantics for nonpositive observer intervals.
+- Plain ``rcycle`` now reads the anchor and donors from the declared
+  bond graph. It picks oxygen and hydrogen by atomic number only when a
+  geometry declares no bonds.
+- Record a salted physical-machine identifier, CPU model, and GMIN build key
+  across all paper and GMIN benchmark runners while retaining the compatibility
+  hostname, stage ``machine_provenance.py`` into isolated work directories,
+  record all build-key inputs (``cap=``, ``patch=``, ``fc=``, ``cc=``, ``cxx=``,
+  ``fcflags=``, ``cppflags=``) and ``binary_sha256=`` in ``gmin-source.txt``,
+  reuse saved GMIN rows only when both ``code_revision`` and ``gmin_build_key``
+  match (rejecting mismatches naming the field), mark missing provenance on
+  reused legacy ``metal_h2h`` rows as ``unknown`` in summaries, and refuse
+  legacy schemas or mixed sample provenance unless panel runners target an
+  alternate ``--out`` directory or explicitly opt in with ``--overwrite-legacy``.
+- Release wheels build with the ``graphkey`` feature, so the documented
+  ``cluster_search(ras=True)`` runs in a published wheel instead of
+  raising that the feature is missing.
+- Scaled cluster searches now scale liquid-density start spheres in the Rust
+  core and preserve ``length_scale`` and ``energy_scale`` on stock
+  ``species`` and ``rigid`` runs without panicking across Python.
+  ``anneal.Config`` additionally exposes ``rigid_body_geometry``,
+  ``two_phase``, ``surfaces``, ``reoccupy``, ``hmc``, and
+  ``with_rigid_bodies``, PyO3 extension classes are marked ``@final`` in
+  ``_core.pyi`` and verified by ``mypy.stubtest``, and the
+  ``cluster_search`` docstring documents the full result surface.
+- The ACE factorial continues past 20! as a running product of the cached
+  table, which stays exact through 20!. ACE results at ``l_max`` 7 and 8
+  change because those couplings divide by ``(l1 + l2 + l3 + 1)!``.
+- The GFN2 examples built on ``examples/common/rgpot_eindir.rs`` descend
+  on the energy again. ``rgpot_xtb_force`` already writes the force,
+  -dE/dx in eV/Å, and the callback negated it a second time before rgpot
+  negated it to make the objective gradient, so every quench climbed.
+  The callback now publishes the engine force unchanged. The unreleased
+  ``anneal_core::xtb_gradient`` module, which held that extra negation,
+  is removed. ``tests/rgpot_xtb_gradient.rs`` checks the objective
+  gradient against a central difference of the engine energy.
+- The Meson build's sealed `libanneal_core.a` keeps only anneal's C ABI global. Since the archive was packed into one object, it also exported the Rust standard library, so a consumer that links it beside another Rust static archive (gpridge with rgmin's) failed with multiple definitions.
+- The ``enter_*.sh`` wrappers copy the local modules a staged campaign script imports, found by ``scripts/stage_python.py``, instead of a hand-kept list, so a staged script no longer stops on a missing module. A test checks every wrapper.
+- The benchmark row provenance notes describe how ``machine_id`` and ``cpu_model`` are read on macOS (``ioreg`` and ``sysctl``), the order of the Linux sources, and the ``ANNEAL_MACHINE_ID`` and ``ANNEAL_CPU_MODEL`` hand-off.
+- The generic packing probe relaxes its candidates as diagnostic quenches.
+  Through ``search_from`` those quenches used the walk's own quench, so the
+  surface portfolio counted each probe screening pass as a hop of the held
+  block and each probe minimum as a block result. That moved the block
+  boundary and the reward of later blocks. ``search_from`` now honours
+  ``Ledger::is_diagnostic_quench``: a diagnostic quench descends on the
+  plain surface and leaves the portfolio and the local-step decision with
+  the walk.
+- The generic packing probe's quenches still reached the walk's own
+  quench-boundary record and, under a single fixed ``two_phase``
+  transform with no learned portfolio, could still descend on that
+  transformed surface instead of the plain one. The quench-boundary
+  record is what a checkpoint snapshot exposes to a caller's
+  Good-Turing retire decision, descriptor-catalog candidate feed, or
+  readcon minima corpus, so a probe's quenches could reach any of
+  those as if the walk itself had found them. ``search_from`` now
+  leaves a diagnostic quench's boundary unrecorded and always routes
+  it to the plain surface, matching ``Ledger::is_diagnostic_quench``
+  on every surface mode a run can be configured with.
+- The molecular-cluster example is documented as GFN2-xTB through
+  ``libxtb_engine.so``. ``surface_hop_on_best`` is recorded and not
+  applied. The Sutton-Chen and Morse hit pages were rewritten from
+  their runs. A cycle-reversal comparison, a one-start TIP4P printout
+  and the landfold survey table no longer copy numbers the documented
+  commands did not print. The vesin build names the 0.6.2 source layout.
+- The native library archives on the GitHub release carry
+  ``include/dlpack/dlpack.h``. ``anneal-core.h`` includes ``<dlpack/dlpack.h>``,
+  and the archives held only the three anneal headers, so a C consumer of an
+  extracted archive failed to compile. The release job now compiles a consumer
+  against each archive before it uploads it.
+- The paper table generators, the paper audit and the record ingest now share one check of a tuned GMIN row and one definition of a held revision, in ``scripts/revision_reach.py``. The generator no longer keeps a copy that could give a different verdict for the same row.
+- The runnable user-doc examples follow the current calls. A batched
+  ensemble objective returns one value per chain. Landfold is invoked
+  with ``cargo run``, because ``.cargo/config.toml`` does not put the
+  binary in ``target/release``. ``molecular_cluster`` is checked with
+  ``rgpot-ex``, ``featomic``, and ``bank-rpc`` together. The
+  twelve-molecule TIP4P page no longer quotes a summary this tree
+  does not print.
+- Voided GFN2 Si13 references are no longer treated as valid by the audit,
+  rescore, or floor-gate tooling. ``filter_rows`` in
+  ``scripts/covalent_h2h/gfn2_crest.py`` applies ``--anneal-revision`` and
+  ``--false-hits`` the same way to summaries and rescores; a named false
+  hit counts as a miss at its budget, with ``best`` set to its ``xtb_eV``.
+- ``ANNEAL_REPRODUCIBLE_ARCHIVE=1`` builds the Meson cargo static archive with
+  remapped source, target, and ``CARGO_HOME`` paths. A target directory inside
+  the source tree, such as a Meson build directory in the checkout, maps to
+  ``/build`` rather than ``/source``. The archive written after ``ld -r`` has a
+  zero mtime, uid, and gid, including when the archiver has no deterministic
+  mode. The default build is unchanged.
+- ``ClusterMove::Plane`` takes the sine and cosine of its drawn turn from
+  ``libm::sincos``. That seeded rotation matches across hosts. The plane
+  and the choice of cap or slab are drawn as before, and the move still
+  names no packing.
+- ``anneal._core.cluster_search`` and the remaining ``_core`` optimizer and
+  ledger docstrings now document every returned dictionary field and match
+  the runtime ``length_scale`` / ``energy_scale`` preset rules.
+- ``bench/gmin-tuned/README.md``, the procedure ``scripts/gmin_panel/tuned.py`` reads in ``--self-test`` and splices results into in ``--report``, is restored, so both modes run again.
+  ``paper/jctc/labels-manuscript.tex`` and ``paper/jctc/labels-si.tex`` are rewritten by ``cross_labels.py`` to match the labels of ``manuscript.tex`` and ``si.tex``, and ``paper/jctc/logs/pdf-length.txt`` records the current manuscript, macros and label sources.
+- ``cluster_search(ras=True)`` draws its start where the normal search does,
+  through ``cluster_hopping::search_start``: a point cluster at liquid
+  density. It drew from the container sphere before, so one seed gave the
+  two searches different starts. ``Config.search_start(seed)`` and
+  ``Config.liquid_start_radius(n)`` expose the rule in Python.
+- ``ras=True`` raises ``ValueError`` when the opening quench is not finite.
+  An objective that is never finite used to abort that call. The other
+  search path already raised ``ValueError`` for the same miss. Later hops
+  on the archive walk return the same error, and evaluations already
+  spent stay on the ledger.
+- ``scripts/gmin_panel/tuned.py --verify`` no longer runs the ``command`` text of a stored row. It rebuilds the command from the row's system, code and seed, refuses a row whose stored command, budget or ``data_blob`` differs, and runs only the rebuilt one. An evaluation row's ``data_blob`` is now the blob of the input bytes GMIN read: each run copies the input to a scratch ``$ROOT`` and refuses an input that differs from HEAD. An evaluation does not start when ``tuned.py`` or a module it loaded from ``scripts/`` differs from the ``harness_commit`` it records, every binary is hashed before each run, and the anneal arm needs a clean checkout of ``anneal_commit``. ``enter_tuned.sh`` passes its paths to ``tuned.py`` as quoted words and builds the examples from the recorded base on every entry.
+- ``scripts/ingest_record.py`` refuses a record when any revision field of any row is blank, ``unknown`` or not a commit, whatever other valid commits the row holds, as the paper audit counts such a field as unrecorded. A tuned-GMIN row is accepted when ``paper_audit.py`` accepts it, so a record whose harness is a side commit that matches the data and ``tuned.py`` of ``HEAD`` is no longer refused. The summary of the ASE panel, the paper tables, the GMIN panel, the audit and the ingest of a record share one rule for a held commit, an ancestor of ``HEAD`` (``scripts/revision_reach.py``), so a commit that is in the object store but not an ancestor is held by none of them.
+- ``scripts/ingest_record.py`` stages each row file beside its destination and moves it into place with ``os.replace``, and puts every file it may have touched back as it was when a generator fails. The table generators of the ASE panel, the paper and the GMIN panel write through ``scripts/atomic_write.py``, so a failed write leaves the old file and no temporary file.
+- ``soap::contact_cutoff`` follows the length its spec is written
+  at. The default spec still returns 1.35. A spec at half that
+  length returns half the cutoff.
+
+
 ## [0.12.0](https://github.com/HaoZeke/anneal/tree/v0.12.0) - 2026-11-16
 
 ### Added
