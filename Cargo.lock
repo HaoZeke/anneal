@@ -1383,7 +1383,6 @@ checksum = "7d37b50d4e1643620f68f9f37c8a55a444a44ca4166b87b86959bfb300aca463"
 dependencies = [
  "cc",
  "minimage 0.2.3",
- "rayon",
 ]
 
 [[package]]

@@ -113,9 +113,7 @@ jobs:
       - name: Package the crate
         id: package
         if: ${{ !cancelled() }}
-        run: |
-          git diff -- Cargo.lock || true
-          cargo package
+        run: cargo package
 
       - name: Check packaged default features against crates.io
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
