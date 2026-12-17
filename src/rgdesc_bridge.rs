@@ -2,7 +2,7 @@
 //! clustering, and constrained Tikhonov Jacobian pullback to `rgdesc-core`.
 
 use crate::soap::SoapSpec;
-use ndarray::{Array1, Array2, ArrayView1, ArrayView2};
+use ndarray::{Array2, ArrayView1, ArrayView2};
 use rgdesc_core::{
     AceConfig, AceDescriptor, Aggregation, CellSpec, CutoffSmoothing, DescError, Descriptor,
     Normalization, PullbackConfig, PullbackConstraints, PullbackResult, RadialBasisKind,
@@ -39,7 +39,7 @@ pub fn eval_soap_with_jacobian(
     let plan = SoapDescriptor::new(soap_config_from_spec(spec))?;
     let (flat, jac) = plan.compute_with_jacobian(&sys)?;
     let n = positions.len();
-    let d_atom = if n == 0 { 0 } else { flat.len() / n };
+    let d_atom = flat.len().checked_div(n).unwrap_or(0);
     let mat = Array2::from_shape_vec((n, d_atom), flat)
         .map_err(|e| DescError::InvalidConfig(e.to_string()))?;
     Ok((mat, jac))
@@ -96,6 +96,7 @@ pub fn cluster_descriptors(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ndarray::Array1;
 
     #[test]
     fn rgdesc_bridge_soap_ace_and_pullback_smoke() {
