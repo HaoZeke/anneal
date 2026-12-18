@@ -242,6 +242,9 @@ pub mod sampler;
 /// Successive-halving population control for a live coordinator roster.
 pub mod scaling;
 pub mod screen;
+/// rgconf TOML overlay for [`soap::SoapSpec`].
+#[cfg(feature = "conf")]
+pub mod conf;
 /// SOAP power spectrum and Cartesian pullback through `∂p/∂R`.
 pub mod soap;
 /// Gradient-enhanced Gaussian process over structures, with a SOAP kernel.
