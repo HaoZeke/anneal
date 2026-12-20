@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 <!-- towncrier release notes start -->
 
+## [0.14.0](https://github.com/HaoZeke/anneal/tree/v0.14.0) - 2026-12-20
+
+### Changed
+
+- Upgrade `rgsafemath-core` to 0.10.0 across annealing, thermodynamic integration, and landscape reductions for SIMD-accelerated compensated norms, sums, and subnormal-safe Kahan angles.
+
+
 ## [0.13.0](https://github.com/HaoZeke/anneal/tree/v0.13.0) - 2026-12-17
 
 ### Removed
