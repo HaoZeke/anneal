@@ -770,6 +770,7 @@ struct SubTree {
     min_sep: f64,
 }
 
+#[inline]
 fn log_sum_exp(a: f64, b: f64) -> f64 {
     if !a.is_finite() {
         return b;
@@ -777,8 +778,7 @@ fn log_sum_exp(a: f64, b: f64) -> f64 {
     if !b.is_finite() {
         return a;
     }
-    let m = a.max(b);
-    m + (-(a - b).abs()).exp().ln_1p()
+    rgsafemath_core::log_add_exp_certified(a, b)
 }
 
 /// Stan's generalised no-U-turn criterion.

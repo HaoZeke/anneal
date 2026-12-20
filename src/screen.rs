@@ -445,26 +445,13 @@ fn ln_gamma(z: f64) -> f64 {
     (2.0 * std::f64::consts::PI).sqrt().ln() + (z + 0.5) * t.ln() - t + acc.ln()
 }
 
-/// Standard normal CDF, by the error function's rational approximation.
+/// Standard normal CDF via certified complementary error function,
+/// avoiding catastrophic lower-tail cancellation in `1 + erf(z / sqrt(2))`.
 ///
 /// Kept for the Student-t reference test. The screen tail does not call it.
 #[cfg(test)]
 fn normal_cdf(z: f64) -> f64 {
-    0.5 * (1.0 + erf(z / std::f64::consts::SQRT_2))
-}
-
-/// Abramowitz and Stegun 7.1.26, absolute error below 1.5e-7.
-#[cfg(test)]
-fn erf(x: f64) -> f64 {
-    let s = if x < 0.0 { -1.0 } else { 1.0 };
-    let x = x.abs();
-    let t = 1.0 / (1.0 + 0.327_591_1 * x);
-    let y = 1.0
-        - (((((1.061_405_429 * t - 1.453_152_027) * t) + 1.421_413_741) * t - 0.284_496_736) * t
-            + 0.254_829_592)
-            * t
-            * (-x * x).exp();
-    s * y
+    0.5 * rgsafemath_core::erfc_certified(-z * std::f64::consts::FRAC_1_SQRT_2)
 }
 
 #[cfg(test)]

@@ -1120,16 +1120,21 @@ pub fn push_away_means(
         .filter(|held| held.len() == here.len() && held.iter().all(|value| value.is_finite()))
         .map(Vec::as_slice)
         .collect();
-    let distance = |point: ArrayView1<f64>, peer: &[f64]| {
-        point
-            .iter()
-            .zip(peer)
-            .fold(0.0_f64, |norm, (a, b)| norm.hypot(a - b))
+    let mut diff_buf = vec![0.0_f64; here.len()];
+    let mut distance = |point: ArrayView1<f64>, peer: &[f64]| -> f64 {
+        for ((slot, &a), &b) in diff_buf.iter_mut().zip(point.iter()).zip(peer.iter()) {
+            *slot = a - b;
+        }
+        rgsafemath_core::blue_norm2(&diff_buf)
     };
-    let (nearest, clearance) = peers
-        .iter()
-        .map(|peer| (*peer, distance(here.view(), peer)))
-        .min_by(|a, b| a.1.total_cmp(&b.1))?;
+    let mut nearest_pair: Option<(&[f64], f64)> = None;
+    for &peer in &peers {
+        let d = distance(here.view(), peer);
+        if nearest_pair.is_none_or(|(_, best)| d.total_cmp(&best).is_lt()) {
+            nearest_pair = Some((peer, d));
+        }
+    }
+    let (nearest, clearance) = nearest_pair?;
     if !clearance.is_finite() || clearance == 0.0 {
         return None;
     }
@@ -1140,10 +1145,13 @@ pub fn push_away_means(
         .collect();
     let stepped = packing_step_nu3(x, spec, &direction, rmsd, None, None);
     let mut displacement = &stepped - &x;
-    let size = displacement
-        .iter()
-        .fold(0.0_f64, |norm, value| norm.hypot(*value))
-        / (x.len() as f64 / 3.0).sqrt();
+    let disp_norm = if let Some(s) = displacement.as_slice() {
+        rgsafemath_core::blue_norm2(s)
+    } else {
+        let tmp: Vec<f64> = displacement.iter().copied().collect();
+        rgsafemath_core::blue_norm2(&tmp)
+    };
+    let size = disp_norm / (x.len() as f64 / 3.0).sqrt();
     if !size.is_finite() || size == 0.0 {
         return None;
     }

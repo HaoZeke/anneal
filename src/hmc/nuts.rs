@@ -101,11 +101,10 @@ struct SubTree {
     divergent: bool,
 }
 
-/// log_sum_exp(a, b) = max(a, b) + ln(1 + exp(-|a - b|)).
+/// log_sum_exp(a, b) = max(a, b) + ln(1 + exp(-|a - b|)), backed by `rgsafemath_core`.
+#[inline]
 fn log_sum_exp(a: f64, b: f64) -> f64 {
-    let m = a.max(b);
-    let d = (-((a - b).abs())).exp();
-    m + d.ln_1p()
+    rgsafemath_core::log_add_exp_certified(a, b)
 }
 
 /// Recursive build_tree mirroring Stan `base_nuts.hpp:122-265`.

@@ -19,7 +19,7 @@ version = "0.13.0"
 name = "anneal-core"
 version.workspace = true
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 license = "MIT"
 description = "Simulated annealing components built on the eindir typed primitives."
 repository = "https://github.com/HaoZeke/anneal"
@@ -148,6 +148,7 @@ rgconf = { version = "0.6", optional = true }
 # The Thomson cover is pinned to one bit pattern. The `arch` feature
 # switches sqrt and fma to the host, so both targets use the soft path.
 libm = { version = "0.2.16", default-features = false }
+rgsafemath-core = "0.10.0"
 
 [dev-dependencies]
 # Free-cluster Morse, Lennard-Jones, and Gupta. This revision carries

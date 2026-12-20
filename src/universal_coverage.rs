@@ -920,20 +920,9 @@ fn normal_pdf(value: f64) -> f64 {
     (-0.5 * value * value).exp() / std::f64::consts::TAU.sqrt()
 }
 
+#[inline]
 fn normal_cdf(value: f64) -> f64 {
-    0.5 * (1.0 + erf(value / std::f64::consts::SQRT_2))
-}
-
-fn erf(value: f64) -> f64 {
-    let sign = if value < 0.0 { -1.0 } else { 1.0 };
-    let value = value.abs();
-    let t = 1.0 / (1.0 + 0.327_591_1 * value);
-    let approximation = 1.0
-        - (((((1.061_405_429 * t - 1.453_152_027) * t) + 1.421_413_741) * t - 0.284_496_736) * t
-            + 0.254_829_592)
-            * t
-            * (-value * value).exp();
-    sign * approximation
+    0.5 * rgsafemath_core::erfc_certified(-value / std::f64::consts::SQRT_2)
 }
 
 fn signed_unit(state: &mut u64) -> f64 {

@@ -291,25 +291,19 @@ impl Prior {
     }
 
     /// Normalising constant of the truncated shape prior, for reporting the
-    /// prior mass the truncation discards.
+    /// prior mass the truncation discards. Uses `erfc_certified` when both
+    /// bounds lie on the same side of zero to avoid tail cancellation.
     pub fn shape_mass(&self) -> f64 {
-        let phi = |x: f64| 0.5 * (1.0 + erf(x / 2.0_f64.sqrt()));
-        phi(self.xi_hi / self.xi_scale) - phi(self.xi_lo / self.xi_scale)
+        let lo = self.xi_lo / (self.xi_scale * std::f64::consts::SQRT_2);
+        let hi = self.xi_hi / (self.xi_scale * std::f64::consts::SQRT_2);
+        if lo >= 0.0 && hi >= 0.0 {
+            0.5 * (rgsafemath_core::erfc_certified(lo) - rgsafemath_core::erfc_certified(hi))
+        } else if lo <= 0.0 && hi <= 0.0 {
+            0.5 * (rgsafemath_core::erfc_certified(-hi) - rgsafemath_core::erfc_certified(-lo))
+        } else {
+            0.5 * (rgsafemath_core::erf_certified(hi) - rgsafemath_core::erf_certified(lo))
+        }
     }
-}
-
-/// Abramowitz and Stegun 7.1.26, accurate to 1.5e-7 absolute, which is well
-/// inside what a prior-mass report needs.
-fn erf(x: f64) -> f64 {
-    let s = x.signum();
-    let x = x.abs();
-    let t = 1.0 / (1.0 + 0.3275911 * x);
-    let y = 1.0
-        - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t
-            + 0.254829592)
-            * t
-            * (-x * x).exp();
-    s * y
 }
 
 /// Quadrature resolution for the two-dimensional posterior.
@@ -1296,7 +1290,7 @@ mod tests {
             "truncation discards {outside:.5}"
         );
         // Of which the part above the upper cut.
-        let above = 0.5 * (1.0 - erf(2.0 / 0.5 / 2.0_f64.sqrt()));
+        let above = 0.5 * rgsafemath_core::erfc_certified(2.0 / 0.5 / 2.0_f64.sqrt());
         assert!(
             (above - 3.17e-5).abs() < 1e-6,
             "upper truncation discards {above:.3e}"

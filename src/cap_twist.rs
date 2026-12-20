@@ -299,9 +299,9 @@ mod tests {
             t[2] * z[0] - t[0] * z[2],
             t[0] * z[1] - t[1] * z[0],
         ];
-        let kn = dot(k, k).sqrt();
+        let kn = rgsafemath_core::blue_norm2(&k);
         let k = scaled(k, 1.0 / kn);
-        let angle = (dot(t, z) / norm).acos();
+        let angle = rgsafemath_core::angle_rad(&t, &z);
         let (s, c) = angle.sin_cos();
         let mut x = vec![0.0, 0.0, 0.0];
         for p in v {
