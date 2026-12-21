@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Changed
 
-- Upgrade `rgsafemath-core` to 0.10.0 across annealing, thermodynamic integration, and landscape reductions for SIMD-accelerated compensated norms, sums, and subnormal-safe Kahan angles.
+- Add `rgsafemath-core` 0.10.1 for certified `erfc_certified`, `erf_certified`, `log_add_exp_certified`, `blue_norm2`, and subnormal-safe Kahan `angle_rad` across `tail`, `universal_coverage`, `soap`, `screen`, `funnel_bo`, `cap_twist`, `hmc::{hop, nuts}`, and `methods::{nested, portfolio}`.
 
 
 ## [0.13.0](https://github.com/HaoZeke/anneal/tree/v0.13.0) - 2026-12-17

@@ -2,7 +2,7 @@
 name = "anneal-python"
 version.workspace = true
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 description = "The anneal._core extension module, with the rgpot cluster kernels installed"
 license = "MIT"
 publish = false

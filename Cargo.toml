@@ -148,7 +148,7 @@ rgconf = { version = "0.6", optional = true }
 # The Thomson cover is pinned to one bit pattern. The `arch` feature
 # switches sqrt and fma to the host, so both targets use the soft path.
 libm = { version = "0.2.16", default-features = false }
-rgsafemath-core = "0.10.0"
+rgsafemath-core = "0.10.1"
 
 [dev-dependencies]
 # Free-cluster Morse, Lennard-Jones, and Gupta. This revision carries
