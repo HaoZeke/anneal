@@ -45,7 +45,7 @@ pub fn read_system(path: &str) -> (Array1<f64>, Vec<u32>, Vec<usize>, [f64; 9]) 
     let mut species = Vec::new();
     let mut seeds = Vec::new();
     for (i, a) in frame.atom_data.iter().enumerate() {
-        pos.extend_from_slice(&[a.x, a.y, a.z]);
+        pos.extend_from_slice(&frame.xyz_at(i));
         species.push(readcon_core::helpers::symbol_to_atomic_number(&a.symbol) as u32);
         if !a.is_fixed() {
             seeds.push(i);

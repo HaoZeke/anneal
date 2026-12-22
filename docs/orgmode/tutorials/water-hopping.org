@@ -11,7 +11,7 @@ In this tutorial you run the rigid basin-hopping search on twelve water molecule
 The water model is the transferable intermolecular potential with four points (TIP4P).
 You read its summary, plot its trace, and check the result against the published minimum.
 
-To run the search and plot its trace you need Rust 1.89 or newer, which this crate requires, and Python with matplotlib.
+To run the search and plot its trace you need Rust 1.89 or newer, a C compiler and CMake, which this crate requires, and Python with matplotlib.
 Everything runs from the repository root.
 
 * Build the driver

@@ -25,6 +25,8 @@ towncrier-build = { cmd = "uvx --from 'towncrier==26.9.0' towncrier build", desc
 rust       = ">=1.89"
 uv         = ">=0.6.0"
 capnproto  = ">=1,<2"
+# readcon-core compiles zlib-ng, which is built with CMake.
+cmake      = "*"
 
 [feature.python.dependencies]
 python  = ">=3.10"

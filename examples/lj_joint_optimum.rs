@@ -1002,10 +1002,8 @@ fn read_optbench_start(
                 frame.atom_data.len()
             ));
         }
-        let coordinates = frame
-            .atom_data
-            .iter()
-            .flat_map(|atom| [atom.x, atom.y, atom.z])
+        let coordinates = (0..n)
+            .flat_map(|index| frame.xyz_at(index))
             .collect::<Vec<_>>();
         if coordinates.iter().any(|value| !value.is_finite()) {
             return Err(format!("{} contains nonfinite coordinates", path.display()));
