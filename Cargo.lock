@@ -51,7 +51,7 @@ dependencies = [
  "libc",
  "libloading",
  "libm",
- "linkcell 0.3.11",
+ "linkcell 0.8.7",
  "metatensor",
  "nauty-pet",
  "ndarray 0.17.2",
@@ -1479,6 +1479,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "linkcell"
+version = "0.8.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "05f7b6560a72b223f0e8e7315fb9ad84af019310ece6731ee4f484d2fc629ee4"
+dependencies = [
+ "cc",
+ "minimage 0.3.5",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1573,6 +1583,12 @@ name = "minimage"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1d618b9714c2b6d2a72601fe8895134c44db19d5f0ba59958449d92257a0c9f4"
+
+[[package]]
+name = "minimage"
+version = "0.3.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "162c3a0a2d8af363a62c54afbf4c8e3fe581ca3487f8d41e320c6271d6613401"
 
 [[package]]
 name = "minimal-lexical"

@@ -113,8 +113,7 @@ nauty-pet = { version = "0.14", optional = true }
 thiserror   = "2"
 ndarray     = "0.17"
 dlpk        = { version = "0.1.5", features = ["ndarray", "half"] }
-# Published 0.3.11 is the previous git pin, sources included.
-linkcell    = { version = "=0.3.11", default-features = false }
+linkcell    = { version = "=0.8.7", default-features = false }
 # eindir-core 0.6.0 on crates.io matches the previous git pin's sources.
 eindir-core = { version = "0.6.0", features = ["capi"] }
 rgmin = "0.5.2"
