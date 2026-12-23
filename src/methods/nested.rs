@@ -405,7 +405,7 @@ impl VolumeCurve {
     }
 }
 
-/// Certified `erf` backed by `rgsafemath_core::erf_certified` (`< 0.75 ULP`).
+/// Certified `erf` backed by `rgsafemath_core::erf_certified` (`< 0.52 ULP`).
 #[inline]
 fn erf_approx(x: f64) -> f64 {
     rgsafemath_core::erf_certified(x)
