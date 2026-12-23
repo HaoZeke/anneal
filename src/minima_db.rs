@@ -18,6 +18,7 @@ use crate::catalog::SignatureDigest;
 use ndarray::ArrayView1;
 use readcon_core::helpers::atomic_number_to_symbol;
 use readcon_core::types::{ConFrameBuilder, meta};
+use readcon_core::units::{parse_unit_expression, validate_unit_for_quantity};
 use readcon_db::{ConCorpus, FrameKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -61,12 +62,53 @@ impl MinimaSet {
 }
 
 /// Native units of the stored values, recorded beside them.
+///
+/// A CON header can only name physical units. For a unit of the model, such as
+/// `sigma`, the header of the frame reads angstrom and eV with the numbers as
+/// they are, so a viewer draws one `sigma` as one angstrom. The record keeps
+/// the names given here and the exact values.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MinimaUnits {
     /// Name of the length unit the coordinates carry, such as `sigma`.
     pub length: String,
     /// Name of the energy unit, such as `epsilon`.
     pub energy: String,
+}
+
+impl MinimaUnits {
+    /// The units object of the CON header.
+    fn header(&self) -> Result<serde_json::Value, MinimaDbError> {
+        Ok(serde_json::json!({
+            "length": header_unit("length", &self.length, "angstrom")?,
+            "energy": header_unit("energy", &self.energy, "eV")?,
+        }))
+    }
+}
+
+/// The name a CON header takes for `name`: itself for a physical unit of
+/// `quantity`, `nominal` for a unit of the model.
+///
+/// CON units are case sensitive. A physical unit in the wrong case, or of
+/// another quantity, is a mistake and is refused, because `nominal` would
+/// give its numbers a wrong unit.
+fn header_unit<'a>(
+    quantity: &str,
+    name: &'a str,
+    nominal: &'static str,
+) -> Result<&'a str, MinimaDbError> {
+    let Err(refused) = validate_unit_for_quantity(quantity, name) else {
+        return Ok(name);
+    };
+    if parse_unit_expression(name).is_ok() {
+        return Err(MinimaDbError::InvalidRecord(refused.to_string()));
+    }
+    let lower = name.to_lowercase();
+    if parse_unit_expression(&lower).is_ok() {
+        return Err(MinimaDbError::InvalidRecord(format!(
+            "{refused}; did you mean '{lower}'?"
+        )));
+    }
+    Ok(nominal)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -201,6 +243,7 @@ impl MinimaCorpus {
             return Ok(0);
         }
         kept.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let header_units = units.header()?;
         let mut frames = Vec::with_capacity(kept.len());
         for (energy, coordinates) in &kept {
             let atoms = coordinates.len() / 3;
@@ -215,10 +258,7 @@ impl MinimaCorpus {
                 provenance: provenance.clone(),
             };
             let mut metadata = BTreeMap::new();
-            metadata.insert(
-                meta::UNITS.into(),
-                serde_json::json!({"length": units.length, "energy": units.energy}),
-            );
+            metadata.insert(meta::UNITS.into(), header_units.clone());
             metadata.insert(meta::PBC.into(), serde_json::json!([false, false, false]));
             metadata.insert(METADATA_KEY.into(), serde_json::to_value(&envelope)?);
             let mut builder = ConFrameBuilder::new([OPEN_BOX; 3], [90.0; 3]);
@@ -326,4 +366,92 @@ fn digest_directory(digest: SignatureDigest) -> String {
         write!(&mut encoded, "{byte:02x}").expect("writing to a String cannot fail");
     }
     encoded
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ndarray::array;
+
+    /// The header units of the one frame recorded with `length` and `energy`,
+    /// and the names its record keeps.
+    fn recorded(length: &str, energy: &str) -> Result<[serde_json::Value; 2], MinimaDbError> {
+        let dir = tempfile::tempdir().unwrap();
+        let corpus = MinimaCorpus::open(dir.path().join("minima"), [0x13; 32])?;
+        let units = MinimaUnits {
+            length: length.into(),
+            energy: energy.into(),
+        };
+        let set = MinimaSet {
+            system: "dimer".into(),
+            temperature: 0.8,
+            seed: 1,
+        };
+        let x = array![0.0, 0.0, 0.0, 1.25, 0.0, 0.0];
+        corpus.record(
+            &set,
+            &[],
+            &units,
+            &[(-1.0, x.view())],
+            1e-6,
+            serde_json::json!({}),
+        )?;
+        let key = corpus.corpus.list_frame_keys()?[0];
+        let frame = corpus.corpus.get_frame(key)?;
+        assert_eq!(
+            frame.header.energy(),
+            Some(-1.0),
+            "the energy is not scaled"
+        );
+        let gap = frame.xyz_at(1)[0] - frame.xyz_at(0)[0];
+        assert_eq!(gap, 1.25, "the coordinates are not scaled");
+        let metadata = &frame.header.metadata;
+        Ok([
+            metadata.get(meta::UNITS).unwrap().clone(),
+            metadata.get(METADATA_KEY).unwrap()["units"].clone(),
+        ])
+    }
+
+    #[test]
+    fn a_unit_of_the_model_is_named_in_the_record_and_not_in_the_header() {
+        for (length, energy) in [
+            ("sigma", "epsilon"),
+            ("sutton-chen-a", "sutton-chen-epsilon"),
+        ] {
+            let [header, record] = recorded(length, energy).unwrap();
+            assert_eq!(
+                header,
+                serde_json::json!({"length": "angstrom", "energy": "eV"})
+            );
+            assert_eq!(
+                record,
+                serde_json::json!({"length": length, "energy": energy})
+            );
+        }
+    }
+
+    #[test]
+    fn a_physical_unit_is_named_in_the_header() {
+        for (length, energy) in [("angstrom", "eV"), ("bohr", "hartree"), ("nm", "meV")] {
+            let [header, record] = recorded(length, energy).unwrap();
+            assert_eq!(
+                header,
+                serde_json::json!({"length": length, "energy": energy})
+            );
+            assert_eq!(record, header);
+        }
+    }
+
+    #[test]
+    fn a_misspelled_physical_unit_is_refused() {
+        for (length, energy, message) in [
+            ("Bohr", "hartree", "did you mean 'bohr'?"),
+            ("bohr", "Hartree", "did you mean 'hartree'?"),
+            ("eV", "eV", "'eV' is not valid for quantity 'length'"),
+            ("angstrom", "angstrom", "not valid for quantity 'energy'"),
+        ] {
+            let error = recorded(length, energy).unwrap_err().to_string();
+            assert!(error.contains(message), "{length} {energy}: {error}");
+        }
+    }
 }
