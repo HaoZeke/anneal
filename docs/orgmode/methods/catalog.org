@@ -1703,17 +1703,16 @@ rung under it keeps no one weight for the swap to exchange.
 ** Warm L-BFGS
 
 What it is: a limited-memory quasi-Newton relaxer whose curvature
-pairs persist across calls, intended to exploit that a hopping chain
+pairs can persist across calls, built to exploit that a hopping chain
 relaxes thousands of times from perturbations of already-relaxed
-structures. Measured status is documented candidly in-source: on 75
-points, warm and cold starts agree to the last digit because the memory
-is empty at the end of every relaxation (line-search failure at
-=|g| ~ 1e-5= discards the memory before returning), so the warm start as
-built never actually engages; kept as a correct L-BFGS regardless.
+structures. Measured on 75 points (=examples/warm_quench_lj.rs=), that
+does not pay: 151 of 400 warm starts held curvature, they took 1.5 times
+the evaluations of a cold start, and eight of them did not converge. The
+hopping drivers therefore start every relaxation cold, with a new handle
+or after ~forget~. The module documentation has the numbers.
 
-Key types and functions: =WarmLbfgs= (src/methods/warm_lbfgs.rs:57),
-~forget~ / ~len~ / ~is_empty~ (warm_lbfgs.rs:89/94/99), ~minimize~ /
-~minimize_watched~ (warm_lbfgs.rs:327/351).
+Key types and functions: =WarmLbfgs= (src/methods/warm_lbfgs.rs),
+~forget~ / ~len~ / ~is_empty~, ~minimize~ / ~minimize_watched~.
 
 Feeds/consumes: the =Relax= closure most examples and =csa_cluster=
 build around; consumed throughout the cluster-hopping call sites as the

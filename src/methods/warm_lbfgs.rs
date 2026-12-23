@@ -1,4 +1,4 @@
-//! Limited-memory quasi-Newton relaxation whose curvature survives between calls.
+//! Limited-memory quasi-Newton relaxation whose curvature can survive between calls.
 //!
 //! The solver is [`rgmin::Lbfgs`]: L-BFGS two-loop recursion
 //! (Nocedal-Wright 7.4, scaling 7.20) with the strong Wolfe conditions
@@ -8,40 +8,38 @@
 //!
 //! # Measured status
 //!
-//! On a 75-point Lennard-Jones cluster, 400 relaxations from perturbed minima
-//! with overlapping pairs repaired first, against SciPy's L-BFGS-B on the
-//! identical protocol:
+//! `examples/warm_quench_lj.rs` relaxes a 75-point Lennard-Jones cluster 400
+//! times from perturbed minima, with overlapping pairs repaired first:
 //!
-//! | arm            | evals per relaxation | worst final `|g|` |
-//! |----------------|----------------------|-------------------|
-//! | cold           | 386.1                | 1.45e-5           |
-//! | warm           | 386.1                | 1.45e-5           |
-//! | L-BFGS-B       | 273                  | 1.43e-5           |
+//! | arm  | evals per relaxation | largest gradient left |
+//! |------|----------------------|-----------------------|
+//! | cold | 396.1                | 2.9e-5                |
+//! | warm | 473.6                | 2.1                   |
 //!
-//! Both arms converge and cost 1.4 times a production minimiser. The deepest
-//! structure found over the 400 was -388.26 here against -386.84 for the
-//! reference, which is a property of which basins the perturbations landed in
-//! rather than of the minimisers.
+//! With an earlier release of the solver the cold arm took 386 evaluations,
+//! against 273 for SciPy's L-BFGS-B on the same protocol.
 //!
-//! # The retained curvature does not survive, and the name is now vestigial
+//! # Carried curvature does not pay on a cluster
 //!
-//! Warm and cold agree to the last digit because the memory is empty at the
-//! end of every relaxation: 0 of 400 started with stored curvature. A
-//! relaxation terminates by line-search failure at a gradient near 1e-5,
-//! short of the 1e-6 tolerance, and that path discards the memory before
-//! returning. So the premise this type was built on, that curvature at a new
-//! start resembles curvature at the old minimum and is worth carrying, is not
-//! something this implementation tests. It is a correct L-BFGS whose warm
-//! start never engages.
+//! A relaxation that ends on a failed line search discards the memory, so 151
+//! of the 400 warm starts held curvature. They took 90993 evaluations, against
+//! 59974 from a cold start, with a median ratio of 1.04. Eight of them did not
+//! converge and account for 28148 of the 31019 additional evaluations: the
+//! pairs of the old minimum do not describe the perturbed cluster, so the first
+//! step, up to 194 pair diameters over all coordinates, tears it apart. The
+//! hopping drivers therefore start every relaxation cold, with a new handle or
+//! after [`WarmLbfgs::forget`]. On a quadratic surface, where the curvature is
+//! the same everywhere, carrying it saves evaluations.
 //!
 //! Two facts from building it do transfer. Backtracking that enforces only
 //! sufficient decrease produces curvature pairs describing curvature never
 //! measured, and since every direction is built from the stored pairs, one bad
-//! pair degrades the whole memory: with Armijo alone, retaining curvature was
-//! 1.8 times worse than discarding it, and the strong Wolfe conditions reverse
-//! the sign. And a relaxation benchmark has to check the final gradient, since
-//! an unrepaired overlap returns a gradient near 1e13 that no line search
-//! recovers from, making a cost comparison count failures instead of work.
+//! pair degrades the whole memory: with Armijo alone, carrying curvature took
+//! 1.8 times as many evaluations as discarding it, with the strong Wolfe
+//! conditions 1.2 times. And a relaxation benchmark has to check the final
+//! gradient, since an unrepaired overlap returns a gradient near 1e13 that no
+//! line search recovers from, making a cost comparison count failures instead
+//! of work.
 //!
 //! # Refused evaluations
 //!
