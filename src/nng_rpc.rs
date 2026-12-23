@@ -14,7 +14,7 @@
 use std::collections::VecDeque;
 use std::io::{self, IoSlice, Read, Write};
 use std::net::SocketAddr;
-use std::os::unix::io::{AsRawFd, RawFd};
+use std::os::unix::io::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -159,9 +159,17 @@ pub fn try_accept_pair(accept: &Socket) -> io::Result<Option<PairSession>> {
 }
 
 /// Pollable recv fd. Do not read or write it.
+///
+/// It is a duplicate of the descriptor nng polls, so it stays open while it is
+/// registered, also when a handle of the socket closes it before.
 pub fn recv_fd(socket: &Socket) -> io::Result<AsyncFd<PollFd>> {
     let fd = socket.get_opt::<RecvFd>().map_err(nng_io)?;
-    AsyncFd::new(PollFd(fd))
+    // SAFETY: nng closes this descriptor only together with the socket, which
+    // has just returned it.
+    let duplicate = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?;
+    // SAFETY: `PollFd` owns the duplicate and always returns the same one, so
+    // it is open and unchanged until the registration ends.
+    unsafe { AsyncFd::register(PollFd(duplicate)) }.map_err(io::Error::from)
 }
 
 fn finish_pair(accept: &Socket, hello: nng::Message) -> io::Result<PairSession> {
@@ -376,12 +384,12 @@ impl StreamShared {
     }
 }
 
-/// nng poll fd. Closing this wrapper does not close the socket.
-pub struct PollFd(i32);
+/// Duplicate of an nng poll fd. Closing this wrapper does not close the socket.
+pub struct PollFd(OwnedFd);
 
 impl AsRawFd for PollFd {
     fn as_raw_fd(&self) -> RawFd {
-        self.0
+        self.0.as_raw_fd()
     }
 }
 

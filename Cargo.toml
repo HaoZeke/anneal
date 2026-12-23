@@ -134,7 +134,8 @@ numpy       = { version = "0.26", optional = true }
 capnp = { version = "0.21", optional = true }
 capnp-rpc = { version = "0.21", optional = true }
 futures = { version = "0.3", optional = true }
-tokio = { version = "1", optional = true, features = ["macros", "net", "rt", "sync", "time", "io-util"] }
+# 1.53.3 is the first version with AsyncFd::register.
+tokio = { version = "1.53.3", optional = true, features = ["macros", "net", "rt", "sync", "time", "io-util"] }
 tokio-util = { version = "0.7", optional = true, features = ["compat"] }
 nng = { version = "1.0", path = "vendor/nng", optional = true }
 libc = { version = "0.2", optional = true }

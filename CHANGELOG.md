@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
   This changes the acquisition functions of `funnel_bo` and `universal_coverage`, the arm posterior of `methods::portfolio`, the stopping test of `methods::nested` and `tail::Prior::shape_mass`, so a run with the same seed can take another path than in 0.13.0.
 - The weights of a trajectory in `hmc::{hop, nuts}` and the distances in `soap::push_away_means` come from `rgsafemath-core` too and can differ in the last digits.
 - The example `bank_server` listens on the loopback address unless its first argument names another one.
+- The feature `bank-rpc` needs tokio 1.53.3 or newer.
 
 ### Fixed
 
@@ -31,6 +32,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
   The wheel job stopped there for 0.12.0 and 0.13.0, so neither version is on PyPI.
 - The C header that `cargo cinstall` installs defines `ANNEAL_CORE_MAJOR`, `ANNEAL_CORE_MINOR` and `ANNEAL_CORE_PATCH`.
   It defined `ANNEAL_CORE` three times instead, and every C file that includes it was compiled with warnings.
+- `nng_rpc::recv_fd` returns a duplicate of the descriptor nng polls.
+  The runtime kept watching a closed descriptor when another handle closed the socket first.
 - `Cargo.lock` names versions of `serde_json`, `url`, `form_urlencoded`, `tokio` and `pin-project-lite` that have no open advisory.
 
 
