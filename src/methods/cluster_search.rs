@@ -5804,15 +5804,25 @@ mod tests {
         );
     }
 
-    /// Evaluations the potential performed, counted apart from the ledger.
-    struct Tally {
-        inner: PairPotential,
-        calls: std::sync::atomic::AtomicUsize,
-        stop_after: usize,
-        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// One evaluation of [`Logged`].
+    struct Call {
+        energy: f64,
+        at: Array1<f64>,
+        /// Owners of the stop flag. A side ledger shares the flag, so there
+        /// is one more of them while it is open.
+        owners: usize,
     }
 
-    impl eindir_core::Objective<f64> for Tally {
+    /// Lennard-Jones points that log their evaluations apart from the
+    /// ledger. Evaluation `stop_after` raises the caller's stop.
+    struct Logged {
+        inner: PairPotential,
+        stop_after: usize,
+        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        calls: std::sync::Mutex<Vec<Call>>,
+    }
+
+    impl eindir_core::Objective<f64> for Logged {
         fn dim(&self) -> usize {
             eindir_core::Objective::dim(&self.inner)
         }
@@ -5824,7 +5834,7 @@ mod tests {
         }
     }
 
-    impl eindir_core::Gradient<f64> for Tally {
+    impl eindir_core::Gradient<f64> for Logged {
         fn dim(&self) -> usize {
             eindir_core::Objective::dim(self)
         }
@@ -5833,45 +5843,46 @@ mod tests {
         }
     }
 
-    impl DifferentiableObjective<f64> for Tally {
+    impl DifferentiableObjective<f64> for Logged {
         fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
-            use std::sync::atomic::Ordering;
-            let made = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
-            if made >= self.stop_after {
-                self.stop.store(true, Ordering::SeqCst);
+            let answer = self.inner.value_and_gradient(x);
+            let mut calls = self.calls.lock().expect("calls");
+            calls.push(Call {
+                energy: answer.0,
+                at: x.to_owned(),
+                owners: std::sync::Arc::strong_count(&self.stop),
+            });
+            if calls.len() >= self.stop_after {
+                self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
             }
-            self.inner.value_and_gradient(x)
+            answer
         }
     }
 
-    /// Charged calls and potential evaluations of one search.
-    fn charged_and_evaluated(
+    /// The recommended search of `points` atoms and every evaluation it made.
+    fn logged_search(
+        points: usize,
         energy_lattice: bool,
         budget: usize,
         stop_after: usize,
         seed: u64,
-    ) -> (usize, usize, crate::methods::cluster_hopping::ChargeSplit) {
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-        let mut cfg = Config::recommended(38);
+    ) -> (Outcome, Ledger, Vec<Call>) {
+        let mut cfg = Config::recommended(points);
         cfg.energy_lattice = energy_lattice;
-        let stop = Arc::new(AtomicBool::new(false));
-        let objective = Tally {
-            inner: PairPotential::lennard_jones(cfg.n_points),
-            calls: AtomicUsize::new(0),
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let objective = Logged {
+            inner: PairPotential::lennard_jones(points),
             stop_after,
-            stop: Arc::clone(&stop),
+            stop: std::sync::Arc::clone(&stop),
+            calls: std::sync::Mutex::default(),
         };
         let mut ledger = Ledger::with_stop(budget, stop);
-        search(&objective, &cfg, &mut ledger, seed).expect("finite start");
+        let (outcome, _) = search(&objective, &cfg, &mut ledger, seed).expect("finite start");
         let charges = ledger.charges();
         assert_eq!(charges.unnamed, 0, "a search left an unnamed charge");
         assert_eq!(ledger.spent(), charges.named());
-        (
-            ledger.spent(),
-            objective.calls.load(Ordering::SeqCst),
-            charges,
-        )
+        let calls = objective.calls.into_inner().expect("calls");
+        (outcome, ledger, calls)
     }
 
     /// Every charge is an evaluation unless the energy lattice is on. That
@@ -5881,135 +5892,87 @@ mod tests {
     #[test]
     fn charged_calls_are_potential_evaluations_apart_from_lattice_pair_sums() {
         for seed in [2000, 2001, 2002] {
-            let (spent, calls, charges) = charged_and_evaluated(false, 6_000, usize::MAX, seed);
-            assert_eq!(spent, calls, "seed {seed}: budget run");
-            assert_eq!(spent, 6_000, "seed {seed}: the budget was not spent");
-            assert_eq!(charges.lattice, 0);
-            assert_eq!(charges.reoccupy, 0);
-            let (spent, calls, charges) = charged_and_evaluated(false, 400_000, 2_500, seed);
-            assert_eq!(spent, calls, "seed {seed}: run closed by a caller stop");
-            assert_eq!(spent, 2_500, "seed {seed}: the stop did not close the run");
-            assert_eq!(charges.lattice, 0);
-            assert_eq!(charges.reoccupy, 0);
+            for (budget, stop_after, spent) in [(6_000, usize::MAX, 6_000), (400_000, 2_500, 2_500)]
+            {
+                let (_, ledger, calls) = logged_search(38, false, budget, stop_after, seed);
+                assert_eq!(ledger.spent(), calls.len(), "seed {seed}, end at {spent}");
+                assert_eq!(ledger.spent(), spent, "seed {seed}: ended elsewhere");
+                assert_eq!(ledger.charges().lattice, 0);
+                assert_eq!(ledger.charges().reoccupy, 0);
+            }
         }
-        let (spent, calls, charges) = charged_and_evaluated(true, 30_000, usize::MAX, 2001);
+        let (_, ledger, calls) = logged_search(38, true, 30_000, usize::MAX, 2001);
         assert!(
-            spent > calls,
-            "the lattice kernel's pair sums were not charged: {spent} against {calls}"
+            ledger.spent() > calls.len(),
+            "the lattice kernel's pair sums were not charged: {} against {}",
+            ledger.spent(),
+            calls.len()
         );
-        assert_eq!(spent, 30_000);
+        assert_eq!(ledger.spent(), 30_000);
         assert_eq!(
-            spent - calls,
-            charges.lattice,
+            ledger.spent() - calls.len(),
+            ledger.charges().lattice,
             "the gap is the lattice counter"
         );
-        assert_eq!(charges.reoccupy, 0);
+        assert_eq!(ledger.charges().reoccupy, 0);
     }
 
-    /// Potential that counts its own calls, raises a caller stop, and keeps
-    /// the lowest finite evaluation apart from the ledger.
-    struct TrackingTally {
-        inner: PairPotential,
-        calls: std::sync::atomic::AtomicUsize,
-        stop_after: usize,
-        stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-        lowest: std::sync::Mutex<(f64, Array1<f64>)>,
-    }
-
-    impl eindir_core::Objective<f64> for TrackingTally {
-        fn dim(&self) -> usize {
-            eindir_core::Objective::dim(&self.inner)
-        }
-        fn bounds(&self) -> &eindir_core::Bounds<f64> {
-            self.inner.bounds()
-        }
-        fn eval(&self, x: ArrayView1<f64>) -> f64 {
-            self.value_and_gradient(x).0
-        }
-    }
-
-    impl eindir_core::Gradient<f64> for TrackingTally {
-        fn dim(&self) -> usize {
-            eindir_core::Objective::dim(self)
-        }
-        fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {
-            self.value_and_gradient(x).1
-        }
-    }
-
-    impl DifferentiableObjective<f64> for TrackingTally {
-        fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
-            use std::sync::atomic::Ordering;
-            let made = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
-            if made >= self.stop_after {
-                self.stop.store(true, Ordering::SeqCst);
-            }
-            let answer = self.inner.value_and_gradient(x);
-            if answer.0.is_finite() {
-                let mut lowest = self.lowest.lock().expect("lowest");
-                if answer.0 < lowest.0 {
-                    *lowest = (answer.0, x.to_owned());
-                }
-            }
-            answer
-        }
-    }
-
-    /// A caller stop inside a later hop's quench keeps that quench's lowest
-    /// evaluated state.
+    /// A caller stop inside a later hop's quench keeps the lowest state that
+    /// quench has paid for.
     ///
-    /// Recommended LJ13, seed 2000, energy lattice off. Call 458 is inside
-    /// the hop quench that starts after 451 evaluations. The solver's
-    /// accepted point there sits above the lowest evaluation that quench
-    /// already paid for, and above the incumbent. The run's record has to
-    /// be that lower state.
+    /// The call that raises the stop can be a trial point below every
+    /// earlier one that the line search has not accepted yet. A first run
+    /// finds those calls, and one run is stopped at each of them.
     #[test]
     fn a_caller_stop_inside_a_hop_quench_keeps_its_lowest_state() {
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-        let mut cfg = Config::recommended(13);
-        cfg.energy_lattice = false;
-        let stop = Arc::new(AtomicBool::new(false));
-        let objective = TrackingTally {
-            inner: PairPotential::lennard_jones(13),
-            calls: AtomicUsize::new(0),
-            stop_after: 458,
-            stop: Arc::clone(&stop),
-            lowest: std::sync::Mutex::new((f64::INFINITY, Array1::zeros(0))),
-        };
-        let mut ledger = Ledger::with_stop(20_000, stop);
-        let (outcome, _) = search(&objective, &cfg, &mut ledger, 2000).expect("search");
-        let (energy, state) = objective.lowest.lock().expect("lowest").clone();
-        assert!(
-            outcome.hops >= 1,
-            "the stop has to land after the opening quench"
-        );
-        assert_eq!(
-            outcome.stop,
-            Some(crate::methods::cluster_hopping::HopStop::CallerStop)
-        );
-        assert_eq!(outcome.charged, 458);
-        assert_eq!(objective.calls.load(Ordering::SeqCst), 458);
-        assert_eq!(outcome.best, energy);
-        assert_eq!(outcome.best_state.as_ref(), Some(&state));
+        let stopped_at = |made, seed| logged_search(13, false, 20_000, made, seed);
+        for seed in 2000..2004 {
+            let mut lowest = f64::INFINITY;
+            let mut stops = 0;
+            for (before, call) in stopped_at(1_500, seed).2.iter().enumerate() {
+                if call.energy >= lowest {
+                    continue;
+                }
+                lowest = call.energy;
+                let made = before + 1;
+                let (outcome, _, calls) = stopped_at(made, seed);
+                if outcome.hops == 0 {
+                    continue;
+                }
+                stops += 1;
+                assert_eq!(
+                    outcome.stop,
+                    Some(crate::methods::cluster_hopping::HopStop::CallerStop)
+                );
+                assert_eq!((outcome.charged, calls.len()), (made, made));
+                assert_eq!(outcome.best, call.energy, "seed {seed}, call {made}");
+                assert_eq!(outcome.best_state.as_ref(), Some(&call.at));
+            }
+            assert!(stops > 0, "seed {seed}: no stop fell inside a hop quench");
+        }
     }
 
-    /// A caller stop after the stall probe has started still charges every
-    /// evaluation once.
-    ///
-    /// Recommended LJ38, seed 2000, energy lattice off. That probe occupies
-    /// the calls after parent spent 7341 and settles thirty of them through
-    /// its side ledger. Stopping at 7350 is inside the probe, so the
-    /// settlement runs with the caller stop already raised.
+    /// A caller stop while the stall probe runs still charges every
+    /// evaluation once. The probe quenches on a side ledger, which then
+    /// settles with the stop already raised.
     #[test]
     fn a_stop_inside_the_stall_probe_settles_each_side_call_once() {
-        let (spent, calls, charges) = charged_and_evaluated(false, 400_000, 7_350, 2000);
-        assert_eq!(charges.lattice, 0);
-        assert_eq!(calls, 7_350, "the stop did not close the run");
-        assert_eq!(
-            spent, calls,
-            "a stopped side ledger dropped or double-counted a call"
-        );
+        let stopped_at = |made| logged_search(38, false, 400_000, made, 2000);
+        let (_, _, calls) = stopped_at(12_000);
+        let probe: Vec<usize> = (1..=calls.len())
+            .filter(|&made| calls[made - 1].owners > calls[0].owners)
+            .collect();
+        assert!(probe.len() > 2, "no stall probe in {} calls", calls.len());
+        for made in [probe[0], probe[probe.len() / 2], probe[probe.len() - 1]] {
+            let (_, ledger, calls) = stopped_at(made);
+            assert_eq!(ledger.charges().lattice, 0);
+            assert_eq!(calls.len(), made, "the stop did not close the run");
+            assert_eq!(
+                ledger.spent(),
+                made,
+                "a stopped side ledger dropped or double-counted a call"
+            );
+        }
     }
 
     /// An unstopped run is unchanged by recording a stopped quench.
