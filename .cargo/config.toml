@@ -7,8 +7,8 @@
 target-dir = "../tmp/anneal-target"
 
 # Cargo 1.84 and later otherwise rewrites Cargo.lock to the highest
-# versions whose rust-version is at most 1.88. That adds linkcell 0.4.2,
-# minimage 0.2.3, and rgdesc-core 0.1.1 beside the pinned lock, and
-# `cargo package` then fails because the lock is dirty.
+# versions whose rust-version is at most that of the package. That adds
+# versions beside the pinned lock, and `cargo package` then fails because
+# the lock is dirty.
 [resolver]
 incompatible-rust-versions = "allow"
