@@ -715,16 +715,16 @@ where
         return failed_step(point, anchor.as_ref())
             .map(|(energy, gradient)| (energy, gradient, false));
     }
-    // A compressed contact never called the potential, so the line search
-    // may still walk off it. A lost bond already returned no step.
-    let overlap = refuse_overlap && wall.refuses(point);
+    let spent = led.spent();
     let answered =
         charge_or_refuse_overlap(objective, led, stats, point, anchor, refuse_overlap, wall)?;
     if answered.2 {
         *failure = None;
         return Some(answered);
     }
-    if overlap {
+    // A compressed contact or a broken bond never called the potential, so
+    // the line search may still walk off it.
+    if led.spent() == spent {
         return Some(answered);
     }
     let calls = failure
@@ -3764,6 +3764,45 @@ mod tests {
         assert_eq!(stats.overlap_rejected, 2);
     }
 
+    /// Two failed calls close a descent. A trial step that breaks a bond is
+    /// refused before the call, so the line search may shorten it as often
+    /// as it has to.
+    #[test]
+    fn steps_that_break_a_bond_do_not_close_the_descent() {
+        let species = [8u32, 1, 1];
+        let groups = vec![vec![0usize, 1, 2]];
+        let wall = CallWall::Covalent {
+            species: &species,
+            groups: &groups,
+            reactive: false,
+            bond_tolerance: 1.25,
+        };
+        let objective = PairPotential::lennard_jones(3);
+        let bonded = Array1::from_vec(vec![0.0, 0.0, 0.0, 0.96, 0.0, 0.0, -0.24, 0.93, 0.0]);
+        let mut led = Ledger::new(10);
+        let mut stats = RelaxStats::default();
+        let mut anchor = Some(bonded.clone());
+        let mut failure = None;
+        for (reach, calls) in [(4.0, 0), (3.0, 0), (2.5, 0), (2.0, 0), (0.96, 1)] {
+            let mut trial = bonded.clone();
+            trial[3] = reach;
+            let (_, _, called) = charge_rejecting_repeat_failure(
+                &objective,
+                &mut led,
+                &mut stats,
+                trial.view(),
+                &mut anchor,
+                true,
+                wall,
+                &HeldHands::default(),
+                &mut failure,
+            )
+            .expect("the descent is still open");
+            assert_eq!((called, led.spent()), (calls == 1, calls));
+        }
+        assert_eq!(stats.overlap_rejected, 4);
+    }
+
     #[test]
     fn a_molecular_polish_reserves_at_most_a_quarter_and_a_free_search_reserves_none() {
         let free = Config::recommended(13);
@@ -5163,33 +5202,43 @@ mod tests {
         }
     }
 
-    fn umbrella_quench(hold: bool) -> Array1<f64> {
+    /// The answer of one quench, its energy, and whether it is a minimum.
+    fn umbrella_quench(start: ArrayView1<f64>, hold: bool) -> (Array1<f64>, f64, bool) {
         let mut cfg = Config::for_molecular(Umbrella::species(), vec![(0..5).collect()], 1.0);
         cfg.hold_stereocentres = hold;
+        let model = Umbrella::new();
         let mut stats = RelaxStats::default();
         let mut led = Ledger::new(5_000);
-        let (_, x) = warm_relax(&Umbrella::new(), &cfg, &mut stats, 0)(
-            &mut led,
-            Umbrella::start().view(),
-            cfg.relax_steps,
-        );
-        x
+        let (energy, x) = warm_relax(&model, &cfg, &mut stats, 0)(&mut led, start, cfg.relax_steps);
+        let (_, gradient) = model.value_and_gradient(x.view());
+        let settled = gradient_is_converged(gradient.view(), cfg.record_gradient);
+        (x, energy, settled)
     }
 
+    /// The hydrogen starts below the plane of the halogens and its well lies
+    /// above it. A free descent settles there from every start, over trial
+    /// steps that break the C-H bond. A held one never returns the mirror
+    /// image.
     #[test]
     fn a_held_quench_does_not_push_a_centre_through_its_plane() {
-        let start = Umbrella::start();
-        let centres = HeldHands::of(
-            start.view(),
-            &Umbrella::species(),
-            &[(0..5).collect()],
-            1.25,
-        );
-        assert!(
-            centres.turned_over(umbrella_quench(false).view()),
-            "the free descent should invert the carbon"
-        );
-        assert!(!centres.turned_over(umbrella_quench(true).view()));
+        for k in 0..64 {
+            let off_axis = 0.30 + 0.05 * f64::from(k / 8);
+            let below = 1.05 - 0.05 * f64::from(k % 8);
+            let mut start = Umbrella::start();
+            start[12] = 0.5 * off_axis;
+            start[13] = 0.866 * off_axis;
+            start[14] = -below;
+            let at = format!("start {off_axis:.2} off the axis and {below:.2} below the plane");
+            let groups = [(0..5).collect()];
+            let centres = HeldHands::of(start.view(), &Umbrella::species(), &groups, 1.25);
+            let (free, energy, settled) = umbrella_quench(start.view(), false);
+            assert!(centres.turned_over(free.view()), "{at}: not inverted");
+            assert!(settled, "{at}: the free descent ended at {energy}");
+            let (held, energy, _) = umbrella_quench(start.view(), true);
+            assert!(!centres.turned_over(held.view()), "{at}: inverted");
+            let opening = Umbrella::new().value_and_gradient(start.view()).0;
+            assert!(energy < opening, "{at}: {opening} rose to {energy}");
+        }
     }
 
     fn chain_relax_cost(precondition: bool) -> (usize, f64) {
