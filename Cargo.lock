@@ -72,7 +72,7 @@ dependencies = [
  "rgpot-core",
  "rgpot-pair",
  "rgsaddle",
- "rgsafemath-core",
+ "rgsafemath-core 0.10.1",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -2495,15 +2495,16 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-core"
-version = "0.1.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "144324e976c051c38155e401e2e203c7ac140a8aa597176752d8d1fb21e7d548"
+checksum = "f5dc64437a01c0b29a580a267050fcc35de7c672980bd993d252f3d3ad3b1b9c"
 dependencies = [
  "faer",
  "libm",
  "linkcell 0.4.2",
  "minimage 0.2.3",
  "ndarray 0.17.2",
+ "rgsafemath-core 0.6.0",
  "serde",
  "serde_json",
  "sha2",
@@ -2559,6 +2560,12 @@ dependencies = [
  "rgmin",
  "thiserror 2.0.18",
 ]
+
+[[package]]
+name = "rgsafemath-core"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "211033e69f9db0b923ecbaece998e45d74c61405461b1f45ec2f546c7b709814"
 
 [[package]]
 name = "rgsafemath-core"
