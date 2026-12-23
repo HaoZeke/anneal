@@ -94,6 +94,9 @@ pub mod census_bus;
 pub mod citations;
 /// Versioned objective bridge compatibility descriptors.
 pub mod compatibility;
+/// rgconf TOML overlay for [`soap::SoapSpec`].
+#[cfg(feature = "conf")]
+pub mod conf;
 /// Collective variables from the spectrum of the visited-basin graph.
 pub mod construct;
 /// The cooling-schedule trait: `epoch -> temperature`.
@@ -242,9 +245,6 @@ pub mod sampler;
 /// Successive-halving population control for a live coordinator roster.
 pub mod scaling;
 pub mod screen;
-/// rgconf TOML overlay for [`soap::SoapSpec`].
-#[cfg(feature = "conf")]
-pub mod conf;
 /// SOAP power spectrum and Cartesian pullback through `∂p/∂R`.
 pub mod soap;
 /// Gradient-enhanced Gaussian process over structures, with a SOAP kernel.
