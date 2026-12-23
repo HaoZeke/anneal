@@ -11,19 +11,24 @@ use rand::Rng;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
+/// Standard errors that a shortfall must exceed, the 99.9 % quantile of the
+/// normal distribution.
+///
+/// A search is chaotic: another compiler, platform or feature set changes
+/// the last bits of its relaxations and with them the minima it visits, so
+/// each of them draws a new sample. Two standard errors would call two
+/// equal arms different in one sample out of forty. Summed over the two
+/// binomial distributions, this quantile does so with a probability of at
+/// most 0.0011, at every success rate and at the numbers of seeds below.
+const SHORTFALL_QUANTILE: f64 = 3.09;
+
 /// Shortfall in successes that this many seeds cannot resolve.
 ///
 /// Two success counts out of the same number of seeds are two binomial
 /// proportions, and the standard error of their difference is
-/// \(\sqrt{2\hat p(1-\hat p)/n}\) at the pooled rate. Two of those,
-/// converted back into seeds, is the conventional bound; a shortfall
+/// \(\sqrt{2\hat p(1-\hat p)/n}\) at the pooled rate. The bound is
+/// [`SHORTFALL_QUANTILE`] of those, converted back into seeds; a shortfall
 /// inside it is a sample rather than a regression.
-///
-/// Written because the slab comparison read as a rout at eight seeds,
-/// two against five, and at thirty-two came back thirteen against
-/// sixteen, three seeds apart against a standard error of four. The
-/// arms are not distinguishable there and no amount of asserting makes
-/// them so.
 fn resolvable_shortfall(hit_a: usize, hit_b: usize, seeds: usize) -> f64 {
     if seeds == 0 {
         return 0.0;
@@ -31,7 +36,7 @@ fn resolvable_shortfall(hit_a: usize, hit_b: usize, seeds: usize) -> f64 {
     let n = seeds as f64;
     let pooled = (hit_a + hit_b) as f64 / (2.0 * n);
     let error = (2.0 * pooled * (1.0 - pooled) / n).sqrt();
-    2.0 * error * n
+    SHORTFALL_QUANTILE * error * n
 }
 
 /// Success rate against the best structure the experiment found.
@@ -41,9 +46,7 @@ fn resolvable_shortfall(hit_a: usize, hit_b: usize, seeds: usize) -> f64 {
 /// funnel-exchange proposal earns its place: escaping a funnel is a
 /// gamble that either reaches another one or wanders, so the mechanism
 /// raises the spread and a mean rewards whichever arm is reliably
-/// mediocre. Measured on LJ38, the pullback arm reaches the truncated
-/// octahedron twice as often as the arm without it and still loses on
-/// the mean.
+/// mediocre.
 ///
 /// The reference is the deepest energy either arm reached on any seed,
 /// so no published number is assumed and both arms are scored against
@@ -226,10 +229,12 @@ fn rec_off(species: Vec<u32>, groups: Vec<Vec<usize>>) -> Config {
 }
 
 #[test]
-fn soap_on_vs_off_water4_eight_seeds() {
+fn soap_on_vs_off_water4() {
     anneal_core::install_rgpot_kernels!();
     const M: usize = 4;
-    const SEEDS: u64 = 8;
+    // Either arm reaches the deepest structure from one start in eight. At
+    // that rate these seeds resolve a difference of 0.26 between the arms.
+    const SEEDS: u64 = 32;
     const BUDGET: usize = 2_500;
     let mut on_better = 0usize;
     let mut off_better = 0usize;
@@ -311,15 +316,11 @@ fn soap_on_vs_off_water4_eight_seeds() {
 }
 
 #[test]
-fn soap_on_vs_off_slab_water4_eight_seeds() {
+fn soap_on_vs_off_slab_water4() {
     anneal_core::install_rgpot_kernels!();
-    // Thirty-two rather than eight. A success rate of two or three in
-    // eight is one seed of difference, which is inside the spread of a
-    // rate that size, so at eight seeds this comparison cannot tell the
-    // arms apart whatever it prints. The slab is the cheapest of the
-    // three by an order of magnitude, tens of hops a seed against
-    // hundreds, so the resolution is affordable here and nowhere else.
-    const SEEDS: u64 = 32;
+    // Either arm reaches the deepest structure from one start in seven. At
+    // that rate these seeds resolve a difference of 0.14 between the arms.
+    const SEEDS: u64 = 128;
     const BUDGET: usize = 2_500;
     let mut on_better = 0usize;
     let mut off_better = 0usize;
@@ -410,10 +411,12 @@ fn rec_cluster(n: usize, soap: bool) -> Config {
 }
 
 #[test]
-fn soap_on_vs_off_lj38_eight_seeds() {
+fn soap_on_vs_off_lj38() {
     anneal_core::install_rgpot_kernels!();
     const N: usize = 38;
-    const SEEDS: u64 = 8;
+    // Either arm reaches the truncated octahedron from one start in eight. At
+    // that rate these seeds resolve a difference of 0.26 between the arms.
+    const SEEDS: u64 = 32;
     const BUDGET: usize = 25_000;
     let mut on_better = 0usize;
     let mut off_better = 0usize;

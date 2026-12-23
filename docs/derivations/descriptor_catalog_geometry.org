@@ -163,7 +163,7 @@ which remains well defined for planar groups such as water.  This is a metric
 retraction onto a product of finite rigid-body manifolds, not the first-order
 projector =P= in D21.  =src/soap.rs::step_away_cloud= applies the retraction to
 both descriptor backends after trust scaling; =tests/cloud_hop_compare.rs=
-exercises it through the unchanged eight-seed molecular comparison.
+exercises it through the comparison of searches with and without the proposal.
 
 * D22: active-catalog packing and incumbent invariants
 
