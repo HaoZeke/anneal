@@ -2,10 +2,9 @@
 //!
 //! Hopping already quenches with [`rgmin::Lbfgs`] through
 //! [`anneal_core::methods::warm_lbfgs::WarmLbfgs`]. This binary asks
-//! whether FIRE 2.0 (Bitzek 2006 / Guénolé 2020; the method current
-//! rgmin ships and the pin does not) lands a different
-//! packing from the same start, or only spends a different number of
-//! evaluations.
+//! whether rgmin's FIRE 2.0 (Bitzek 2006 / Guénolé 2020) lands a
+//! different packing from the same start, or only spends a different
+//! number of evaluations.
 //!
 //!     rgmin_quench_compare [RELAX_STEPS]
 //!
@@ -18,6 +17,7 @@ use anneal_core::known_basin;
 use anneal_core::methods::warm_lbfgs::WarmLbfgs;
 use anneal_core::potentials::{PairKind, PairPotential};
 use ndarray::{Array1, ArrayView1};
+use rgmin::{Control, FireKind, Method, Solver, StopNorm};
 
 fn load_xyz(text: &str) -> Array1<f64> {
     let coordinates = text
@@ -61,68 +61,23 @@ fn community_of(ico: &[f64], marks: &[f64], trial: &[f64]) -> usize {
     }
 }
 
-/// FIRE 2.0 (Guénolé 2020): mix, then semi-implicit Euler.
-///
-/// Same integrator current rgmin runs as `Method::Fire`.
-/// The anneal pin is older and does not export it, so the loop lives
-/// here until that pin moves. Bitzek et al., Phys. Rev. Lett. 97, 170201.
+/// FIRE 2.0 (Guénolé et al., *Comput. Mater. Sci.* **175**, 109584 (2020),
+/// doi:10.1016/j.commatsci.2020.109584) from a time step of 0.1.
 fn fire2(
     potential: &PairPotential,
     x0: ArrayView1<f64>,
     max_iter: usize,
 ) -> (f64, Array1<f64>, usize, f64) {
+    let control = Control::default()
+        .with_maxiter(max_iter)
+        .with_gtol(1e-6)
+        .with_stop_norm(StopNorm::Inf)
+        .with_istep(0.1);
     let mut x = x0.to_owned();
-    let (mut energy, mut grad) = potential.value_and_gradient(x.view());
-    let mut evals = 1usize;
-    let mut vel = Array1::<f64>::zeros(x.len());
-    let mut dt = 0.1_f64;
-    let dt_max = 0.25_f64;
-    let mut alpha = 0.1_f64;
-    let mut n_pos = 0usize;
-    for _ in 0..max_iter {
-        let g = ginf(grad.view());
-        if g < 1e-6 {
-            break;
-        }
-        let force = grad.mapv(|v| -v);
-        let power = force
-            .iter()
-            .zip(vel.iter())
-            .map(|(f, v)| f * v)
-            .sum::<f64>();
-        if power > 0.0 {
-            let fnorm = force.iter().map(|v| v * v).sum::<f64>().sqrt();
-            let vnorm = vel.iter().map(|v| v * v).sum::<f64>().sqrt();
-            if fnorm > 0.0 {
-                for i in 0..vel.len() {
-                    vel[i] = (1.0 - alpha) * vel[i] + alpha * vnorm * force[i] / fnorm;
-                }
-            }
-            n_pos += 1;
-            if n_pos > 5 {
-                dt = (dt * 1.1).min(dt_max);
-                alpha *= 0.99;
-            }
-        } else {
-            vel.fill(0.0);
-            alpha = 0.1;
-            n_pos = 0;
-            dt *= 0.5;
-        }
-        for i in 0..vel.len() {
-            vel[i] += force[i] * dt;
-            x[i] += vel[i] * dt;
-        }
-        let (e, g) = potential.value_and_gradient(x.view());
-        energy = e;
-        grad = g;
-        evals += 1;
-        if !energy.is_finite() {
-            break;
-        }
-    }
-    let g = ginf(grad.view());
-    (energy, x, evals, g)
+    let report = Solver::new(Method::fire(FireKind::V2), control, x.len())
+        .run(potential, &mut x)
+        .expect("FIRE 2.0 quench");
+    (report.value, x, report.evals, report.grad_norm)
 }
 
 fn lbfgs(
