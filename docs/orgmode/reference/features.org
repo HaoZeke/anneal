@@ -40,6 +40,22 @@ The feature never replaces anneal's own SOAP. The hand-rolled expansion in =src/
 cargo check --locked --features featomic
 #+end_src
 
+* =rgdesc=
+
+SOAP and ACE ~nu=3~ features, their pullback, and DECAF leader clustering from =rgdesc-core=, in pure Rust. The module is =anneal_core::rgdesc_bridge=.
+
+#+begin_src sh
+cargo check --locked --features rgdesc
+#+end_src
+
+* =conf=
+
+SOAP settings from a TOML document through =rgconf=, in pure Rust. =conf::soap_spec_from_toml= starts from =SoapSpec::default=, and =conf::apply_soap_toml= writes onto a spec that already exists. Both copy only the keys the document sets. With =rgdesc=, =conf::rgdesc_soap_config_from_toml= reads the same document into =rgdesc_core::SoapConfig=.
+
+#+begin_src sh
+cargo check --locked --features conf,rgdesc
+#+end_src
+
 * =vesin-nl=
 
 Neighbour construction through the vesin cell lists. The build script
