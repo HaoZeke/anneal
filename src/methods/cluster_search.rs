@@ -442,13 +442,15 @@ fn overlap_rejection_step(
 ///
 /// `None` leaves the caller on its input. `Some` is a point no higher than
 /// the input at which the spike has been walked down, or the input itself
-/// when no shorter step decreased it.
+/// when no shorter step decreased it. A repair that turns a centre of
+/// `held` over is not taken: the quench is not allowed to stand there.
 fn retreat_from_overlap_wall<O>(
     objective: &O,
     led: &mut Ledger,
     stats: &mut RelaxStats,
     anchor: &mut Option<Array1<f64>>,
     cfg: &Config,
+    held: &HeldHands,
     start: ArrayView1<f64>,
 ) -> Option<(f64, Array1<f64>)>
 where
@@ -469,7 +471,7 @@ where
         .iter()
         .zip(start.iter())
         .any(|(left, right)| (left - right).abs() > 1.0e-8);
-    if !moved || wall.refuses(point.view()) {
+    if !moved || wall.refuses(point.view()) || held.turned_over(point.view()) {
         return None;
     }
     let answered =
@@ -1374,6 +1376,7 @@ where
                             stats,
                             &mut anchor,
                             cfg,
+                            &held,
                             xr.view(),
                         )
                     {
@@ -5239,6 +5242,40 @@ mod tests {
             let opening = Umbrella::new().value_and_gradient(start.view()).0;
             assert!(energy < opening, "{at}: {opening} rose to {energy}");
         }
+    }
+
+    /// The hydrogen stands 0.05 Å below the plane of the carbon, the fluorine
+    /// and the chlorine, and a free argon atom presses on it from below.
+    /// Opening that contact to 2.20 Å moves both atoms by 0.45 Å.
+    #[test]
+    fn a_contact_repair_that_turns_a_held_centre_over_is_not_taken() {
+        let mut species = Umbrella::species();
+        species.push(18);
+        let groups: Vec<Vec<usize>> = vec![(0..5).collect()];
+        let mut start = Umbrella::start().to_vec();
+        start.extend([0.0, 0.0, -9.0]);
+        let start = Array1::from_vec(start);
+        let held = HeldHands::of(start.view(), &species, &groups, 1.25);
+        let mut pressed = start.to_vec();
+        pressed[12..].copy_from_slice(&[0.463, 0.802, 0.578, 0.832, 1.441, -0.492]);
+        let pressed = Array1::from_vec(pressed);
+        assert!(!held.turned_over(pressed.view()));
+
+        let cfg = Config::for_molecular(species, groups, 1.0);
+        let repair = |held: &HeldHands| {
+            retreat_from_overlap_wall(
+                &SpringChain::new(6),
+                &mut Ledger::new(10),
+                &mut RelaxStats::default(),
+                &mut None,
+                &cfg,
+                held,
+                pressed.view(),
+            )
+        };
+        let (_, opened) = repair(&HeldHands::default()).expect("the contact is opened");
+        assert!(held.turned_over(opened.view()));
+        assert!(repair(&held).is_none());
     }
 
     fn chain_relax_cost(precondition: bool) -> (usize, f64) {
