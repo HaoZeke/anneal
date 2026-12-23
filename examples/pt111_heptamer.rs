@@ -713,12 +713,12 @@ fn certify_edge(
     }
     mode /= norm;
     let start = (&left_m + &right_m) * 0.5;
-    let config = MinModeConfig {
-        kind: MinModeKind::Dimer,
-        force_tol: 1.0e-3,
-        max_rotations: env_usize("DIMER_ROTATIONS", 20),
-        ..MinModeConfig::default()
-    };
+    let mut config = MinModeConfig::default()
+        .with_kind(MinModeKind::Dimer)
+        .with_force_tol(1.0e-3)
+        .with_max_rotations(env_usize("DIMER_ROTATIONS", 20));
+    // The edge reports the curvature of the followed mode, not an index.
+    config.saddle_check = None;
     let island = Island { surface, mobile };
     let mut session = MinModeSession::new(config, start, mode).ok()?;
     let report = session.run(&island, steps.max(1)).ok()?;

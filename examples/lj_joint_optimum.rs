@@ -8,7 +8,10 @@
 //! coordinates, seeds, target, and charged-call ceiling.
 //!
 //! Usage:
-//! `lj_joint_optimum <N> <budget> <seeds> [all|adaptive|ridge|basin|bh|bh-sym|bh-csm-ci|mh|mh-soft|mh-bounded|mh-bounded-soft|mh-communication|feedback] [gs2|morokuma|both] [seed0]`
+//! `lj_joint_optimum <N> <budget> <seeds> [all|adaptive|ridge|basin|bh|bh-sym|bh-csm-ci|mh|mh-soft|mh-bounded|mh-bounded-soft|mh-communication|feedback] [sphere|gs2|morokuma|both] [seed0]`
+//!
+//! `sphere` is the default reaction-path step, the sphere about the last
+//! point. `both` runs it beside the Morokuma corrector.
 //!
 //! `mh-communication` pairs private and shared minimum histories at one total
 //! budget, divided among `ANNEAL_MH_REPLICAS` replicas (default four). History
@@ -162,6 +165,7 @@ fn reference(n: usize) -> Option<f64> {
 
 fn irc_name(kind: IrcKind) -> &'static str {
     match kind {
+        IrcKind::SellaSphere => "sphere",
         IrcKind::Gs2 => "gs2",
         IrcKind::Morokuma => "morokuma",
     }
@@ -169,10 +173,11 @@ fn irc_name(kind: IrcKind) -> &'static str {
 
 fn irc_kinds(selector: &str) -> Result<Vec<IrcKind>, String> {
     match selector {
+        "sphere" => Ok(vec![IrcKind::SellaSphere]),
         "gs2" => Ok(vec![IrcKind::Gs2]),
         "morokuma" => Ok(vec![IrcKind::Morokuma]),
-        "both" => Ok(vec![IrcKind::Gs2, IrcKind::Morokuma]),
-        _ => Err("IRC selector must be gs2, morokuma, or both".into()),
+        "both" => Ok(vec![IrcKind::SellaSphere, IrcKind::Morokuma]),
+        _ => Err("IRC selector must be sphere, gs2, morokuma, or both".into()),
     }
 }
 
@@ -1063,7 +1068,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .and_then(|value| value.parse::<u64>().ok())
         .unwrap_or(8);
     let selector = arguments.get(4).map(String::as_str).unwrap_or("all");
-    let irc_selector = arguments.get(5).map(String::as_str).unwrap_or("gs2");
+    let irc_selector = arguments.get(5).map(String::as_str).unwrap_or("sphere");
     let seed0: u64 = arguments
         .get(6)
         .and_then(|value| value.parse().ok())
@@ -1331,7 +1336,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                         &descriptor_space,
                         initial.view(),
                         &system,
-                        &hybrid_config(n, budget, IrcKind::Gs2),
+                        &hybrid_config(n, budget, IrcKind::SellaSphere),
                         &witness,
                         seed,
                         AtomisticHybridPolicy::BasinEscapeOnly,

@@ -16,12 +16,12 @@ use ndarray::{Array1, ArrayView1};
 use ndarray::{Array2, ArrayView2};
 use rand::{SeedableRng, rngs::StdRng};
 use rand_distr::{Distribution, StandardNormal};
+use rgmin::GradNorm;
 #[cfg(feature = "rgsaddle")]
 use rgmin::{
     ApplyHessian, Control, EigenParams, EigensolverKind, FireKind, ManifoldKind, Method, Oracle,
     Solver, lowest_mode,
 };
-use rgmin::{GradNorm, Lbfgs};
 #[cfg(feature = "rgsaddle")]
 use rgsaddle::internal::{CartAxis, Translation};
 #[cfg(feature = "rgsaddle")]
@@ -31,14 +31,22 @@ use rgsaddle::{
     SellaSaddleConfig, SellaSaddleSession, exact_eigh, prfo_trust_region,
 };
 
-/// Gonzalez-Schlegel sphere, or the Ishida-Morokuma-Komornicki corrector.
+/// How a branch of the intrinsic reaction coordinate takes its next point.
 ///
 /// One type with and without the `rgsaddle` feature. A session copies it
 /// into `rgsaddle::IrcKind` when that feature builds the integrator.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum IrcKind {
-    /// Gonzalez-Schlegel / Sella sphere in the session metric.
+    /// Energy minimum on the sphere of one step about the last point, as in
+    /// Sella (Hermes, Sargsyan, Najm and Zador, *J. Chem. Theory Comput.*
+    /// **18**, 6974 (2022), doi:10.1021/acs.jctc.2c00395). The path error is
+    /// first order in the step.
     #[default]
+    SellaSphere,
+    /// Energy minimum on the sphere of half a step about a pivot half a step
+    /// down the gradient (Gonzalez and Schlegel, *J. Chem. Phys.* **90**,
+    /// 2154 (1989), doi:10.1063/1.456010). The path error is second order in
+    /// the step.
     Gs2,
     /// Ishida-Morokuma-Komornicki predictor-corrector.
     Morokuma,
@@ -48,6 +56,7 @@ pub enum IrcKind {
 impl From<IrcKind> for rgsaddle::IrcKind {
     fn from(kind: IrcKind) -> Self {
         match kind {
+            IrcKind::SellaSphere => Self::SellaSphere,
             IrcKind::Gs2 => Self::Gs2,
             IrcKind::Morokuma => Self::Morokuma,
         }
@@ -58,6 +67,7 @@ use crate::curvature::{project_rigid_with, rigid_basis};
 use crate::descriptor_space::{
     DescriptorError, DescriptorGeometry, DescriptorSpace, DescriptorVector,
 };
+use crate::methods::warm_lbfgs::wolfe_lbfgs;
 
 /// Energy and Cartesian-gradient evaluator used by all exploration stages.
 pub trait PesSurface: Sync {
@@ -75,15 +85,14 @@ mod tests {
     #[cfg(feature = "rgsaddle")]
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use ndarray::array;
-    #[cfg(feature = "rgsaddle")]
-    use ndarray::{Array1, ArrayView1};
+    use ndarray::{Array1, ArrayView1, array};
 
-    use super::IrcKind;
     #[cfg(feature = "rgsaddle")]
-    use super::PesSurface;
-    #[cfg(feature = "rgsaddle")]
-    use super::{IrcDirection, refine_cartesian_with_prfo, roll_branch, roll_nd_branch};
+    use super::{
+        IrcDirection, Quenched, quench_recognizing, refine_cartesian_with_prfo, roll_branch,
+        roll_nd_branch,
+    };
+    use super::{IrcKind, PesSurface, quench_minimum, quench_minimum_with_norm};
     use super::{PesExplorationConfig, activation_basis, deflate_cartesian_mode, finest_irc_step};
     use crate::curvature::project_rigid_with;
     use crate::descriptor_space::DescriptorGeometry;
@@ -95,21 +104,91 @@ mod tests {
             ..PesExplorationConfig::default()
         };
         assert_eq!(config.irc_kind, IrcKind::Morokuma);
-        assert_eq!(PesExplorationConfig::default().irc_kind, IrcKind::Gs2);
+        assert_eq!(
+            PesExplorationConfig::default().irc_kind,
+            IrcKind::SellaSphere
+        );
     }
 
     #[test]
     #[cfg(feature = "rgsaddle")]
     fn irc_configuration_preserves_the_selected_rgsaddle_backend() {
-        let config = PesExplorationConfig {
-            irc_kind: IrcKind::Morokuma,
-            ..PesExplorationConfig::default()
-        };
+        for (irc_kind, backend) in [
+            (IrcKind::SellaSphere, rgsaddle::IrcKind::SellaSphere),
+            (IrcKind::Gs2, rgsaddle::IrcKind::Gs2),
+            (IrcKind::Morokuma, rgsaddle::IrcKind::Morokuma),
+        ] {
+            let config = PesExplorationConfig {
+                irc_kind,
+                ..PesExplorationConfig::default()
+            };
+            assert_eq!(super::irc_config(&config, 0.125).kind, backend);
+        }
+    }
 
-        assert_eq!(
-            super::irc_config(&config, 0.125).kind,
-            rgsaddle::IrcKind::from(IrcKind::Morokuma)
+    #[test]
+    #[cfg(feature = "rgsaddle")]
+    fn a_ride_leaves_the_count_of_negative_modes_to_the_whole_hessian() {
+        let ride = super::min_mode_config(&PesExplorationConfig::default());
+        assert!(ride.saddle_check.is_none());
+    }
+
+    /// `|x - 100|^2 / 2`.
+    struct DistantBowl;
+
+    impl PesSurface for DistantBowl {
+        type Error = &'static str;
+
+        fn evaluate(
+            &self,
+            coordinates: ArrayView1<f64>,
+        ) -> Result<(f64, Array1<f64>), Self::Error> {
+            let displacement = coordinates.mapv(|value| value - 100.0);
+            Ok((0.5 * displacement.dot(&displacement), displacement))
+        }
+    }
+
+    fn assert_at_the_distant_minimum(coordinates: &Array1<f64>) {
+        assert!(
+            coordinates.iter().all(|value| (value - 100.0).abs() < 1e-8),
+            "stopped at {coordinates}"
         );
+    }
+
+    /// Forty steps of a fixed length of 0.2 would end 8 from the start.
+    #[test]
+    fn a_quench_takes_the_length_of_its_steps_from_the_surface() {
+        let start = Array1::zeros(6);
+        let plain = quench_minimum(&DistantBowl, start.view(), 40, 1e-9).unwrap();
+        let certified =
+            quench_minimum_with_norm(&DistantBowl, start.view(), 40, 1e-9, 1e-9).unwrap();
+        assert_at_the_distant_minimum(&plain.coordinates);
+        assert_at_the_distant_minimum(&certified.coordinates);
+    }
+
+    #[test]
+    #[cfg(feature = "rgsaddle")]
+    fn a_recognizing_quench_takes_the_length_of_its_steps_from_the_surface() {
+        let start = Array1::zeros(6);
+        let known = Quenched {
+            energy: 0.0,
+            coordinates: Array1::from_elem(6, -100.0),
+            gradient: Array1::zeros(6),
+            max_gradient: 0.0,
+        };
+        let distinct = |_: ArrayView1<f64>, _: ArrayView1<f64>| false;
+        let quenched = quench_recognizing(
+            &DistantBowl,
+            start.view(),
+            &known,
+            &distinct,
+            None,
+            40,
+            1e-9,
+            None,
+        )
+        .unwrap();
+        assert_at_the_distant_minimum(&quenched.coordinates);
     }
 
     #[cfg(feature = "rgsaddle")]
@@ -121,8 +200,9 @@ mod tests {
     }
 
     #[cfg(feature = "rgsaddle")]
+    #[derive(Default)]
     struct RecordingQuarticSaddle {
-        first_evaluation: Mutex<Option<Array1<f64>>>,
+        evaluations: Mutex<Vec<Array1<f64>>>,
     }
 
     #[cfg(feature = "rgsaddle")]
@@ -155,11 +235,10 @@ mod tests {
             &self,
             coordinates: ArrayView1<f64>,
         ) -> Result<(f64, Array1<f64>), Self::Error> {
-            let mut first = self.first_evaluation.lock().unwrap();
-            if first.is_none() {
-                *first = Some(coordinates.to_owned());
-            }
-            drop(first);
+            self.evaluations
+                .lock()
+                .unwrap()
+                .push(coordinates.to_owned());
             let reaction = coordinates[0];
             let mut energy = (reaction * reaction - 1.0).powi(2);
             let mut gradient = Array1::zeros(coordinates.len());
@@ -228,6 +307,81 @@ mod tests {
         assert!(surface.evaluations.load(Ordering::Relaxed) < 100);
     }
 
+    /// All six atoms are pulled about equally hard, so a radius for each atom
+    /// instead of the whole step would let it go twice as far.
+    #[test]
+    #[cfg(feature = "rgsaddle")]
+    fn the_first_prfo_step_of_several_atoms_ends_at_the_trust_radius() {
+        let surface = RecordingQuarticSaddle::default();
+        let mut start = Array1::from_elem(18, 1.0);
+        start[0] = 0.4;
+        let mut mode = Array1::zeros(18);
+        mode[0] = 1.0;
+        let config = PesExplorationConfig {
+            prfo_steps: 1,
+            saddle_displacement: 0.08,
+            maximum_move: 0.08,
+            ..PesExplorationConfig::default()
+        };
+
+        let outcome = refine_cartesian_with_prfo(
+            &surface,
+            start.view(),
+            Array1::ones(6).view(),
+            mode.view(),
+            -2.08,
+            None,
+            &config,
+        );
+        assert!(outcome.is_err(), "one step cannot reach the saddle");
+
+        // The evaluations before the last are the start and the probes for
+        // its curvature. The solver looks for the length of the step to
+        // within 1e-10 and then cuts it to the radius.
+        let evaluations = surface.evaluations.lock().unwrap();
+        let step = evaluations.last().unwrap() - &start;
+        let length = step.dot(&step).sqrt();
+        assert!(
+            (length - 0.08).abs() < 1.1e-10,
+            "the first step was {length}"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "rgsaddle")]
+    fn every_irc_kind_rolls_each_branch_to_its_own_minimum() {
+        let mode = array![1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        for irc_kind in [IrcKind::SellaSphere, IrcKind::Gs2, IrcKind::Morokuma] {
+            let config = PesExplorationConfig {
+                irc_kind,
+                irc_steps: 40,
+                quench_steps: 200,
+                quench_gradient_tolerance: 1e-7,
+                ..PesExplorationConfig::default()
+            };
+            for (direction, minimum) in
+                [(IrcDirection::Forward, 1.0), (IrcDirection::Reverse, -1.0)]
+            {
+                let (quenched, _) = roll_branch(
+                    &RecordingQuarticSaddle::default(),
+                    &Array1::zeros(6),
+                    &Array1::ones(2),
+                    &mode,
+                    direction,
+                    0.1,
+                    &config,
+                )
+                .unwrap();
+                let distance = &quenched.coordinates - &(&mode * minimum);
+                assert!(
+                    distance.iter().all(|value| value.abs() < 1e-7),
+                    "{irc_kind:?} {direction:?} ended at {}",
+                    quenched.coordinates
+                );
+            }
+        }
+    }
+
     #[test]
     fn known_saddle_deflation_removes_the_previous_escape_direction() {
         let source = array![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0];
@@ -282,9 +436,7 @@ mod tests {
     #[test]
     #[cfg(feature = "rgsaddle")]
     fn molecular_irc_starts_with_the_certified_mode_without_reestimating_it() {
-        let surface = RecordingQuarticSaddle {
-            first_evaluation: Mutex::new(None),
-        };
+        let surface = RecordingQuarticSaddle::default();
         let saddle = Array1::zeros(6);
         let masses = Array1::ones(2);
         let mode = array![1.0, 0.0, 0.0, 0.0, 0.0, 0.0];
@@ -307,17 +459,15 @@ mod tests {
         )
         .unwrap();
 
-        let first = surface.first_evaluation.lock().unwrap();
-        let first = first.as_ref().expect("IRC must query the PES");
+        let evaluations = surface.evaluations.lock().unwrap();
+        let first = evaluations.first().expect("IRC must query the PES");
         assert!((first[0] - 0.1).abs() < 1e-12);
     }
 
     #[test]
     #[cfg(feature = "rgsaddle")]
     fn generic_irc_starts_in_five_dimensions_with_the_certified_mode() {
-        let surface = RecordingQuarticSaddle {
-            first_evaluation: Mutex::new(None),
-        };
+        let surface = RecordingQuarticSaddle::default();
         let saddle = Array1::zeros(5);
         let mut mode = Array1::zeros(5);
         mode[0] = 1.0;
@@ -339,8 +489,8 @@ mod tests {
         )
         .unwrap();
 
-        let first = surface.first_evaluation.lock().unwrap();
-        let first = first.as_ref().expect("IRC must query the N-D PES");
+        let evaluations = surface.evaluations.lock().unwrap();
+        let first = evaluations.first().expect("IRC must query the N-D PES");
         assert_eq!(first.len(), 5);
         assert!((first[0] - 0.1).abs() < 1e-12);
     }
@@ -870,7 +1020,7 @@ impl Default for PesExplorationConfig {
             hessian_step: 1e-4,
             maximum_move: 0.2,
             irc_step: 0.1,
-            irc_kind: IrcKind::Gs2,
+            irc_kind: IrcKind::SellaSphere,
             branch_attempts: 4,
             branch_growth: 2.0,
             irc_force_tolerance: 0.05,
@@ -1928,9 +2078,7 @@ fn quench_with_certification<S: PesSurface + ?Sized>(
     gradient_tolerance: f64,
     gradient_norm_tolerance: Option<f64>,
 ) -> Result<Quenched, PesExplorationError> {
-    let mut optimizer = Lbfgs::default();
-    optimizer.gtol = gradient_tolerance;
-    optimizer.norm = GradNorm::Infinity;
+    let mut optimizer = wolfe_lbfgs(gradient_tolerance, GradNorm::Infinity);
     let mut failure = None;
     let (_, coordinates, _) = optimizer.minimize(start, steps, |trial| {
         match checked_evaluate(surface, trial) {
@@ -1993,9 +2141,7 @@ where
     if equivalent_with_context(witness, known.coordinates.view(), start, context) {
         return Ok(known.clone());
     }
-    let mut optimizer = Lbfgs::default();
-    optimizer.gtol = gradient_tolerance;
-    optimizer.norm = GradNorm::Infinity;
+    let mut optimizer = wolfe_lbfgs(gradient_tolerance, GradNorm::Infinity);
     let mut failure = None;
     let (_, coordinates, _, recognized) = optimizer.minimize_recognized(
         start,
@@ -2136,16 +2282,19 @@ fn descriptor(
 
 #[cfg(feature = "rgsaddle")]
 fn min_mode_config(config: &PesExplorationConfig) -> MinModeConfig {
-    MinModeConfig {
-        kind: config.ride_method.min_mode(),
-        force_tol: if config.refine_with_prfo {
+    let mut min_mode = MinModeConfig::default()
+        .with_kind(config.ride_method.min_mode())
+        .with_force_tol(if config.refine_with_prfo {
             config.minimum_mode_force_tolerance
         } else {
             config.saddle_force_tolerance
-        },
-        max_move: config.maximum_move,
-        ..MinModeConfig::default()
-    }
+        })
+        .with_max_move(config.maximum_move);
+    // `stationary_index` counts the negative modes of the refined saddle
+    // from its whole Hessian. The session's own count would spend surface
+    // evaluations on the unrefined point and nothing here reads it.
+    min_mode.saddle_check = None;
+    min_mode
 }
 
 #[cfg(feature = "rgsaddle")]
@@ -2368,13 +2517,16 @@ fn refine_cartesian_with_prfo<S: PesSurface>(
 ) -> Result<Array1<f64>, PesExplorationError> {
     let free_dimension = cartesian_sella_free_dimension(start.len(), cartesian_index)?;
     let initial_trust = config.saddle_displacement.min(config.maximum_move);
-    let sella_config = SellaSaddleConfig {
-        delta: initial_trust / free_dimension as f64,
-        force_tol: config.saddle_force_tolerance,
-        force_gate: ForceGate::LinfNorm,
-        order: 1,
-        ..SellaSaddleConfig::default()
-    };
+    // The session multiplies `delta` by the free dimension, so the whole step
+    // starts within `initial_trust`. That radius is at most `maximum_move`,
+    // which the session would take for a small system and replace by a bound
+    // on each atom: a longer step once there are several atoms.
+    let sella_config = SellaSaddleConfig::default()
+        .with_delta(initial_trust / free_dimension as f64)
+        .with_force_tol(config.saddle_force_tolerance)
+        .with_force_gate(ForceGate::LinfNorm)
+        .with_order(1)
+        .with_small_system_atom_ceiling(false);
     let mut session = cartesian_sella_session(sella_config, start, masses, cartesian_index)?;
     session.set_update(HessUpdate::TsBfgs);
     session
@@ -2421,13 +2573,10 @@ fn cartesian_max_gradient(
 
 #[cfg(feature = "rgsaddle")]
 fn irc_config(config: &PesExplorationConfig, branch_step: f64) -> IrcConfig {
-    IrcConfig {
-        dx: branch_step,
-        force_tol: config.irc_force_tolerance,
-        max_move: config.maximum_move,
-        kind: config.irc_kind.into(),
-        ..IrcConfig::default()
-    }
+    IrcConfig::default()
+        .with_dx(branch_step)
+        .with_force_tol(config.irc_force_tolerance)
+        .with_kind(config.irc_kind.into())
 }
 
 fn normalize_mode(mode: ArrayView1<f64>) -> Result<Array1<f64>, PesExplorationError> {
@@ -2571,11 +2720,9 @@ fn lowest_activation_mode<S: PesSurface + ?Sized>(
         basis,
         failure: Mutex::new(None),
     };
-    let params = EigenParams {
-        kind: EigensolverKind::Lanczos,
-        krylov: coordinates.len().min(12),
-        ..EigenParams::default()
-    };
+    let params = EigenParams::default()
+        .with_kind(EigensolverKind::Lanczos)
+        .with_krylov(coordinates.len().min(12));
     let result = lowest_mode(&hessian, coordinates, seed.view(), &params);
     let failure = hessian
         .failure
@@ -2624,19 +2771,12 @@ fn relax_activation_shell<S: PesSurface + ?Sized>(
                 }
             },
         );
-    let control = Control {
-        maxiter: usize::MAX,
-        gtol: 0.0,
-        istep: 1.0,
-        maxmove: Some(0.25 * config.maximum_move),
-        ftol_rel: None,
-        noise_floor: None,
-    };
-    let mut solver = Solver::new(
-        Method::Fire { kind: FireKind::V2 },
-        control,
-        coordinates.len(),
-    );
+    let control = Control::default()
+        .with_maxiter(usize::MAX)
+        .with_gtol(0.0)
+        .with_istep(1.0)
+        .with_maxmove(0.25 * config.maximum_move);
+    let mut solver = Solver::new(Method::fire(FireKind::V2), control, coordinates.len());
     for _ in 0..config.activation_relaxation_steps {
         let step = solver.step(&oracle, &mut coordinates);
         if let Some(error) = failure.lock().expect("activation failure lock").take() {

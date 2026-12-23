@@ -277,8 +277,9 @@ fn cap_atoms(step: &mut Array1<f64>, cap: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::methods::warm_lbfgs::wolfe_lbfgs;
     use ndarray::Array1;
-    use rgmin::Lbfgs;
+    use rgmin::GradNorm;
 
     /// A stiff bond. Cold L-BFGS opens with a unit-length steepest step and
     /// spends the line search walking it back. The model step is capped
@@ -295,8 +296,7 @@ mod tests {
         );
         assert!(evals < 40, "the model step spent {evals} evaluations");
 
-        let mut solver = Lbfgs::default();
-        solver.gtol = gtol;
+        let mut solver = wolfe_lbfgs(gtol, GradNorm::Infinity);
         solver.max_line_evals = 64;
         let (_, _, lbfgs_evals) = solver.minimize(start.view(), 40, |x| Some(stiff(x)));
         assert!(

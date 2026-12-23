@@ -46,53 +46,43 @@
 //! # Refused evaluations
 //!
 //! An engine that refuses a geometry, such as an SCF that does not
-//! converge, answers with a non-finite value or gradient. `rgmin` 0.5.0's
-//! bracketing phase compares a NaN value false against both Wolfe tests and
-//! doubles the step, up to `max_line_evals` times, and a NaN gradient at the
-//! start of a relaxation becomes a NaN direction. On a tblite water board
-//! the farthest atom of the requested geometry went from 5.5 to 1.7e6
-//! Angstrom from the centroid within 20 requests, and then the coordinates
-//! went NaN. Here a non-finite answer after the start reaches the solver as
-//! `+inf` with a zero gradient, which fails the Armijo test, so the zoom
-//! bisects back towards the accepted step. A refused start has no accepted
-//! step to return to and ends that relaxation at `+inf`.
+//! converge, answers with a non-finite value or gradient. The line search
+//! takes that for a step that is too long and bisects back towards the
+//! accepted one. A refused start has no accepted step to return to and ends
+//! that relaxation at `+inf`. [`WarmLbfgs::refused`] counts such answers.
+//!
+//! # Step length
+//!
+//! `rgmin` takes the capped step of the eOn client unless a caller selects
+//! the line search. Its cap is 0.2 per atom in the unit of the coordinates:
+//! a fifth of an Angstrom on one surface, a fifth of the pair diameter on a
+//! reduced Lennard-Jones one, and no length at all on a surface without
+//! atoms. The strong Wolfe search takes the length of a step from the
+//! surface, so every relaxation of this crate starts from `wolfe_lbfgs`.
 
 use ndarray::{Array1, ArrayView1};
 use rgmin::{GradNorm, Lbfgs};
 
-/// Stands between the caller's objective and the solver.
-struct Refusals<F> {
-    fg: F,
-    answered: usize,
-    refused: usize,
-    refused_start: bool,
+/// A cold [`Lbfgs`] with the strong Wolfe search, which stops once `norm` of
+/// the gradient is below `gtol`.
+pub(crate) fn wolfe_lbfgs(gtol: f64, norm: GradNorm) -> Lbfgs {
+    Lbfgs::builder().tolerance(gtol).norm(norm).wolfe().build()
 }
 
-impl<F> Refusals<F>
+/// `fg`, with each non-finite value or gradient counted in `refused`.
+fn counting<F>(
+    refused: &mut usize,
+    mut fg: F,
+) -> impl FnMut(ArrayView1<f64>) -> Option<(f64, Array1<f64>)>
 where
     F: FnMut(ArrayView1<f64>) -> Option<(f64, Array1<f64>)>,
 {
-    fn new(fg: F) -> Self {
-        Self {
-            fg,
-            answered: 0,
-            refused: 0,
-            refused_start: false,
+    move |x| {
+        let (f, g) = fg(x)?;
+        if !f.is_finite() || g.iter().any(|v| !v.is_finite()) {
+            *refused += 1;
         }
-    }
-
-    fn eval(&mut self, x: ArrayView1<f64>) -> Option<(f64, Array1<f64>)> {
-        let (f, g) = (self.fg)(x)?;
-        self.answered += 1;
-        if f.is_finite() && g.iter().all(|v| v.is_finite()) {
-            return Some((f, g));
-        }
-        self.refused += 1;
-        if self.answered == 1 {
-            self.refused_start = true;
-            return None;
-        }
-        Some((f64::INFINITY, Array1::zeros(x.len())))
+        Some((f, g))
     }
 }
 
@@ -119,7 +109,7 @@ pub struct WarmLbfgs {
 impl Default for WarmLbfgs {
     fn default() -> Self {
         Self {
-            inner: Lbfgs::default(),
+            inner: wolfe_lbfgs(1e-6, GradNorm::Infinity),
             max_pairs: 8,
             gtol: 1e-6,
             armijo: 1e-4,
@@ -215,12 +205,8 @@ impl WarmLbfgs {
         R: FnMut(usize, f64, ArrayView1<f64>) -> Option<(f64, Array1<f64>)>,
     {
         self.sync();
-        let mut guard = Refusals::new(fg);
-        let (f, x, evals, recognized) =
-            self.inner
-                .minimize_recognized(x0, max_iter, |v| guard.eval(v), recognise);
-        self.refused += guard.refused;
-        (f, x, evals + usize::from(guard.refused_start), recognized)
+        let fg = counting(&mut self.refused, fg);
+        self.inner.minimize_recognized(x0, max_iter, fg, recognise)
     }
 
     /// Relaxes `x0`, offering each accepted iterate to `watch`.
@@ -241,12 +227,8 @@ impl WarmLbfgs {
         W: FnMut(usize, f64) -> bool,
     {
         self.sync();
-        let mut guard = Refusals::new(fg);
-        let (f, x, evals) = self
-            .inner
-            .minimize_watched(x0, max_iter, |v| guard.eval(v), watch);
-        self.refused += guard.refused;
-        (f, x, evals + usize::from(guard.refused_start))
+        let fg = counting(&mut self.refused, fg);
+        self.inner.minimize_watched(x0, max_iter, fg, watch)
     }
 }
 
@@ -405,5 +387,23 @@ mod tests {
         assert_eq!(x, refused);
         let (f, _, _) = opt.minimize(Array1::zeros(4).view(), 200, |v| Some(refused_outside(v)));
         assert!(f.is_finite() && f < 36.0, "the next relaxation gave {f}");
+    }
+
+    /// The line search doubles a first step of unit length until the slope
+    /// has dropped by a tenth, and the stored pair then has the curvature of
+    /// the bowl. A step of a fixed length needs one iteration per length:
+    /// 866 of 0.2 over this distance of 173.
+    #[test]
+    fn the_distance_to_the_minimum_is_covered_by_doubling() {
+        let bowl = |x: ArrayView1<f64>| Some((0.5 * x.dot(&x), x.to_owned()));
+        let start = Array1::from_elem(3, 100.0);
+        let runs = [
+            WarmLbfgs::default().minimize(start.view(), 200, bowl),
+            wolfe_lbfgs(1e-6, GradNorm::Infinity).minimize(start.view(), 200, bowl),
+        ];
+        for (_, x, evals) in runs {
+            assert!(x.iter().all(|c| c.abs() < 1e-6), "stopped at {x}");
+            assert!(evals < 20, "{evals} evaluations");
+        }
     }
 }

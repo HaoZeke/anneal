@@ -30,7 +30,7 @@ use crate::methods::cluster_hopping::{
     Outcome, SearchError, optimize_with_energy_gradient, run_with_energy_gradient_at_checkpoints,
 };
 use crate::methods::minima_hopping::HistoryHook;
-use crate::methods::warm_lbfgs::WarmLbfgs;
+use crate::methods::warm_lbfgs::{WarmLbfgs, wolfe_lbfgs};
 use crate::quench::{QuenchPredictor, Verdict};
 use eindir_core::gradient::DifferentiableObjective;
 use ndarray::{Array1, ArrayView1};
@@ -1540,9 +1540,7 @@ pub fn polish_recorded_answer_until<O, A>(
             .saturating_mul(ANSWER_LINE_EVALS)
             .saturating_add(1),
     );
-    let mut opt = rgmin::Lbfgs::default();
-    opt.gtol = tolerance;
-    opt.norm = rgmin::GradNorm::Euclidean;
+    let mut opt = wolfe_lbfgs(tolerance, rgmin::GradNorm::Euclidean);
     opt.max_line_evals = ANSWER_LINE_EVALS;
     let mut accepted_early = false;
     let (_relaxed_energy, state, _, _) = opt.minimize_recognized(

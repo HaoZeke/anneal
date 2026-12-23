@@ -86,6 +86,7 @@ impl From<rgsaddle::SaddleError> for NveError {
             rgsaddle::SaddleError::Solver(message)
             | rgsaddle::SaddleError::Invalid(message)
             | rgsaddle::SaddleError::Stalled(message) => Self::Solver(message),
+            other => Self::Solver(other.to_string()),
         }
     }
 }
@@ -454,13 +455,12 @@ where
     let surface = CallbackSurface {
         evaluate: Mutex::new(evaluate),
     };
-    let softening = config
-        .softening
-        .map(|softening| rgsaddle::VelocitySofteningConfig {
-            steps: softening.steps,
-            displacement: softening.displacement,
-            mixing: softening.mixing,
-        });
+    let softening = config.softening.map(|softening| {
+        rgsaddle::VelocitySofteningConfig::default()
+            .with_steps(softening.steps)
+            .with_displacement(softening.displacement)
+            .with_mixing(softening.mixing)
+    });
     let softening_evaluations = if let Some(softening) = softening {
         let report = soften_velocity_on(manifold, start, velocity.view(), &surface, softening)?;
         velocity = report.direction;
@@ -477,14 +477,13 @@ where
     }
     velocity *= (initial_kinetic / unscaled_kinetic).sqrt();
 
-    let samd_config = SamdConfig {
-        dt: config.dt,
-        tau: f64::INFINITY,
-        t0: 1.0,
-        tf: 1.0,
-        ngen: config.maximum_steps,
-        exponential: false,
-    };
+    let samd_config = SamdConfig::default()
+        .with_dt(config.dt)
+        .with_tau(f64::INFINITY)
+        .with_t0(1.0)
+        .with_tf(1.0)
+        .with_ngen(config.maximum_steps)
+        .with_exponential(false);
     let origin = start.to_owned();
     let mut session = SamdSession::new(samd_config, origin.clone(), velocity, &surface)?;
     let noise = Array1::zeros(origin.len());

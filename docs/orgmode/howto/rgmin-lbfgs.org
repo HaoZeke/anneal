@@ -10,6 +10,12 @@ Cluster hopping relaxations use
 strong Wolfe search live in rgmin. This crate keeps the
 forget / watch / budget surface the chain needs.
 
+A =rgmin::Lbfgs::default()= takes no line search. It caps the longest
+displacement of an atom at 0.2 in the unit of the coordinates, which is
+a different fraction of a bond on every surface. =wolfe_lbfgs= in the
+same module selects the search, and every relaxation of this crate
+starts from it.
+
 Box and portfolio polish still use the homemade bounded L-BFGS in
 =local_polish.rs= (Armijo backtrack, active-set projection). That is a
 different solver from the cluster quench. Do not assume a CUTEst hop
