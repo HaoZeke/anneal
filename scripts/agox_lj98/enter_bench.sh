@@ -44,7 +44,7 @@ if [[ "$CODE" == "anneal" ]]; then
   export CARGO_TARGET_DIR=$WORK/target
   export TMPDIR=$WORK/scratch
   export RUSTFLAGS="--remap-path-prefix=${ROOT}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo"
-  (cd "$ROOT" && cargo +1.88.0 build --release --locked --example h2h_arm3 -j 4)
+  (cd "$ROOT" && cargo +1.89.0 build --release --locked --example h2h_arm3 -j 4)
 fi
 
 cat > "$WORK/bin/inside.sh" << EOF

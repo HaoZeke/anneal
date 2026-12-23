@@ -12,7 +12,7 @@ cd "$ROOT"
 export CARGO_TARGET_DIR=$WORK/target
 export TMPDIR=$WORK/rustc-tmp
 export RUSTFLAGS="--remap-path-prefix=${ROOT}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo"
-cargo +1.88.0 build --release --locked --features rgpot-ex --example h2h_sc -j 4
+cargo +1.89.0 build --release --locked --features rgpot-ex --example h2h_sc -j 4
 cp -a "$WORK/target/release/examples/h2h_sc" "$WORK/bin/h2h_sc"
 chmod +x "$WORK/bin/h2h_sc"
 printf '%s\n' "$(git rev-parse HEAD)" > "$WORK/anneal-head"

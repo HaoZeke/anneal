@@ -16,7 +16,7 @@ cd "$ROOT"
 export CARGO_TARGET_DIR=$WORK/target
 export TMPDIR=$WORK/rustc-tmp
 export RUSTFLAGS="--remap-path-prefix=${ROOT}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo"
-cargo +1.88.0 build --release --locked --offline --features rgpot-ex --example h2h_covalent -j 4
+cargo +1.89.0 build --release --locked --offline --features rgpot-ex --example h2h_covalent -j 4
 cp -a "$WORK/target/release/examples/h2h_covalent" "$WORK/bin/h2h_covalent"
 chmod +x "$WORK/bin/h2h_covalent"
 printf '%s\n' "$(git rev-parse HEAD)" > "$WORK/anneal-head"
@@ -30,7 +30,7 @@ if [ -n "${BEFORE_REV:-}" ]; then
     cd "$tree"
     export CARGO_TARGET_DIR=$WORK/target-before
     export RUSTFLAGS="--remap-path-prefix=${tree}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo"
-    cargo +1.88.0 build --release --locked --offline --features rgpot-ex --example h2h_covalent -j 4
+    cargo +1.89.0 build --release --locked --offline --features rgpot-ex --example h2h_covalent -j 4
   )
   cp -a "$WORK/target-before/release/examples/h2h_covalent" "$WORK/bin/h2h_covalent_before"
   git -C "$tree" rev-parse HEAD > "$WORK/before-head"

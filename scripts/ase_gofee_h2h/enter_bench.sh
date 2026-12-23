@@ -27,11 +27,11 @@ fi
 export CARGO_TARGET_DIR=/work/target
 export RUSTFLAGS="--remap-path-prefix=${ROOT}=/src --remap-path-prefix=/work/target=/src --remap-path-prefix=/work/scratch=/build"
 if [[ ! -x "$BINARY" ]]; then
-  (cd "$ROOT" && cargo +1.88 build --release --example h2h_gmin_proof)
+  (cd "$ROOT" && cargo +1.89 build --release --example h2h_gmin_proof)
 fi
 if [[ $PANEL == 1 ]]; then
   if [[ ! -x "$EVAL" || "$ROOT/examples/asg_eval.rs" -nt "$EVAL" ]]; then
-    (cd "$ROOT" && cargo +1.88 build --release --example asg_eval)
+    (cd "$ROOT" && cargo +1.89 build --release --example asg_eval)
   fi
   if [[ ! -f /work/covalent-h2h/lib/librgpot_covalent.so ]]; then
     echo "missing librgpot_covalent.so" >&2

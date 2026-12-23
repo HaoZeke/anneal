@@ -12,7 +12,7 @@ script_path=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 
 build_line() {
   local cargo_home="${CARGO_HOME-}"
-  printf '%s\n' "cd ${root} && CARGO_TARGET_DIR=/work/target TMPDIR=/work/rustc-tmp RUSTFLAGS='--remap-path-prefix=${root}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo' cargo +1.88.0 build --release --locked --example lj_board_row -j 4"
+  printf '%s\n' "cd ${root} && CARGO_TARGET_DIR=/work/target TMPDIR=/work/rustc-tmp RUSTFLAGS='--remap-path-prefix=${root}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo' cargo +1.89.0 build --release --locked --example lj_board_row -j 4"
 }
 
 do_build() {

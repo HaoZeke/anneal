@@ -43,10 +43,10 @@ for need in "$BIN" "$CREST" "$XTB" "$ENGINE"; do
     exit 1
   fi
 done
-case "$(rustc +1.88.0 -V 2>/dev/null || rustc -V)" in
-  "rustc 1.88.0 "*) ;;
+case "$(rustc +1.89.0 -V 2>/dev/null || rustc -V)" in
+  "rustc 1.89.0 "*) ;;
   *)
-    echo "rustc is not the Cargo.toml pin of 1.88.0" >&2
+    echo "rustc is not the Cargo.toml pin of 1.89.0" >&2
     rustc -V >&2
     exit 1
     ;;

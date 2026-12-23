@@ -507,7 +507,7 @@ def main(
             rows.append(row)
     write_rows(seeds_path, rows)
 
-    toolchain = "/usr/local/rustup/toolchains/1.88.0-x86_64-unknown-linux-gnu/bin"
+    toolchain = "/usr/local/rustup/toolchains/1.89.0-x86_64-unknown-linux-gnu/bin"
     target = work / "target"
     env = os.environ.copy()
     env["PATH"] = toolchain + os.pathsep + env.get("PATH", "")
@@ -517,7 +517,7 @@ def main(
     (work / "rustc-tmp").mkdir(parents=True, exist_ok=True)
     cargo = env.get(
         "CARGO",
-        "/usr/local/rustup/toolchains/1.88.0-x86_64-unknown-linux-gnu/bin/cargo",
+        "/usr/local/rustup/toolchains/1.89.0-x86_64-unknown-linux-gnu/bin/cargo",
     )
     subprocess.run(
         [

@@ -24,7 +24,7 @@ build_binary() {
     CARGO_TARGET_DIR=/work/target \
       TMPDIR=/work/rustc-tmp \
       RUSTFLAGS="--remap-path-prefix=${ROOT}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo" \
-      cargo +1.88.0 build --release --locked --example depth_ablation -j 4
+      cargo +1.89.0 build --release --locked --example depth_ablation -j 4
   )
   cp -a /work/target/release/examples/depth_ablation "$BIN"
   cp -a "$HERE/campaign.py" "$WORK/campaign.py"

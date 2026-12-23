@@ -25,7 +25,7 @@ for need in "$CREST" "$XTB" "$ENGINE"; do
   fi
 done
 "$PYTHON" -c 'import scipy.stats'
-(cd "$ROOT" && CARGO_TARGET_DIR=$TARGET cargo +1.88.0 build --release --features rgpot-ex \
+(cd "$ROOT" && CARGO_TARGET_DIR=$TARGET cargo +1.89.0 build --release --features rgpot-ex \
   --example gfn2_water_h2h --example gfn2_water_crest_driver)
 
 mkdir -p "$WORK/bin" "$WORK/home" "$WORK/tmp"

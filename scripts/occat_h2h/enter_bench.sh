@@ -24,7 +24,7 @@ if [[ ! -x $WORK/target/release/examples/h2h_gmin_proof || ! -x $WORK/target/rel
     cd "$ROOT"
     export CARGO_TARGET_DIR=$WORK/target
     export TMPDIR=$WORK/rustc-tmp
-    cargo +1.88.0 build --release --locked --example h2h_gmin_proof --example h2h_metal -j 1
+    cargo +1.89.0 build --release --locked --example h2h_gmin_proof --example h2h_metal -j 1
   )
 fi
 

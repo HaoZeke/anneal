@@ -33,7 +33,7 @@ The =python-build= task compiles the package into the =python= environment with 
 
 ** From source with maturin
 
-From a checkout of the repository, with Rust 1.88 or newer on the path:
+From a checkout of the repository, with Rust 1.89 or newer on the path:
 
 #+begin_src bash
 python -m venv .venv

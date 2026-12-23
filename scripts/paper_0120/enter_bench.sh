@@ -32,7 +32,7 @@ build() {
     cd "$src"
     CARGO_TARGET_DIR=$target TMPDIR=$WORK/rustc-tmp \
       RUSTFLAGS="--remap-path-prefix=${src}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo" \
-      cargo +1.88.0 build --release --locked "$@" -j 4
+      cargo +1.89.0 build --release --locked "$@" -j 4
   )
 }
 

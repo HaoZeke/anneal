@@ -22,7 +22,7 @@ towncrier-draft = { cmd = "uvx --from 'towncrier==26.9.0' towncrier build --draf
 towncrier-build = { cmd = "uvx --from 'towncrier==26.9.0' towncrier build", description = "Incorporate newsfragments into CHANGELOG.md for release preparation" }
 
 [dependencies]
-rust       = ">=1.88"
+rust       = ">=1.89"
 uv         = ">=0.6.0"
 capnproto  = ">=1,<2"
 

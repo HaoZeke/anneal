@@ -37,7 +37,7 @@ for need in "$CREST" "$XTB" "$ENGINE"; do
     exit 1
   fi
 done
-(cd "$ROOT" && CARGO_TARGET_DIR=$TARGET cargo +1.88.0 build --release --features rgpot-ex \
+(cd "$ROOT" && CARGO_TARGET_DIR=$TARGET cargo +1.89.0 build --release --features rgpot-ex \
   --example gfn2_covalent_h2h)
 
 mkdir -p "$WORK/bin" "$WORK/home" "$WORK/tmp" "$(dirname "$ROWS")" "$(dirname "$SUMMARY")" \

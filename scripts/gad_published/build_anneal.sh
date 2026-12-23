@@ -16,7 +16,7 @@ cd "$ROOT"
 export CARGO_TARGET_DIR=$WORK/target
 export TMPDIR=$WORK/rustc-tmp
 export RUSTFLAGS="--remap-path-prefix=${ROOT}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo"
-cargo +1.88.0 build --release --locked --example gad_published -j 4
+cargo +1.89.0 build --release --locked --example gad_published -j 4
 cp -a "$WORK/target/release/examples/gad_published" "$WORK/bin/gad_published"
 chmod +x "$WORK/bin/gad_published"
 printf '%s\n' "$(git rev-parse HEAD)" > "$WORK/anneal-head"

@@ -25,9 +25,9 @@ MOLECULES=16
 BUDGET=280305
 REFERENCE=-81.396292669509
 case "$(rustc -V)" in
-  "rustc 1.88.0 "*) ;;
+  "rustc 1.89.0 "*) ;;
   *)
-    echo "rustc is not the Cargo.toml pin of 1.88.0" >&2
+    echo "rustc is not the Cargo.toml pin of 1.89.0" >&2
     rustc -V >&2
     exit 1
     ;;
