@@ -3,61 +3,74 @@
 
 from __future__ import annotations
 
-import os
+import sys
 import threading
-import time
 
 import numpy as np
 
 import anneal
 
 
-def _ratio(work) -> float:
-    work()
-    started = time.perf_counter()
-    work()
-    work()
-    serial = time.perf_counter() - started
+def _other_thread_runs_during(call) -> bool:
+    """Whether a second Python thread runs between the start and the end of ``call``.
 
-    def parallel() -> float:
-        threads = [threading.Thread(target=work) for _ in range(2)]
-        started = time.perf_counter()
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        return time.perf_counter() - started
+    The second thread waits for the GIL when ``call`` starts, and the switch
+    interval is far longer than the test, so the interpreter never takes the
+    GIL away from this thread. The second thread therefore runs only if
+    ``call`` gives the GIL up. How fast the host is and what else it computes
+    does not enter.
+    """
+    gate = threading.Lock()
+    ran = threading.Event()
 
-    samples = sorted(parallel() for _ in range(3))
-    return samples[1] / serial
+    def other() -> None:
+        with gate:
+            ran.set()
+
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1000.0)
+    try:
+        gate.acquire()
+        thread = threading.Thread(target=other)
+        thread.start()
+        gate.release()
+        call()
+        during = ran.is_set()
+        thread.join()
+    finally:
+        sys.setswitchinterval(interval)
+    return during
+
+
+def _releases_the_gil(call, attempts: int = 20) -> bool:
+    """Whether one of ``attempts`` calls lets the second thread run.
+
+    A call that keeps the GIL never does. A call that releases it can end
+    before a busy host has woken the second thread, hence the repetition.
+    """
+    return any(_other_thread_runs_during(call) for _ in range(attempts))
+
+
+def test_a_call_that_keeps_the_gil_is_seen():
+    """A loop of bytecode holds the GIL for as long as the interval allows."""
+
+    def loop() -> None:
+        total = 0
+        for i in range(200_000):
+            total += i * i
+
+    assert not _releases_the_gil(loop)
 
 
 def test_pair_eval_and_grad_release_the_gil():
-    """Two threads overlap a long pair walk when the GIL is released.
+    """Another Python thread runs while a pair kernel computes.
 
-    A held GIL keeps the parallel run at about the serial run. Releasing
-    it around the kernel drops the median parallel/serial ratio below 0.75
-    on two or more cores. n=1200 and 8 repeats sit near one second of
-    serial work, which is long enough that thread startup does not hide
-    the difference.
+    n=1200 keeps each call busy for tens of milliseconds, which is long
+    enough to wake a thread on an idle host.
     """
-    cores = os.cpu_count() or 1
-    assert cores >= 2, f"need two cores to see a released GIL, found {cores}"
     n = 1200
-    reps = 8
     x = np.random.default_rng(0).standard_normal(3 * n)
+    pot = anneal.PairPotential.lennard_jones(n)
 
-    def evals() -> None:
-        pot = anneal.PairPotential.lennard_jones(n)
-        for _ in range(reps):
-            pot.eval(x)
-
-    def grads() -> None:
-        pot = anneal.PairPotential.lennard_jones(n)
-        for _ in range(reps):
-            pot.grad(x)
-
-    eval_ratio = _ratio(evals)
-    grad_ratio = _ratio(grads)
-    assert eval_ratio < 0.75, f"eval parallel/serial = {eval_ratio:.3f}"
-    assert grad_ratio < 0.75, f"grad parallel/serial = {grad_ratio:.3f}"
+    assert _releases_the_gil(lambda: pot.eval(x)), "eval keeps the GIL"
+    assert _releases_the_gil(lambda: pot.grad(x)), "grad keeps the GIL"
