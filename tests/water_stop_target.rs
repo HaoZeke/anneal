@@ -26,7 +26,8 @@ struct Trace {
 }
 
 /// `Config::for_tip4p` with the cycle reversal off, so the chain moves by
-/// translation and rotation alone.
+/// translation and rotation alone. With the reversal, seed 11030 at n=14
+/// lowers its minimum too often to stall within 150000 calls.
 fn translation_and_rotation(n: usize) -> Config {
     let mut cfg = Config::for_tip4p(n);
     let MoveLibrary::RigidBody { reverse_cycles, .. } = &mut cfg.move_library else {
@@ -39,10 +40,6 @@ fn translation_and_rotation(n: usize) -> Config {
 /// Returns the trace of one search under `cfg` with the seed and start of
 /// the head-to-head runner. The search is stopped at `target` when one is
 /// given, and otherwise after `budget` calls.
-///
-/// The hydrogen-bond cycle reversal is off. With it, seed 11030 at n=14
-/// reaches -582.974479 kJ/mol, and the upper reference stops the search
-/// after 154553 calls.
 fn search(cfg: &Config, budget: usize, seed: u64, target: Option<f64>) -> Trace {
     let n = cfg.n_points;
     let pot = Tip4pCluster::new(n);
@@ -101,35 +98,56 @@ fn search(cfg: &Config, budget: usize, seed: u64, target: Option<f64>) -> Trace 
     }
 }
 
+/// Lowest energy of a chain at its first stall, which is a thousand quenches
+/// in a row without a lower minimum. The walk counts a minimum as lower when
+/// it is by at least 0.05 kJ/mol.
+fn energy_at_the_first_stall(trace: &Trace) -> Option<f64> {
+    let (mut held, mut since, mut lowest) = (f64::INFINITY, 0, f64::INFINITY);
+    for (index, &(_, bits)) in trace.quenches.iter().enumerate() {
+        let energy = f64::from_bits(bits);
+        lowest = lowest.min(energy);
+        if energy < held - 0.05 {
+            (held, since) = (energy, index);
+        } else if index - since > 1_000 {
+            return Some(lowest);
+        }
+    }
+    None
+}
+
 /// The test runs seed 11030 of four-point transferable intermolecular
-/// potential (TIP4P) water at n=14 against the two own-surface references
-/// of the head-to-head, each with its 0.01 kJ/mol hit tolerance.
-/// Neither reference is reached. Instead, the chain stalls at -574.978
-/// kJ/mol after 1250 hops, and the two targets sit just inside and just
-/// outside one hopping temperature, 8 kJ/mol, of that minimum. Without a
-/// target, a run walks the same path. The chain moves by translation and
-/// rotation alone: with the cycle reversal, it never stalls inside the
-/// budget and it reaches the upper reference.
+/// potential (TIP4P) water at n=14 until the chain has stalled. A walk could
+/// ask at a stall whether its target is near, for example within one hopping
+/// temperature. The two references lie 0.02 and 1000 kJ/mol below the lowest
+/// minimum of the run, so any such question has two answers, and the two
+/// walks part. Neither reference is reached. Without a target, a run walks
+/// the same path.
 #[test]
 fn two_unreached_references_give_one_water_trajectory() {
     let cfg = translation_and_rotation(14);
-    let lower = search(&cfg, 200_000, 11030, Some(-582.99110 + 0.01));
-    let upper = search(&cfg, 200_000, 11030, Some(-582.9744786324 + 0.01));
+    let budget = 150_000;
+    let free = search(&cfg, budget, 11030, None);
+    let stalled = energy_at_the_first_stall(&free).expect("a stall inside the budget");
+    let near = f64::from_bits(free.best) - 0.02;
     assert!(
-        lower.hops > 1_250,
-        "no stall inside the budget: {} hops",
-        lower.hops
+        stalled - near < cfg.temperature,
+        "the near reference is {} kJ/mol below the stalled chain",
+        stalled - near
     );
-    assert_eq!(lower.charged, 200_000);
-    assert_eq!(upper.charged, 200_000);
-    let diverged = lower
-        .quenches
-        .iter()
-        .zip(&upper.quenches)
-        .position(|(a, b)| a != b);
-    assert_eq!(diverged, None, "trajectories part at quench {diverged:?}");
-    assert_eq!(lower, upper);
-    assert_eq!(lower, search(&cfg, 200_000, 11030, None));
+    for target in [near, near - 1_000.0] {
+        let aimed = search(&cfg, budget, 11030, Some(target));
+        let diverged = free
+            .quenches
+            .iter()
+            .zip(&aimed.quenches)
+            .position(|(a, b)| a != b);
+        assert_eq!(
+            diverged, None,
+            "target {target} parts at quench {diverged:?}"
+        );
+        assert_eq!(aimed, free);
+    }
+    assert_eq!(free.charged, budget);
 }
 
 /// The search must stop at its first hit on a reference it reaches, and
