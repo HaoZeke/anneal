@@ -2,11 +2,12 @@
 # Copyright (c) anneal developers
 """Fail unless ``anneal`` and ``anneal._core`` came from a virtual environment.
 
-The release workflow installs the built sdist into ``.sdist-venv`` and runs
-this file with that environment's interpreter. Importing the compiled
-extension proves the sdist built. Its location proves the import was not
-answered by a source tree, an editable install or another interpreter, which
-would pass without the sdist being installed at all.
+The release workflow installs the built sdist into ``.sdist-venv`` and each
+wheel its runner can execute into ``.wheel-venv``, and runs this file with
+that environment's interpreter. Importing the compiled extension proves that
+it built and that every symbol resolves. Its location proves the import was
+not answered by a source tree, an editable install or another interpreter,
+which would pass without the package being installed at all.
 
 usage: check_installed_anneal.py VENV
 """

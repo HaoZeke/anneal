@@ -184,15 +184,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # import_with runs a program of the wheel's architecture. The
+        # aarch64 Linux wheel is cross-built and its runner has no such
+        # program.
         include:
           - os: ubuntu-latest
             target: x86_64
+            import_with: env
           - os: ubuntu-22.04
             target: aarch64
           - os: macos-15
             target: x86_64
+            import_with: arch -x86_64
           - os: macos-15
             target: aarch64
+            import_with: arch -arm64
     steps:
       - uses: actions/checkout@v6
 
@@ -231,6 +237,16 @@ jobs:
 
       - name: Validate wheels
         run: pipx run twine check --strict dist/*
+
+      # A linker that leaves a symbol open reports success. Loading the
+      # extension shows it.
+      - name: Install and import the wheel
+        if: matrix.import_with
+        shell: bash
+        run: |
+          ${{ matrix.import_with }} python -m venv .wheel-venv
+          ${{ matrix.import_with }} .wheel-venv/bin/python -m pip install dist/anneal-*.whl
+          ${{ matrix.import_with }} .wheel-venv/bin/python scripts/check_installed_anneal.py .wheel-venv
 
       - uses: actions/upload-artifact@v4
         with:

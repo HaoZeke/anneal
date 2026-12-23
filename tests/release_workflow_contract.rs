@@ -651,6 +651,52 @@ fn release_validates_every_built_wheel() {
     assert_eq!(script(validate), ["pipx run twine check --strict dist/*"]);
 }
 
+/// Every wheel a runner can execute is loaded before it is uploaded. Only the
+/// cross-built aarch64 Linux wheel has no `import_with`.
+#[test]
+fn release_imports_every_wheel_its_runner_can_execute() {
+    let workflow = release();
+    let wheels = job(&workflow, "wheels");
+    let (built_at, _) = step(wheels, "Build wheels");
+    let (import_at, import) = step(wheels, "Install and import the wheel");
+    let upload_at = first_use(wheels, "actions/upload-artifact");
+
+    assert!(import.get("continue-on-error").is_none());
+    assert_eq!(import["if"].as_str(), Some("matrix.import_with"));
+    assert_eq!(import["shell"].as_str(), Some("bash"));
+    assert!(built_at < import_at && import_at < upload_at);
+    assert_eq!(
+        script(import),
+        [
+            "${{ matrix.import_with }} python -m venv .wheel-venv",
+            "${{ matrix.import_with }} .wheel-venv/bin/python -m pip install dist/anneal-*.whl",
+            "${{ matrix.import_with }} .wheel-venv/bin/python scripts/check_installed_anneal.py .wheel-venv",
+        ]
+    );
+
+    let cells: BTreeSet<(&str, &str, Option<&str>)> = wheels["strategy"]["matrix"]["include"]
+        .as_sequence()
+        .expect("wheel matrix")
+        .iter()
+        .map(|cell| {
+            (
+                cell["os"].as_str().unwrap(),
+                cell["target"].as_str().unwrap(),
+                cell.get("import_with").and_then(Value::as_str),
+            )
+        })
+        .collect();
+    assert_eq!(
+        cells,
+        BTreeSet::from([
+            ("macos-15", "aarch64", Some("arch -arm64")),
+            ("macos-15", "x86_64", Some("arch -x86_64")),
+            ("ubuntu-22.04", "aarch64", None),
+            ("ubuntu-latest", "x86_64", Some("env")),
+        ])
+    );
+}
+
 #[test]
 fn the_wheel_matrix_covers_every_supported_platform() {
     let workflow = release();
