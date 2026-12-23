@@ -6,11 +6,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 <!-- towncrier release notes start -->
 
-## [0.14.0](https://github.com/HaoZeke/anneal/tree/v0.14.0) - 2026-12-20
+## [0.14.0](https://github.com/HaoZeke/anneal/tree/v0.14.0) - 2026-12-23
+
+### Added
+
+- The feature `conf` reads SOAP settings from TOML through rgconf 0.6.
+  `conf::soap_spec_from_toml` builds a `SoapSpec`, and `conf::apply_soap_toml` sets the keys a document names on an existing one.
+  With the feature `rgdesc`, `conf::rgdesc_soap_config_from_toml` returns the configuration of `rgdesc-core`.
+  The error type is `conf::ConfError`.
 
 ### Changed
 
-- Add `rgsafemath-core` 0.10.1 for certified `erfc_certified`, `erf_certified`, `log_add_exp_certified`, `blue_norm2`, and subnormal-safe Kahan `angle_rad` across `tail`, `universal_coverage`, `soap`, `screen`, `funnel_bo`, `cap_twist`, `hmc::{hop, nuts}`, and `methods::{nested, portfolio}`.
+- The minimum Rust version is 1.89; it was 1.88.
+- The error function and the normal distribution function come from `rgsafemath-core` 0.10.1.
+  They replace a rational approximation with an absolute error of up to 1.5e-7, which left no correct digit in the far lower tail.
+  This changes the acquisition functions of `funnel_bo` and `universal_coverage`, the arm posterior of `methods::portfolio`, the stopping test of `methods::nested` and `tail::Prior::shape_mass`, so a run with the same seed can take another path than in 0.13.0.
+- The weights of a trajectory in `hmc::{hop, nuts}` and the distances in `soap::push_away_means` come from `rgsafemath-core` too and can differ in the last digits.
+- The example `bank_server` listens on the loopback address unless its first argument names another one.
+
+### Fixed
+
+- The extension module links again on macOS x86_64.
+  The C kernels of `rgpot-pair` read the features of the processor from a symbol of Clang's runtime library, which rustc does not link.
+  The wheel job stopped there for 0.12.0 and 0.13.0, so neither version is on PyPI.
+- `Cargo.lock` names versions of `serde_json`, `url`, `form_urlencoded`, `tokio` and `pin-project-lite` that have no open advisory.
 
 
 ## [0.13.0](https://github.com/HaoZeke/anneal/tree/v0.13.0) - 2026-12-17
