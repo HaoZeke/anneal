@@ -35,6 +35,17 @@ def main() -> int:
     # Member crates inherit it, so this replacement and the CMake
     # LIMIT_COUNT 1 read stay on that one line.
     cargo.write_text(updated, encoding="utf-8")
+    # JSON has no comments, so codemeta.json cannot hold a cog block.
+    codemeta = ROOT / "codemeta.json"
+    text = codemeta.read_text(encoding="utf-8")
+    updated, count = re.subn(
+        r'(?m)^  "version": "[0-9]+\.[0-9]+\.[0-9]+"',
+        '  "version": "%s"' % version,
+        text,
+    )
+    if count != 1:
+        raise SystemExit("codemeta.json version line was not found")
+    codemeta.write_text(updated, encoding="utf-8")
     # https://doc.rust-lang.org/cargo/commands/cargo-update.html
     subprocess.run(
         ["cargo", "update", "--workspace", "--offline"],

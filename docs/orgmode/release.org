@@ -21,8 +21,9 @@ commit. Do not move or delete the old name.
 * Version
 
 The handwritten package version is =[workspace.package].version= in the
-workspace =Cargo.toml=. Member crates inherit it. Edit that one line,
-then run cogapp
+workspace =Cargo.toml=. Member crates inherit it. Edit that one line and
+the =version= of =codemeta.json=, which has no comments for a generated
+block. Then run cogapp
 (https://nedbatchelder.com/code/cog/) from the repository root:
 
 #+BEGIN_SRC bash
@@ -46,8 +47,9 @@ Contributor notes stay in =docs/orgmode/= and are exported with
 
 =cog bump= (https://docs.cocogitto.io/) does not rewrite
 =CHANGELOG.md= (~disable_changelog = true~).
-Its pre-bump hook sets the workspace version, restamps the generated
-copies, refreshes =Cargo.lock=, runs towncrier
+Its pre-bump hook sets the workspace version and the one in
+=codemeta.json=, restamps the generated copies, refreshes =Cargo.lock=,
+runs towncrier
 (https://towncrier.readthedocs.io/en/stable/), and runs the drift checks
 before the bump commit.
 Its post-bump hook runs the drift checks again.
@@ -63,7 +65,8 @@ stops before wheels and nothing is published. The validate step uses
 
 1. Add towncrier (https://towncrier.readthedocs.io/en/stable/) fragments
    under =docs/newsfragments/= for every user-visible change.
-2. Edit the one version line in the workspace =Cargo.toml=.
+2. Edit the version line in the workspace =Cargo.toml= and the one in
+   =codemeta.json=.
 3. Run =python3 scripts/version_cog.py -r @scripts/cogfiles= and
    =python3 scripts/version_cog.py -d -o .zenodo.json packaging/zenodo.cog=
    (https://nedbatchelder.com/code/cog/), then

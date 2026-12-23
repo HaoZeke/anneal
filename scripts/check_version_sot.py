@@ -181,6 +181,10 @@ def main() -> int:
     if zenodo.get("creators") != anneal_version.citation_creators():
         fail(errors, ".zenodo.json creators do not match CITATION.cff")
 
+    codemeta = json.loads((ROOT / "codemeta.json").read_text(encoding="utf-8"))
+    if codemeta.get("version") != version:
+        fail(errors, f"codemeta.json version is {codemeta.get('version')}")
+
     with tempfile.TemporaryDirectory() as tmp:
         fresh = Path(tmp) / "zenodo.json"
         subprocess.run(
