@@ -180,7 +180,10 @@ cc = "1"
 min_version = "0.10.17"
 
 [package.metadata.capi.header]
-name         = "anneal-core.h"
+# cargo-c names the file anneal-core.h and the macros ANNEAL_CORE_MAJOR,
+# ANNEAL_CORE_MINOR and ANNEAL_CORE_PATCH after this name. An extension
+# here ends up in the macro names, which C cannot parse.
+name         = "anneal-core"
 subdirectory = ""
 generation   = true
 enabled      = true

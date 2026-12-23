@@ -1432,6 +1432,24 @@ fn c_abi_installs_the_dlpack_header_the_generated_include_names() {
     assert!(header.contains("typedef struct DLManagedTensorVersioned"));
 }
 
+/// cargo-c derives the version macros of the installed header from the
+/// header's name. With an extension in it the header defines `ANNEAL_CORE`
+/// three times, which a C compiler reports only as a warning.
+#[test]
+fn the_installed_c_header_compiles_without_a_warning() {
+    let manifest: toml::Table = source_manifest().parse().expect("Cargo.toml");
+    let header = &manifest["package"]["metadata"]["capi"]["header"];
+    assert_eq!(header["name"].as_str(), Some("anneal-core"));
+
+    let workflow = ci();
+    let (_, build) = step(
+        job(&workflow, "ffi-smoke"),
+        "Build ffi_smoke against installed lib",
+    );
+    let run = build["run"].as_str().expect("run");
+    assert!(run.contains("cc -std=c99 -Wall -Wextra -Werror"), "{run}");
+}
+
 #[test]
 fn rgpot_pair_stays_out_of_the_published_dependencies() {
     let manifest = source_manifest();
