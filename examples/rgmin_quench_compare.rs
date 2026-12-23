@@ -17,7 +17,7 @@ use anneal_core::known_basin;
 use anneal_core::methods::warm_lbfgs::WarmLbfgs;
 use anneal_core::potentials::{PairKind, PairPotential};
 use ndarray::{Array1, ArrayView1};
-use rgmin::{Control, FireKind, Method, Solver, StopNorm};
+use rgmin::{Control, FireConfig, FireKind, Method, Solver, StopNorm};
 
 fn load_xyz(text: &str) -> Array1<f64> {
     let coordinates = text
@@ -62,7 +62,10 @@ fn community_of(ico: &[f64], marks: &[f64], trial: &[f64]) -> usize {
 }
 
 /// FIRE 2.0 (Guénolé et al., *Comput. Mater. Sci.* **175**, 109584 (2020),
-/// doi:10.1016/j.commatsci.2020.109584) from a time step of 0.1.
+/// doi:10.1016/j.commatsci.2020.109584).
+///
+/// The time step starts at 0.05 and grows to at most 0.25. The first move is
+/// the squared time step times the force, and FIRE has no bound on it.
 fn fire2(
     potential: &PairPotential,
     x0: ArrayView1<f64>,
@@ -71,12 +74,13 @@ fn fire2(
     let control = Control::default()
         .with_maxiter(max_iter)
         .with_gtol(1e-6)
-        .with_stop_norm(StopNorm::Inf)
-        .with_istep(0.1);
+        .with_stop_norm(StopNorm::Inf);
     let mut x = x0.to_owned();
-    let report = Solver::new(Method::fire(FireKind::V2), control, x.len())
-        .run(potential, &mut x)
-        .expect("FIRE 2.0 quench");
+    let mut solver = Solver::new(Method::fire(FireKind::V2), control, x.len());
+    solver
+        .set_fire_config(FireConfig::ase().with_dt(0.05).with_dt_max(0.25))
+        .expect("a FIRE session");
+    let report = solver.run(potential, &mut x).expect("FIRE 2.0 quench");
     (report.value, x, report.evals, report.grad_norm)
 }
 
