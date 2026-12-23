@@ -728,12 +728,21 @@ def test_cluster_search_auto_quench_takes_tric_for_a_slow_gradient():
     def energy(x):
         return flexible_water(x, 2)[0]
 
-    def grad(x):
-        time.sleep(0.003)
-        return flexible_water(x, 2)[1]
+    def search(pause):
+        def grad(x):
+            if pause:
+                time.sleep(pause)
+            return flexible_water(x, 2)[1]
 
-    kwargs = dict(start=WATER_DIMER, species=[8, 1, 1] * 2, groups=[[0, 1, 2], [3, 4, 5]], seed=2)
-    out = cluster_search(energy, grad, 6, 400, **kwargs)
+        kwargs = dict(start=WATER_DIMER, species=[8, 1, 1] * 2, groups=[[0, 1, 2], [3, 4, 5]], seed=2)
+        return cluster_search(energy, grad, 6, 150, **kwargs)
+
+    # The rule compares two wall times of this host. An unoptimized build can
+    # spend 6 ms on a step, so a fixed pause of 3 ms is slow on some hosts
+    # only. Eight steps are slow on every host, with room for a step that takes
+    # twice as long the next time.
+    _, step = search(0.0)["quench_seconds"]
+    out = search(8.0 * step)
     call, step = out["quench_seconds"]
     assert out["local_step"] == "tric", (call, step)
     assert call > step
