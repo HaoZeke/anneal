@@ -3212,7 +3212,7 @@ mod tests {
 
     /// A replaced check keeps the same buffers and the same bits as a
     /// freshly allocated check. The recommended four-atom walk keeps
-    /// the charged total and the encounters recorded on this base.
+    /// its charged total and its encounters, recorded with rgmin 1.6.2.
     #[test]
     fn reusing_a_paid_check_keeps_the_search_result() {
         let mut check = Check {
@@ -3264,7 +3264,7 @@ mod tests {
         assert_eq!(ledger.charges().unnamed, 0);
         assert_eq!(
             format!("{:?}", ledger.encounters()),
-            "[(57, -5.999999998900713), (706, -5.9999999998457785)]"
+            "[(57, -5.999999998900713), (429, -5.999999999982179)]"
         );
         assert_eq!(out.best.to_bits(), ledger.encounters()[1].1.to_bits());
     }
@@ -3310,8 +3310,8 @@ mod tests {
         assert!(finite_gradient(&objective, Array1::zeros(2).view()).is_none());
     }
 
-    /// Preset hashes and one recommended Lennard-Jones trace, with the
-    /// option off, measured on develop ade36267.
+    /// Preset hashes and one recommended Lennard-Jones trace with the
+    /// option off. The trace was recorded with rgmin 1.6.2.
     ///
     /// The molecular digest is not compared raw. A `featomic` build packs
     /// that preset by Smooth Overlap of Atomic Positions (SOAP) descriptors
@@ -3370,7 +3370,7 @@ mod tests {
         assert_eq!(format!("{:?}", out.stop), "Some(Budget)");
         assert_eq!(
             format!("{:?}", ledger.encounters()),
-            "[(57, -5.999999998900713), (706, -5.9999999998457785)]"
+            "[(57, -5.999999998900713), (429, -5.999999999982179)]"
         );
         assert_eq!(out.best, ledger.encounters()[1].1);
     }
@@ -5978,8 +5978,8 @@ mod tests {
     /// An unstopped run is unchanged by recording a stopped quench.
     ///
     /// Recommended LJ13, seed 2000, energy lattice off, budget 1500. The
-    /// hash is that run's record: best, hops, charged calls, final energy,
-    /// best geometry, accepted transitions, and improvements.
+    /// hash is that run's record with rgmin 1.6.2: best, hops, charged calls,
+    /// final energy, best geometry, accepted transitions, and improvements.
     #[test]
     fn an_unstopped_run_matches_the_recorded_search() {
         let mut cfg = Config::recommended(13);
@@ -6013,6 +6013,6 @@ mod tests {
             mix(&(*spent as u64).to_le_bytes());
             mix(&energy.to_bits().to_le_bytes());
         }
-        assert_eq!(state, 0x8ecb3cb05e092433);
+        assert_eq!(state, 0xefb5ae9a81454eb2);
     }
 }

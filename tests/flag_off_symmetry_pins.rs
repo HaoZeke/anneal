@@ -1,10 +1,11 @@
 // Copyright (c) anneal developers
 //! Shell-core and dual-core orbit completion with `detected_symmetry` off.
 //!
-//! Short walks of the dual-core cluster preset with each core are the ones
-//! of develop at `91fa4bbc`, where those digests were recorded. Detected
-//! symmetry is opt-in, so leaving it off must not move the walks. The walks
-//! force rgmin's scalar dots, as `lj_trajectory_pin` does.
+//! Short walks of the dual-core cluster preset with each core keep their
+//! recorded digests. Detected symmetry is opt-in, so leaving it off must not
+//! move the walks. The digests cover every bit of the quenched points and
+//! were recorded with rgmin 1.6.2, so another release of the quench may move
+//! them. The walks force rgmin's scalar dots, as `lj_trajectory_pin` does.
 //!
 //! The candidate completions carry a stored digest only on Linux. The
 //! digest hashes every coordinate, and the macOS runner builds a
@@ -280,7 +281,7 @@ fn shell_core_candidates_match_develop() {
         let (hash, produced) = digest(&first);
         assert!(produced > 0, "no shell-core completion to compare");
         assert_eq!(
-            hash, "fd131ed0d756f065fbd008c584b12e9a21dc30a025b9bf57ad1fec2c765dff40",
+            hash, "246cf090c5d11aff054cf0ed3a3c59c6f163fdb185490ab4d4b5457dbc5857dc",
             "shell-core candidates moved: {hash}"
         );
     }
@@ -312,7 +313,7 @@ fn dual_core_candidates_match_develop() {
         let (hash, produced) = digest(&both_lists);
         assert!(produced > 0, "no dual-core completion to compare");
         assert_eq!(
-            hash, "f8a49913e79f0317777a5c918d919e40f761aabe29f77499c7693b22b6469aa8",
+            hash, "878a6ae6d019424f85313642d5728f82e9839a49a540f517527befdbd1c3278b",
             "dual-core candidates moved: {hash}"
         );
     }
@@ -324,7 +325,7 @@ fn shell_core_walk_matches_develop() {
     let (hash, orbits) = walk_hash(38, 11, 6_000, shells);
     assert!(orbits > 0, "the walk completed no orbit");
     assert_eq!(
-        hash, "757ddb08bfbd7d2d08af8fc8d967d08dd991740aaeb3fc75eb03c60143aa0326",
+        hash, "5186efff2ddd93edacf99795a4d6afa13c2deacde8ec49577312402b3d089f80",
         "shell-core walk moved: {hash}"
     );
 }
@@ -335,7 +336,7 @@ fn dual_core_walk_matches_develop() {
     let (hash, orbits) = walk_hash(38, 11, 6_000, both);
     assert!(orbits > 0, "the walk completed no orbit");
     assert_eq!(
-        hash, "36772bd929b3036c8939fb9149e590fd992bddd195d64b0d687e74e0a4c762aa",
+        hash, "efcb849bf2a865afe3ee4e04c9bdf34123f6da83c206ad974b36a297af230e80",
         "dual-core walk moved: {hash}"
     );
 }

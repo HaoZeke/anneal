@@ -1,6 +1,11 @@
 // Copyright (c) anneal developers
 //! `plateau_heat` is an acceptance temperature. Each test pins a walk
 //! that moves when one heated site is reverted.
+//!
+//! The fingerprints belong to the quench of rgmin 1.6.2. A quench that takes
+//! other steps gives other walks, and a walk can then miss the site its test
+//! names. Recording new values therefore includes reverting each site once,
+//! to see that its test fails.
 
 use anneal_core::methods::cluster_hopping::{
     Config, ContinuousSymmetry, Ledger, Outcome, random_cluster_in_radius, run_with_gradient,
@@ -94,9 +99,9 @@ fn metropolis_heat_follows_the_plateau() {
     let (cold, hot) = pair(&cfg, 30_000, 2000);
     let cold_fp = fingerprint(&cold);
     let hot_fp = fingerprint(&hot);
-    assert_eq!(cold_fp, 0xc4478737103e3145, "preset walk");
+    assert_eq!(cold_fp, 0x419a9210b90e8965, "preset walk");
     assert_ne!(hot_fp, cold_fp, "temperature *= heat");
-    assert_eq!(hot_fp, 0xcc74d55e4c74ed2f, "PLATEAU_HEAT_CAP");
+    assert_eq!(hot_fp, 0x8e2175d77a223cd6, "PLATEAU_HEAT_CAP");
 }
 
 #[test]
@@ -104,10 +109,10 @@ fn lattice_exchange_follows_the_plateau() {
     let mut cfg = Config::recommended(ATOMS);
     cfg.restart_patience = 2_000;
     let (cold, hot) = pair(&cfg, 30_000, 2000);
-    assert_eq!(fingerprint(&cold), 0xfb5afaab4e40a443, "preset walk");
+    assert_eq!(fingerprint(&cold), 0xab0188721d023661, "preset walk");
     assert_eq!(
         fingerprint(&hot),
-        0xb2078435e4bed155,
+        0x19bbb027527de403,
         "heat * cfg.temperature"
     );
 }
@@ -119,10 +124,12 @@ fn a_new_lowest_returns_the_walk_to_the_preset() {
     cfg.relax_steps = 20;
     cfg.energy_lattice = false;
     let (cold, hot) = pair(&cfg, 8_000, 2000);
-    assert_eq!(fingerprint(&cold), 0xa78c62458720b961, "preset walk");
-    assert_eq!(fingerprint(&hot), 0x450bbb59809a8da0, "heat = 1.0");
+    assert_eq!(fingerprint(&cold), 0xa4ce8518cced3675, "preset walk");
+    assert_eq!(fingerprint(&hot), 0xdca80a271f05a7a0, "heat = 1.0");
 }
 
+/// The record has to fall between the head of the loop and the hop that
+/// follows. About one seed in eight does that, and seed 3 is the first.
 #[test]
 fn a_same_iteration_record_returns_to_the_preset() {
     let mut cfg = Config::recommended(ATOMS);
@@ -130,11 +137,11 @@ fn a_same_iteration_record_returns_to_the_preset() {
     cfg.relax_steps = 40;
     cfg.general_collective = true;
     cfg.continuous_symmetry = ContinuousSymmetry::Measure { interval: 1 };
-    let (cold, hot) = pair(&cfg, 6_000, 10);
-    assert_eq!(fingerprint(&cold), 0x23f3b06070c576a8, "preset walk");
+    let (cold, hot) = pair(&cfg, 6_000, 3);
+    assert_eq!(fingerprint(&cold), 0xc68aa1f49fe488f5, "preset walk");
     assert_eq!(
         fingerprint(&hot),
-        0xc711fc71269b412d,
+        0x1c80675bed2445bf,
         "same-iteration heat = 1.0"
     );
 }

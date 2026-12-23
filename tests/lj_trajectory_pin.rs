@@ -13,7 +13,8 @@
 //! this test forces rgmin's scalar dots.
 //!
 //! The fivefold assignment is the built-in one on every build, so the
-//! hash is `6e277f86…` with and without IRA.
+//! hash is the same with and without IRA. It was recorded with rgmin 1.6.2:
+//! the steps of the quench are part of the trajectory.
 
 use anneal_core::methods::cluster_hopping::{
     Config, Ledger, random_cluster_in_radius, run_with_gradient,
@@ -91,6 +92,6 @@ fn recommended_lj98_seed_2000_keeps_its_short_trajectory() {
     anneal_core::install_rgpot_kernels!();
     let hash = trajectory_hash();
     // The flag-off trajectory from the base is deterministic on every build.
-    let expected = "5cd9c95765eadc45efa5879002be9a7430a81b9d82d5bf19509dcabc5578b65c";
+    let expected = "d975e9235782e198d947feb0026b817528f904289de999205048a9127f09440d";
     assert_eq!(hash, expected, "trajectory hash changed: {hash}");
 }

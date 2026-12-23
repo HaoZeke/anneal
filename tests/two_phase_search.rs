@@ -22,8 +22,8 @@ fn run(cfg: &Config, budget: usize, seed: u64) -> (f64, usize, usize) {
 ///
 /// ```text
 /// matcher   cutoff   plain
-/// local     16/16    7/16
-/// ira       16/16    7/16
+/// local     16/16    5/16
+/// ira       16/16    5/16
 /// ```
 ///
 /// The hit pattern is exact, not a ceiling. Host `libm` is not one
@@ -34,15 +34,13 @@ fn run(cfg: &Config, budget: usize, seed: u64) -> (f64, usize, usize) {
 /// `libm` crate. Three calls were still the host: the fivefold turn
 /// (`2π/5` and `3π/5`), the continuous-symmetry orientation (`τ/5`),
 /// and the energy-lattice softmax. Those use the `libm` crate as well.
-/// On that walk Linux plain was `0x517b` (9 seeds). Merging develop's
-/// stall-growth hold moves it to `0x91e4` (7 seeds). The fivefold
-/// residual keeps the built-in assignment when IRA is linked, so the
-/// IRA build has the same mask.
+/// The masks belong to the quench of rgmin 1.6.2. The fivefold residual
+/// keeps the built-in assignment when IRA is linked, so the IRA build has
+/// the same mask.
 ///
-/// Those masks were measured at a 200-step quench. `recommended` now
-/// quenches for 1000 steps, and at that length the plain walk reaches
-/// the octahedron on more seeds, so this comparison keeps the 200-step
-/// quench the masks were measured on.
+/// They were measured at a 200-step quench. `recommended` quenches for
+/// 1000 steps, and at that length the plain walk reaches the octahedron on
+/// more seeds, so this comparison keeps the 200-step quench.
 #[test]
 fn the_relative_cutoff_reaches_the_lj38_octahedron_where_the_plain_walk_need_not() {
     anneal_core::install_rgpot_kernels!();
@@ -80,8 +78,8 @@ fn the_relative_cutoff_reaches_the_lj38_octahedron_where_the_plain_walk_need_not
         }
     }
     // The template-free walk is deterministic: cutoff 0xffff, plain
-    // 0x240d (5 seeds), with and without IRA.
-    let plain_exact = 0x240d;
+    // 0x5908 (5 seeds), with and without IRA.
+    let plain_exact = 0x5908;
     assert_eq!(
         compact_mask, 0xffff,
         "the cutoff walk reached the octahedron on {compact_hits} of {SEEDS} seeds (mask {compact_mask:#06x})"
