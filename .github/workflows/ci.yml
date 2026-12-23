@@ -18,7 +18,7 @@ env:
   # runner can fetch. `nng-transport` is excluded because it gates no
   # source at all yet and its dependency builds the nng C library
   # through cmake; put it back the day it does.
-  CI_FEATURES: ira,graphkey,featomic,vesin-nl,bank-rpc,capi,python,rgpot-ex
+  CI_FEATURES: ira,graphkey,featomic,rgdesc,conf,vesin-nl,bank-rpc,history-nng,capi,python,rgpot-ex
   # The test profile keeps opt-level 2, debug assertions and overflow
   # checks. Full DWARF in the ~270 anneal-core test and example units
   # cost a third of their compile and link time and two thirds of the

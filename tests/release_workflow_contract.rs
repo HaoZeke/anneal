@@ -929,6 +929,44 @@ fn ci_feature_list_names_only_features_a_runner_can_build() {
     }
 }
 
+/// A feature that a runner can build is tested in CI from the day it exists:
+/// it is in `CI_FEATURES`, or a feature in there turns it on.
+#[test]
+fn ci_feature_list_covers_every_feature_a_runner_can_build() {
+    let manifest: toml::Table = include_str!("../Cargo.toml").parse().expect("Cargo.toml");
+    let features = manifest["features"].as_table().expect("[features]");
+    let workflow = ci();
+    let mut enabled: BTreeSet<&str> = workflow["env"]["CI_FEATURES"]
+        .as_str()
+        .expect("CI_FEATURES")
+        .split(',')
+        .collect();
+    loop {
+        let implied: BTreeSet<&str> = enabled
+            .iter()
+            .filter_map(|name| features.get(*name))
+            .flat_map(|list| list.as_array().expect("a feature list"))
+            .filter_map(toml::Value::as_str)
+            .filter(|name| features.contains_key(*name))
+            .collect();
+        if implied.is_subset(&enabled) {
+            break;
+        }
+        enabled.extend(implied);
+    }
+
+    // `lammps` joins the list on Linux, and `gpr` needs a library that no
+    // runner can fetch. `python-host` only leaves out the entry point that
+    // `python` compiles.
+    let elsewhere = ["default", "lammps", "gpr", "python-host"];
+    let missing: Vec<&str> = features
+        .keys()
+        .map(String::as_str)
+        .filter(|name| !enabled.contains(name) && !elsewhere.contains(name))
+        .collect();
+    assert!(missing.is_empty(), "CI tests none of {missing:?}");
+}
+
 #[test]
 fn ci_cancels_superseded_runs() {
     let workflow = ci();
