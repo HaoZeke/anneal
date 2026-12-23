@@ -89,8 +89,8 @@ mod tests {
 
     #[cfg(feature = "rgsaddle")]
     use super::{
-        IrcDirection, Quenched, quench_recognizing, refine_cartesian_with_prfo, roll_branch,
-        roll_nd_branch,
+        IrcDirection, PesExplorationError, Quenched, quench_recognizing,
+        refine_cartesian_with_prfo, roll_branch, roll_nd_branch,
     };
     use super::{IrcKind, PesSurface, quench_minimum, quench_minimum_with_norm};
     use super::{PesExplorationConfig, activation_basis, deflate_cartesian_mode, finest_irc_step};
@@ -131,6 +131,31 @@ mod tests {
     fn a_ride_leaves_the_count_of_negative_modes_to_the_whole_hessian() {
         let ride = super::min_mode_config(&PesExplorationConfig::default());
         assert!(ride.saddle_check.is_none());
+    }
+
+    #[test]
+    #[cfg(feature = "rgsaddle")]
+    fn a_ride_opens_with_the_configured_time_step() {
+        let config = PesExplorationConfig {
+            saddle_time_step: 0.03,
+            ..PesExplorationConfig::default()
+        };
+        assert_eq!(super::min_mode_config(&config).time_step, 0.03);
+    }
+
+    #[test]
+    #[cfg(feature = "rgsaddle")]
+    fn a_time_step_that_cannot_move_a_ride_is_refused() {
+        for saddle_time_step in [0.0, -0.1, f64::NAN, f64::INFINITY] {
+            let config = PesExplorationConfig {
+                saddle_time_step,
+                ..PesExplorationConfig::default()
+            };
+            assert!(matches!(
+                config.validate(),
+                Err(PesExplorationError::InvalidConfig("saddle time step"))
+            ));
+        }
     }
 
     /// `|x - 100|^2 / 2`.
@@ -986,6 +1011,17 @@ pub struct PesExplorationConfig {
     pub hessian_step: f64,
     /// Maximum Cartesian move used by minimum-mode and IRC steppers.
     pub maximum_move: f64,
+    /// Opening time step of the climb, in length over the square root of
+    /// energy.
+    ///
+    /// The climb is integrated by FIRE 2.0 (Guénolé et al., Comput. Mater.
+    /// Sci. 175, 109584 (2020), doi:10.1016/j.commatsci.2020.109584) with
+    /// unit masses: its first move is the force times the square of this
+    /// value, and its time step grows to at most 2.5 times this value. A mode
+    /// of curvature `k` is integrated stably below `2 / sqrt(k)`. The default
+    /// suits energies in eV and lengths in angstrom; a surface in other units
+    /// needs its own value.
+    pub saddle_time_step: f64,
     /// IRC outer radius in the selected coordinate metric.
     pub irc_step: f64,
     /// Established rgsaddle IRC integration backend.
@@ -1019,6 +1055,7 @@ impl Default for PesExplorationConfig {
             negative_curvature_tolerance: 1e-6,
             hessian_step: 1e-4,
             maximum_move: 0.2,
+            saddle_time_step: 0.1,
             irc_step: 0.1,
             irc_kind: IrcKind::SellaSphere,
             branch_attempts: 4,
@@ -1055,6 +1092,7 @@ impl PesExplorationConfig {
             ("activation growth", self.activation_growth),
             ("Hessian finite-difference step", self.hessian_step),
             ("maximum move", self.maximum_move),
+            ("saddle time step", self.saddle_time_step),
             ("IRC step", self.irc_step),
             ("branch growth", self.branch_growth),
             ("IRC force tolerance", self.irc_force_tolerance),
@@ -2289,7 +2327,8 @@ fn min_mode_config(config: &PesExplorationConfig) -> MinModeConfig {
         } else {
             config.saddle_force_tolerance
         })
-        .with_max_move(config.maximum_move);
+        .with_max_move(config.maximum_move)
+        .with_time_step(config.saddle_time_step);
     // `stationary_index` counts the negative modes of the refined saddle
     // from its whole Hessian. The session's own count would spend surface
     // evaluations on the unrefined point and nothing here reads it.
@@ -2771,10 +2810,12 @@ fn relax_activation_shell<S: PesSurface + ?Sized>(
                 }
             },
         );
+    // A shell takes only a few moves. The first one is a quarter of the force,
+    // and none is longer than a quarter of the largest move of the climb.
     let control = Control::default()
         .with_maxiter(usize::MAX)
         .with_gtol(0.0)
-        .with_istep(1.0)
+        .with_istep(0.5)
         .with_maxmove(0.25 * config.maximum_move);
     let mut solver = Solver::new(Method::fire(FireKind::V2), control, coordinates.len());
     for _ in 0..config.activation_relaxation_steps {

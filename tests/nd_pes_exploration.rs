@@ -494,3 +494,59 @@ fn perpendicular_relaxation_finds_a_curved_saddle_channel() {
     assert!(connection.curvature < 0.0);
     assert_eq!(network.minimum_count(), 2);
 }
+
+/// The saddle is `(0, 1, 0, 0, 0)`: the wall term vanishes there and `x` is
+/// stationary. Its wall is 117 times as stiff as its valley, which bends away
+/// from every one of these directions. Directions that lean towards negative
+/// `y`, where no valley leaves the minimum, are left out.
+#[test]
+fn every_launch_direction_climbs_the_curved_channel_to_its_saddle() {
+    let start = Array1::from_vec(vec![-0.83, 0.04, -0.07, 0.03, 0.09]);
+    // In `x` and `y` the Hessian of the saddle is [[76, -40], [-40, 20]] with
+    // the eigenvalues 48 +- sqrt(48^2 + 80); the others are 6, 8 and 10. The
+    // force has at most sqrt(5) times its tolerance, and over the resulting
+    // distance the softest curvature changes by less than one per cent.
+    let softest = (48.0_f64.powi(2) + 80.0).sqrt() - 48.0;
+    let force_tolerance = 1e-6;
+    let reach = 1.01 * 5.0_f64.sqrt() * force_tolerance / softest;
+    for ride_method in [RideMethod::Dimer, RideMethod::Lanczos] {
+        for axis in 1..5 {
+            for tenths in if axis == 1 { 0..=8 } else { -8..=8 } {
+                let config = PesExplorationConfig {
+                    ride_method,
+                    quench_steps: 500,
+                    saddle_steps: 800,
+                    activation_relaxation_steps: 8,
+                    quench_gradient_tolerance: 1e-8,
+                    saddle_force_tolerance: force_tolerance,
+                    saddle_displacement: 0.1,
+                    irc_step: 0.08,
+                    refine_with_prfo: false,
+                    ..PesExplorationConfig::default()
+                };
+                let mut mode = Array1::zeros(5);
+                mode[0] = 1.0;
+                mode[axis] = 0.1 * f64::from(tenths);
+
+                let connection = discover_nd_connection(
+                    &CurvedFiveDimensionalDoubleWell,
+                    &mut NdPesNetwork::new(),
+                    start.view(),
+                    mode.view(),
+                    &config,
+                    &PointWitness,
+                )
+                .unwrap_or_else(|error| panic!("{ride_method:?} along {mode}: {error}"));
+
+                assert_eq!(connection.negative_modes, 1);
+                let mut offset = connection.saddle_coordinates.clone();
+                offset[1] -= 1.0;
+                let distance = offset.dot(&offset).sqrt();
+                assert!(
+                    distance <= reach,
+                    "{ride_method:?} along {mode} ended {distance:e} from the saddle"
+                );
+            }
+        }
+    }
+}

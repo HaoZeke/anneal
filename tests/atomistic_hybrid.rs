@@ -102,7 +102,11 @@ fn config() -> AtomisticHybridConfig {
             irc_steps: 100,
             quench_gradient_tolerance: 1e-8,
             quench_gradient_norm_tolerance: Some(2e-8),
-            saddle_force_tolerance: 1e-5,
+            // The gradient along the bond is minus the distance from the saddle, and one
+            // component of it holds at least 1/sqrt(3) of its length. Two climbs that stop
+            // at a tolerance t therefore end up to 2 sqrt(3) t apart, which has to stay
+            // below the 1e-5 of the witness for them to count as one saddle.
+            saddle_force_tolerance: 2e-6,
             saddle_displacement: 0.1,
             negative_curvature_tolerance: 1e-7,
             hessian_step: 1e-5,

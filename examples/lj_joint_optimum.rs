@@ -273,6 +273,7 @@ fn hybrid_config(n: usize, budget: u64, irc_kind: IrcKind) -> AtomisticHybridCon
             negative_curvature_tolerance: 1e-6,
             hessian_step: 1e-4 * length,
             maximum_move: 0.2 * length,
+            saddle_time_step: 0.1 * length,
             irc_step: 0.1 * length,
             irc_kind,
             branch_attempts: 4,

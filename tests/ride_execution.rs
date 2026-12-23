@@ -115,6 +115,7 @@ fn exploration_config() -> PesExplorationConfig {
         negative_curvature_tolerance: 1e-6,
         hessian_step: 1e-5,
         maximum_move: 0.1,
+        saddle_time_step: 0.1,
         irc_step: 0.05,
         irc_kind: IrcKind::SellaSphere,
         branch_attempts: 4,

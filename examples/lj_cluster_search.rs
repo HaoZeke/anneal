@@ -4517,6 +4517,7 @@ fn run_capnp_catalog(
         ride_exploration.negative_curvature_tolerance = 1e-6;
         ride_exploration.hessian_step = 1e-4 * run_cfg.length_scale;
         ride_exploration.maximum_move = 0.2 * run_cfg.length_scale;
+        ride_exploration.saddle_time_step = 0.1 * run_cfg.length_scale;
         ride_exploration.irc_step = 0.1 * run_cfg.length_scale;
         ride_exploration.irc_force_tolerance = 0.05;
         ride_exploration.refine_with_prfo = true;
