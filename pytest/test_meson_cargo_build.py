@@ -561,6 +561,33 @@ def _real_ar_accepts_d(tmp_path: Path) -> bool:
     return result.returncode == 0 and archive.is_file()
 
 
+def _path_ar_stores_dates(tmp_path: Path) -> bool:
+    """True when ``ar`` on ``PATH`` stores the date of a member without ``D``.
+
+    Binutils decides this at its own build. Debian and Ubuntu choose the
+    deterministic default, the upstream default stores the real date.
+    """
+    ar = shutil.which("ar")
+    assert ar is not None
+    member = tmp_path / "dated-member"
+    member.write_bytes(b"member\n")
+    os.utime(member, (int(_STAMP_MTIME), int(_STAMP_MTIME)))
+    archive = tmp_path / "dated.a"
+    subprocess.check_call([ar, "rc", str(archive), str(member)])
+    return int(_headers(archive)[0]["mtime"]) == int(_STAMP_MTIME)
+
+
+def _without_dates(path: Path) -> bytes:
+    """The archive with a blank date in every header, all else unchanged."""
+    data = bytearray(path.read_bytes())
+    index = 8
+    for row in _headers(path):
+        data[index + 16 : index + 28] = b" " * 12
+        index += 60 + int(row["size"]) + int(row["size"]) % 2
+    assert index == len(data)
+    return bytes(data)
+
+
 def _assemble_object(tmp_path: Path) -> Path:
     obj = tmp_path / "foo.o"
     source = tmp_path / "foo.s"
@@ -789,17 +816,20 @@ def test_same_path_is_already_identical_and_opt_in_strips_paths(
         out_dir.mkdir()
         return target, out_dir / LIB_NAME
 
-    # GNU ar 2.42 defaults to -D. Two clean builds of the same paths match
-    # with the opt-in unset; the script does not rewrite that archive.
+    # Two clean builds of the same paths match with the opt-in unset; the
+    # script does not rewrite that archive. An `ar` that stores dates dates
+    # the symbol table and the member with the time of each build, so there
+    # the comparison leaves the dates out and nothing else.
+    contents = _without_dates if _path_ar_stores_dates(tmp_path) else Path.read_bytes
     plain_target = tmp_path / "target-plain"
     plain_out = tmp_path / "out-plain" / LIB_NAME
     plain_out.parent.mkdir()
     _build(monkeypatch, cargo, root, plain_target, plain_out, opt_in=False)
-    plain_a = plain_out.read_bytes()
+    plain_a = contents(plain_out)
     shutil.rmtree(plain_target)
     plain_out.unlink()
     _build(monkeypatch, cargo, root, plain_target, plain_out, opt_in=False)
-    plain_b = plain_out.read_bytes()
+    plain_b = contents(plain_out)
     assert plain_a == plain_b
     assert str(root).encode() in plain_a
     # GNU ar leaves the long-name member's date blank. The opt-in rewrite
