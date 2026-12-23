@@ -342,8 +342,8 @@ fn crate_publication_has_a_registry_fallback_for_git_dependencies() {
     assert!(manifest.contains("rgpot-core = { version = \"=3.5.1\" }"));
     assert!(manifest.contains("linkcell    = { version = \"=0.8.7\", default-features = false }"));
     assert!(manifest.contains("eindir-core = { version = \"0.6.0\", features = [\"capi\"] }"));
-    assert!(manifest.contains("rgmin = \"1.6.2\""));
-    assert!(manifest.contains("rgsaddle = { version = \"2.0.0\", optional = true }"));
+    assert!(manifest.contains("rgmin = \"1.7.0\""));
+    assert!(manifest.contains("rgsaddle = { version = \"2.1.0\", optional = true }"));
     assert!(manifest.contains("rgsaddle = [\"dep:rgsaddle\"]"));
     assert!(manifest.contains("default = []"));
     assert!(manifest.contains("python = [\"dep:pyo3\", \"dep:numpy\", \"dlpk/pyo3\", \"eindir-core/py-objective\", \"rgsaddle\"]"));

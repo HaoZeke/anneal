@@ -90,8 +90,7 @@ history-nng = ["dep:nng"]
 # Minimum-saddle-minimum sessions, stationary-index checks, the
 # constant-energy (NVE) minima-hopping escape, and the dense symmetric
 # eigensolve used by a connected spectral split. Off by default. `python`
-# and `bank-rpc` turn it on. The feature compiles rgsaddle 2.0.0 from
-# crates.io against rgmin 1.6.2.
+# and `bank-rpc` turn it on. The feature needs no native library.
 rgsaddle = ["dep:rgsaddle"]
 # The gradient-enhanced Gaussian process of gpr_optim, over its C API. Needs
 # libgpr_optim on the link path; set GPR_OPTIM_LIB_DIR when building.
@@ -118,8 +117,8 @@ linkcell    = { version = "=0.8.7", default-features = false }
 # release so far asks for eindir-core 0.6. A newer one here would be a
 # second, incompatible copy of those types.
 eindir-core = { version = "0.6.0", features = ["capi"] }
-rgmin = "1.6.2"
-rgsaddle = { version = "2.0.0", optional = true }
+rgmin = "1.7.0"
+rgsaddle = { version = "2.1.0", optional = true }
 # A readcon-db release accepts exactly one readcon-core.
 readcon-core = "=0.26.0"
 readcon-db = "=0.3.2"
@@ -146,7 +145,7 @@ libc = { version = "0.2", optional = true }
 # C core so SLURM tasks do not need LD_LIBRARY_PATH.
 featomic   = { version = "0.6.0", features = ["metatensor-static"], optional = true }
 metatensor = { version = "=0.2.3", optional = true }
-rgdesc-core = { version = "0.3.0", optional = true }
+rgdesc-core = { version = "0.3.1", optional = true }
 rgconf = { version = "0.6", optional = true }
 # The Thomson cover is pinned to one bit pattern. The `arch` feature
 # switches sqrt and fma to the host, so both targets use the soft path.

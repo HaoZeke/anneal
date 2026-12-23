@@ -72,7 +72,7 @@ dependencies = [
  "rgpot-core",
  "rgpot-pair",
  "rgsaddle",
- "rgsafemath-core 0.10.1",
+ "rgsafemath-core",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -2480,16 +2480,16 @@ dependencies = [
 
 [[package]]
 name = "rgdesc-core"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5dc64437a01c0b29a580a267050fcc35de7c672980bd993d252f3d3ad3b1b9c"
+checksum = "fe6a9dabdd0945d89afe5e4442d455363d0b574c9ce29f2299368c7a6691543b"
 dependencies = [
  "faer",
  "libm",
  "linkcell 0.4.2",
  "minimage 0.2.3",
  "ndarray 0.17.2",
- "rgsafemath-core 0.6.0",
+ "rgsafemath-core",
  "serde",
  "serde_json",
  "sha2",
@@ -2498,9 +2498,9 @@ dependencies = [
 
 [[package]]
 name = "rgmin"
-version = "1.6.2"
+version = "1.7.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "507ec32b9dfa320c38272bf7a29acf40a9fd9b4802b66f287e16c2d805b33790"
+checksum = "9095668e0c4f3db8f2a2b5b227edc70eb099208fa0eb5ae6c0c7ec48c5f19461"
 dependencies = [
  "dlpk",
  "eindir-core",
@@ -2508,7 +2508,7 @@ dependencies = [
  "multiversion",
  "ndarray 0.17.2",
  "rand 0.9.5",
- "rgsafemath-core 0.6.0",
+ "rgsafemath-core",
  "thiserror 2.0.18",
 ]
 
@@ -2532,9 +2532,9 @@ dependencies = [
 
 [[package]]
 name = "rgsaddle"
-version = "2.0.0"
+version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "695f4c56b3a769bea07bde810bc561f3fc32b833e77e00cbd79728e8342e21c8"
+checksum = "9585823fa32664793e2f1fb4c7d3b3895894ee2556b0253cb1fce7352bcde738"
 dependencies = [
  "dlpk",
  "eindir-core",
@@ -2545,18 +2545,9 @@ dependencies = [
  "ndarray 0.17.2",
  "rayon",
  "rgmin",
- "rgsafemath-core 0.6.0",
+ "rgsafemath-core",
  "thiserror 2.0.18",
  "zerocopy",
-]
-
-[[package]]
-name = "rgsafemath-core"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "211033e69f9db0b923ecbaece998e45d74c61405461b1f45ec2f546c7b709814"
-dependencies = [
- "ndarray 0.17.2",
 ]
 
 [[package]]
@@ -2564,6 +2555,9 @@ name = "rgsafemath-core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adaa1cf73a31e31035582646a96f2a1d1d6a71975c2aca62eb8f4d606b1bae0c"
+dependencies = [
+ "ndarray 0.17.2",
+]
 
 [[package]]
 name = "rustc-hash"

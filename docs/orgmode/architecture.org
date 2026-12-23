@@ -179,7 +179,7 @@ direction.
 Source: =src/soap.rs= and
 =docs/derivations/descriptor_catalog_geometry.org=, D21a.
 Enable =--features rgdesc= to expose =anneal::rgdesc_bridge= backed by
-=rgdesc-core= 0.3.0 for pure-Rust SOAP, ACE ~nu=3~, constrained pullback, and
+=rgdesc-core= for pure-Rust SOAP, ACE ~nu=3~, constrained pullback, and
 DECAF leader clustering.
 
 ** Residual archive search (archive_search.rs)

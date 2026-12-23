@@ -70,7 +70,7 @@ VESIN_SRC=/path/to/vesin cargo check --locked --features vesin-nl
 
 * =rgsaddle=
 
-Minimum-saddle-minimum sessions, stationary-index checks, the constant-energy (NVE) minima-hopping escape, and the dense symmetric eigensolve used by a connected spectral split. The feature compiles rgsaddle 2.0.0 from crates.io against rgmin 1.6.2.
+Minimum-saddle-minimum sessions, stationary-index checks, the constant-energy (NVE) minima-hopping escape, and the dense symmetric eigensolve used by a connected spectral split. The feature compiles rgsaddle from crates.io.
 
 #+begin_src sh
 cargo check --locked --features rgsaddle
