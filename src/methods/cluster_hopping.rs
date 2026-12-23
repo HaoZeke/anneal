@@ -17938,6 +17938,8 @@ mod call_floor_tests {
         assert_eq!(out.best_state.as_ref().unwrap().len(), 12);
         // This seed reaches the four-point minimum. The hop count pins the
         // walk; a shape check stays green if the search takes another path.
+        // `pytest/test_cluster_config_parity.py` holds the same record for
+        // the Python entry point.
         assert!((out.best - -5.999999973829119).abs() < 1.0e-12);
         assert_eq!(out.hops, 2);
     }

@@ -14,9 +14,12 @@ import pytest
 
 import anneal
 
-# Measured from the native search on LJ4, n=4, budget=120, seed=29,
-# length_scale=2, energy_scale=3: energy -5.9999999948323985, 2 hops.
-SEED_29_ENERGY = -5.9999999948323985
+# Record of the native search on LJ4 with n=4, budget=120, seed=29,
+# length_scale=2, energy_scale=3 and the quench of rgmin 1.6.2. The Rust test
+# `scaled_four_point_lj_search_seed_29_preserves_dimension` in
+# `src/methods/cluster_hopping.rs` runs the same search and holds the same
+# record, so a quench that takes other steps moves both.
+SEED_29_ENERGY = -5.999999973829119
 SEED_29_HOPS = 2
 
 
