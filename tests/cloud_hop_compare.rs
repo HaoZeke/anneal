@@ -414,8 +414,11 @@ fn rec_cluster(n: usize, soap: bool) -> Config {
 fn soap_on_vs_off_lj38() {
     anneal_core::install_rgpot_kernels!();
     const N: usize = 38;
-    // Either arm reaches the truncated octahedron from one start in eight. At
-    // that rate these seeds resolve a difference of 0.26 between the arms.
+    // Over 2400 seeds the search reaches the truncated octahedron from
+    // 10.3 % of the starts with the proposal and from 13.4 % without it, a
+    // difference of 3.4 standard errors. At those rates 32 seeds resolve a
+    // difference of 0.25: this test finds a proposal that breaks the search,
+    // not that loss.
     const SEEDS: u64 = 32;
     const BUDGET: usize = 25_000;
     let mut on_better = 0usize;
