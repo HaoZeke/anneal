@@ -37,18 +37,15 @@ pub enum ConfError {
 /// # Errors
 ///
 /// Returns [`ConfError`] when the document is not valid TOML, names an
-/// unknown parameter, contradicts itself, or violates a catalog bound.
+/// unknown parameter, contradicts itself, violates a catalog bound, or
+/// holds a count above 32 bits. `spec` keeps its value then.
 pub fn apply_soap_toml(spec: &mut SoapSpec, toml_text: &str, path: &str) -> Result<(), ConfError> {
-    let resolution = resolve_detailed(toml_text, path)?;
-    if let Some(value) = explicit(&resolution, "descriptor.soap.maxRadial") {
-        spec.n_max = as_usize(value, "descriptor.soap.maxRadial")?;
-    }
-    if let Some(value) = explicit(&resolution, "descriptor.soap.maxAngular") {
-        spec.l_max = as_usize(value, "descriptor.soap.maxAngular")?;
-    }
-    if let Some(value) = explicit(&resolution, "descriptor.soap.cutoffAngstrom") {
-        spec.rcut_nn = as_f64(value, "descriptor.soap.cutoffAngstrom")?;
-    }
+    let section = SoapSection::read(toml_text, path)?;
+    let mut read = *spec;
+    section.set(&mut read.n_max, "maxRadial", as_count)?;
+    section.set(&mut read.l_max, "maxAngular", as_count)?;
+    section.set(&mut read.rcut_nn, "cutoffAngstrom", as_f64)?;
+    *spec = read;
     Ok(())
 }
 
@@ -73,30 +70,126 @@ pub fn soap_spec_from_toml(toml_text: &str, path: &str) -> Result<SoapSpec, Conf
 /// # Errors
 ///
 /// Returns the same document errors as [`apply_soap_toml`], plus [`ConfError::Field`]
-/// when a resolved enum or species list cannot be stored.
+/// when a resolved enum or species list cannot be stored, and when the
+/// document sets a value that nothing reads: a factor of the automatic scale
+/// without `autoScaleFromRnn = true`, or a smoothing width with the smoothing
+/// `none`.
 #[cfg(feature = "rgdesc")]
 pub fn rgdesc_soap_config_from_toml(
     toml_text: &str,
     path: &str,
 ) -> Result<rgdesc_core::SoapConfig, ConfError> {
-    let resolution = resolve_detailed(toml_text, path)?;
+    let section = SoapSection::read(toml_text, path)?;
     let mut config = rgdesc_core::SoapConfig::default();
-    overlay_rgdesc(&mut config, &resolution)?;
+    section.set(&mut config.cutoff, "cutoffAngstrom", as_f64)?;
+    section.set(&mut config.gaussian_width, "gaussianWidthAngstrom", as_f64)?;
+    section.set(&mut config.max_radial, "maxRadial", as_count)?;
+    section.set(&mut config.max_angular, "maxAngular", as_count)?;
+    section.set(&mut config.radial_basis, "radialBasis", as_radial_basis)?;
+    section.set(&mut config.include_l0, "includeL0", as_bool)?;
+    section.set(&mut config.center_atom_weight, "centerAtomWeight", as_f64)?;
+    section.set(&mut config.off_diagonal_sqrt2, "offDiagonalSqrt2", as_bool)?;
+    section.set(&mut config.species_vocab, "speciesVocab", as_u32_list)?;
+    section.set_smoothing(&mut config.smoothing)?;
+    section.set_auto_scale(&mut config.auto_scale)?;
     Ok(config)
 }
 
-fn resolve_detailed(text: &str, path: &str) -> Result<Resolution, ConfError> {
-    let mut resolver = Resolver::new(Profile::RgconfCanonical);
-    resolver.merge_toml(ConfigLayer::JobConfigFile, text, path)?;
-    Ok(resolver.resolve()?)
+/// The `descriptor.soap` section of a resolved document. Its keys are named
+/// without the section.
+struct SoapSection(Resolution);
+
+impl SoapSection {
+    fn read(text: &str, path: &str) -> Result<Self, ConfError> {
+        let mut resolver = Resolver::new(Profile::RgconfCanonical);
+        resolver.merge_toml(ConfigLayer::JobConfigFile, text, path)?;
+        Ok(Self(resolver.resolve()?))
+    }
+
+    /// The value of a key the document sets.
+    fn explicit(&self, key: &str) -> Option<&ParamValue> {
+        let field = self.0.get(&canonical(key))?;
+        is_user_set(field.status).then_some(&field.value)
+    }
+
+    /// Store an explicitly set key, and leave `slot` alone without one.
+    fn set<T>(
+        &self,
+        slot: &mut T,
+        key: &str,
+        read: impl FnOnce(&ParamValue) -> Result<T, String>,
+    ) -> Result<(), ConfError> {
+        if let Some(value) = self.explicit(key) {
+            *slot = read(value).map_err(|message| field_err(key, message))?;
+        }
+        Ok(())
+    }
+
+    /// Refuse an explicitly set key that nothing reads.
+    #[cfg(feature = "rgdesc")]
+    fn refuse(&self, key: &str, unless: &str) -> Result<(), ConfError> {
+        match self.explicit(key) {
+            Some(_) => Err(field_err(key, format!("nothing reads it without {unless}"))),
+            None => Ok(()),
+        }
+    }
+
+    /// The taper of the cutoff: its kind, then its width.
+    #[cfg(feature = "rgdesc")]
+    fn set_smoothing(&self, slot: &mut rgdesc_core::CutoffSmoothing) -> Result<(), ConfError> {
+        use rgdesc_core::CutoffSmoothing::{None as Sharp, PolynomialC2, ShiftedCosine};
+
+        let mut width = match *slot {
+            ShiftedCosine { width } | PolynomialC2 { width } => width,
+            Sharp => 0.5,
+        };
+        self.set(slot, "smoothing", |value| match as_text(value)? {
+            "shiftedCosine" => Ok(ShiftedCosine { width }),
+            "polynomialC2" => Ok(PolynomialC2 { width }),
+            "none" => Ok(Sharp),
+            other => Err(format!("unknown cutoff smoothing `{other}`")),
+        })?;
+        self.set(&mut width, "smoothingWidthAngstrom", as_f64)?;
+        match slot {
+            ShiftedCosine { width: slot } | PolynomialC2 { width: slot } => *slot = width,
+            Sharp => self.refuse("smoothingWidthAngstrom", "a smoothing other than none")?,
+        }
+        Ok(())
+    }
+
+    /// The factors of the automatic scale, which `autoScaleFromRnn` turns on.
+    #[cfg(feature = "rgdesc")]
+    fn set_auto_scale(
+        &self,
+        slot: &mut Option<rgdesc_core::AutoScaleParams>,
+    ) -> Result<(), ConfError> {
+        let factors = [
+            "autoCutoffFactor",
+            "autoGaussianFactor",
+            "autoSmoothingFactor",
+        ];
+        self.set(slot, "autoScaleFromRnn", |value| {
+            Ok(as_bool(value)?.then(rgdesc_core::AutoScaleParams::default))
+        })?;
+        let Some(params) = slot else {
+            return factors.iter().try_for_each(|key| {
+                self.refuse(key, &format!("{} = true", canonical("autoScaleFromRnn")))
+            });
+        };
+        self.set(&mut params.cutoff_factor, factors[0], as_f64)?;
+        self.set(&mut params.gaussian_factor, factors[1], as_f64)?;
+        self.set(&mut params.smoothing_factor, factors[2], as_f64)
+    }
 }
 
-fn explicit<'a>(resolution: &'a Resolution, key: &str) -> Option<&'a ParamValue> {
-    let field = resolution.get(key)?;
-    if is_user_set(field.status) {
-        Some(&field.value)
-    } else {
-        None
+fn canonical(key: &str) -> String {
+    format!("descriptor.soap.{key}")
+}
+
+fn field_err(key: &str, message: String) -> ConfError {
+    ConfError::Field {
+        key: canonical(key),
+        message,
     }
 }
 
@@ -107,201 +200,63 @@ fn is_user_set(status: ValueStatus) -> bool {
     )
 }
 
-fn field_err(key: &str, message: String) -> ConfError {
-    ConfError::Field {
-        key: key.to_string(),
-        message,
-    }
-}
-
-fn as_f64(value: &ParamValue, key: &str) -> Result<f64, ConfError> {
+fn as_f64(value: &ParamValue) -> Result<f64, String> {
     match value {
         ParamValue::Float(number) => Ok(*number),
         ParamValue::Int(number) => Ok(*number as f64),
         ParamValue::Uint(number) => Ok(*number as f64),
-        other => Err(field_err(key, format!("expected a number, found {other}"))),
+        other => Err(format!("expected a number, found {other}")),
     }
 }
 
-fn as_usize(value: &ParamValue, key: &str) -> Result<usize, ConfError> {
-    let wide = match value {
-        ParamValue::Uint(number) => *number,
-        ParamValue::Int(number) => u64::try_from(*number)
-            .map_err(|_| field_err(key, format!("expected an unsigned integer, found {number}")))?,
-        other => {
-            return Err(field_err(
-                key,
-                format!("expected an unsigned integer, found {other}"),
-            ));
-        }
-    };
-    usize::try_from(wide).map_err(|_| field_err(key, format!("value {wide} does not fit usize")))
+/// A count, which the schema stores as `UInt32`.
+fn as_count(value: &ParamValue) -> Result<usize, String> {
+    match value {
+        ParamValue::Uint(number) => u32::try_from(*number).ok(),
+        ParamValue::Int(number) => u32::try_from(*number).ok(),
+        _ => None,
+    }
+    .and_then(|number| usize::try_from(number).ok())
+    .ok_or_else(|| format!("expected an unsigned integer of 32 bits, found {value}"))
 }
 
 #[cfg(feature = "rgdesc")]
-fn as_bool(value: &ParamValue, key: &str) -> Result<bool, ConfError> {
+fn as_bool(value: &ParamValue) -> Result<bool, String> {
     match value {
         ParamValue::Bool(bit) => Ok(*bit),
-        other => Err(field_err(key, format!("expected a boolean, found {other}"))),
+        other => Err(format!("expected a boolean, found {other}")),
     }
 }
 
 #[cfg(feature = "rgdesc")]
-fn as_text<'a>(value: &'a ParamValue, key: &str) -> Result<&'a str, ConfError> {
+fn as_text(value: &ParamValue) -> Result<&str, String> {
     match value {
         ParamValue::Text(text) => Ok(text.as_str()),
-        other => Err(field_err(key, format!("expected text, found {other}"))),
+        other => Err(format!("expected text, found {other}")),
     }
 }
 
 #[cfg(feature = "rgdesc")]
-fn overlay_rgdesc(
-    config: &mut rgdesc_core::SoapConfig,
-    resolution: &Resolution,
-) -> Result<(), ConfError> {
-    if let Some(value) = explicit(resolution, "descriptor.soap.cutoffAngstrom") {
-        config.cutoff = as_f64(value, "descriptor.soap.cutoffAngstrom")?;
-    }
-    if let Some(value) = explicit(resolution, "descriptor.soap.gaussianWidthAngstrom") {
-        config.gaussian_width = as_f64(value, "descriptor.soap.gaussianWidthAngstrom")?;
-    }
-    if let Some(value) = explicit(resolution, "descriptor.soap.maxRadial") {
-        config.max_radial = as_usize(value, "descriptor.soap.maxRadial")?;
-    }
-    if let Some(value) = explicit(resolution, "descriptor.soap.maxAngular") {
-        config.max_angular = as_usize(value, "descriptor.soap.maxAngular")?;
-    }
-    if let Some(value) = explicit(resolution, "descriptor.soap.radialBasis") {
-        config.radial_basis = radial_basis(as_text(value, "descriptor.soap.radialBasis")?)?;
-    }
-    if let Some(value) = explicit(resolution, "descriptor.soap.smoothing") {
-        config.smoothing = smoothing_kind(
-            config.smoothing,
-            as_text(value, "descriptor.soap.smoothing")?,
-        )?;
-    }
-    if let Some(value) = explicit(resolution, "descriptor.soap.smoothingWidthAngstrom") {
-        config.smoothing = smoothing_width(
-            config.smoothing,
-            as_f64(value, "descriptor.soap.smoothingWidthAngstrom")?,
-        );
-    }
-    if let Some(value) = explicit(resolution, "descriptor.soap.includeL0") {
-        config.include_l0 = as_bool(value, "descriptor.soap.includeL0")?;
-    }
-    if let Some(value) = explicit(resolution, "descriptor.soap.centerAtomWeight") {
-        config.center_atom_weight = as_f64(value, "descriptor.soap.centerAtomWeight")?;
-    }
-    if let Some(value) = explicit(resolution, "descriptor.soap.offDiagonalSqrt2") {
-        config.off_diagonal_sqrt2 = as_bool(value, "descriptor.soap.offDiagonalSqrt2")?;
-    }
-    if let Some(value) = explicit(resolution, "descriptor.soap.speciesVocab") {
-        config.species_vocab = as_u32_list(value, "descriptor.soap.speciesVocab")?;
-    }
-    apply_auto_scale(config, resolution)?;
-    Ok(())
-}
-
-#[cfg(feature = "rgdesc")]
-fn radial_basis(name: &str) -> Result<rgdesc_core::RadialBasisKind, ConfError> {
-    match name {
+fn as_radial_basis(value: &ParamValue) -> Result<rgdesc_core::RadialBasisKind, String> {
+    match as_text(value)? {
         "gto" => Ok(rgdesc_core::RadialBasisKind::Gto),
         "chebyshev" => Ok(rgdesc_core::RadialBasisKind::Chebyshev),
         "sphericalBessel" => Ok(rgdesc_core::RadialBasisKind::SphericalBessel),
-        other => Err(field_err(
-            "descriptor.soap.radialBasis",
-            format!("unknown radial basis `{other}`"),
-        )),
+        other => Err(format!("unknown radial basis `{other}`")),
     }
 }
 
 #[cfg(feature = "rgdesc")]
-fn carried_width(smoothing: rgdesc_core::CutoffSmoothing) -> f64 {
-    match smoothing {
-        rgdesc_core::CutoffSmoothing::ShiftedCosine { width }
-        | rgdesc_core::CutoffSmoothing::PolynomialC2 { width } => width,
-        rgdesc_core::CutoffSmoothing::None => 0.5,
-    }
-}
-
-#[cfg(feature = "rgdesc")]
-fn smoothing_kind(
-    current: rgdesc_core::CutoffSmoothing,
-    name: &str,
-) -> Result<rgdesc_core::CutoffSmoothing, ConfError> {
-    let width = carried_width(current);
-    match name {
-        "shiftedCosine" => Ok(rgdesc_core::CutoffSmoothing::ShiftedCosine { width }),
-        "polynomialC2" => Ok(rgdesc_core::CutoffSmoothing::PolynomialC2 { width }),
-        "none" => Ok(rgdesc_core::CutoffSmoothing::None),
-        other => Err(field_err(
-            "descriptor.soap.smoothing",
-            format!("unknown cutoff smoothing `{other}`"),
-        )),
-    }
-}
-
-#[cfg(feature = "rgdesc")]
-fn smoothing_width(
-    current: rgdesc_core::CutoffSmoothing,
-    width: f64,
-) -> rgdesc_core::CutoffSmoothing {
-    match current {
-        rgdesc_core::CutoffSmoothing::ShiftedCosine { .. } => {
-            rgdesc_core::CutoffSmoothing::ShiftedCosine { width }
-        }
-        rgdesc_core::CutoffSmoothing::PolynomialC2 { .. } => {
-            rgdesc_core::CutoffSmoothing::PolynomialC2 { width }
-        }
-        rgdesc_core::CutoffSmoothing::None => rgdesc_core::CutoffSmoothing::None,
-    }
-}
-
-#[cfg(feature = "rgdesc")]
-fn as_u32_list(value: &ParamValue, key: &str) -> Result<Vec<u32>, ConfError> {
+fn as_u32_list(value: &ParamValue) -> Result<Vec<u32>, String> {
     let ParamValue::IntList(items) = value else {
-        return Err(field_err(
-            key,
-            format!("expected an integer list, found {value}"),
-        ));
+        return Err(format!("expected an integer list, found {value}"));
     };
-    let mut out = Vec::with_capacity(items.len());
-    for item in items {
-        let number = u32::try_from(*item)
-            .map_err(|_| field_err(key, format!("atomic number {item} is outside u32")))?;
-        out.push(number);
-    }
-    Ok(out)
-}
-
-#[cfg(feature = "rgdesc")]
-fn apply_auto_scale(
-    config: &mut rgdesc_core::SoapConfig,
-    resolution: &Resolution,
-) -> Result<(), ConfError> {
-    let flag = match explicit(resolution, "descriptor.soap.autoScaleFromRnn") {
-        Some(value) => Some(as_bool(value, "descriptor.soap.autoScaleFromRnn")?),
-        None => None,
-    };
-    if flag == Some(false) {
-        config.auto_scale = None;
-        return Ok(());
-    }
-    if flag != Some(true) {
-        return Ok(());
-    }
-    let mut params = rgdesc_core::AutoScaleParams::default();
-    if let Some(value) = explicit(resolution, "descriptor.soap.autoCutoffFactor") {
-        params.cutoff_factor = as_f64(value, "descriptor.soap.autoCutoffFactor")?;
-    }
-    if let Some(value) = explicit(resolution, "descriptor.soap.autoGaussianFactor") {
-        params.gaussian_factor = as_f64(value, "descriptor.soap.autoGaussianFactor")?;
-    }
-    if let Some(value) = explicit(resolution, "descriptor.soap.autoSmoothingFactor") {
-        params.smoothing_factor = as_f64(value, "descriptor.soap.autoSmoothingFactor")?;
-    }
-    config.auto_scale = Some(params);
-    Ok(())
+    items
+        .iter()
+        .map(|item| {
+            u32::try_from(*item).map_err(|_| format!("atomic number {item} is outside u32"))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -355,6 +310,26 @@ mod tests {
                 rcut_nn: 2.0,
             }
         );
+    }
+
+    #[test]
+    fn a_refused_document_leaves_the_spec_unchanged() {
+        let before = SoapSpec {
+            n_max: 9,
+            l_max: 1,
+            rcut_nn: 2.0,
+        };
+        let mut spec = before;
+        // The schema stores the counts in 32 bits.
+        let error = apply_soap_toml(
+            &mut spec,
+            "[soap]\nmax_radial = 4\nmax_angular = 5000000000\n",
+            "wide.toml",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("descriptor.soap.maxAngular"), "{error}");
+        assert_eq!(spec, before);
     }
 
     #[test]
@@ -437,6 +412,37 @@ auto_smoothing_factor = 0.1
                     smoothing_factor: 0.1,
                 }),
             }
+        );
+    }
+
+    #[cfg(feature = "rgdesc")]
+    #[test]
+    fn a_setting_that_nothing_reads_is_refused_by_name() {
+        let refusal = |text: &str| {
+            rgdesc_soap_config_from_toml(text, "unread.toml")
+                .unwrap_err()
+                .to_string()
+        };
+        for (alias, key) in [
+            ("auto_cutoff_factor", "descriptor.soap.autoCutoffFactor"),
+            ("auto_gaussian_factor", "descriptor.soap.autoGaussianFactor"),
+            (
+                "auto_smoothing_factor",
+                "descriptor.soap.autoSmoothingFactor",
+            ),
+        ] {
+            for flag in ["", "auto_scale_from_rnn = false\n"] {
+                let error = refusal(&format!("[soap]\n{flag}{alias} = 0.2\n"));
+                assert!(
+                    error.contains(key) && error.contains("descriptor.soap.autoScaleFromRnn"),
+                    "{error}"
+                );
+            }
+        }
+        let error = refusal("[soap]\nsmoothing = \"none\"\nsmoothing_width = 0.4\n");
+        assert!(
+            error.contains("descriptor.soap.smoothingWidthAngstrom") && error.contains("none"),
+            "{error}"
         );
     }
 
