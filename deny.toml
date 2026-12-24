@@ -36,9 +36,8 @@ multiple-versions = "warn"
 wildcards = "allow"
 highlight = "all"
 
-# The git source is held at one revision in both manifests that name it.
+# Every dependency comes from the registry.
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = ["https://github.com/OmniPotentRPC/rgpot"]
