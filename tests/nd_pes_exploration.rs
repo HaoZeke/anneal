@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use anneal_core::pes_exploration::{
     ExactStructureRelation, ExactStructureWitness, NdPesNetwork, PesExplorationConfig, PesSurface,
-    QuenchedMinimum, RideMethod, discover_nd_connection, discover_nd_connection_with_budget,
+    RideMethod, SolverIdentity, StationaryPoint, StopReason, discover_nd_connection,
+    discover_nd_connection_with_budget, lowest_eigenpair, negative_modes,
 };
 use ndarray::{Array1, ArrayView1};
 
@@ -197,7 +198,7 @@ fn generic_nd_ride_preserves_a_permutation_certified_self_loop() {
     assert_eq!(connection.endpoints[0], connection.endpoints[1]);
     assert_eq!(network.minimum_count(), 1);
     assert_eq!(network.saddle_count(), 1);
-    assert_eq!(connection.negative_modes, 1);
+    assert_eq!(negative_modes(&connection.saddle), Some(1));
     assert_eq!(network.saddle_observations(), 1);
     assert_eq!(network.saddle_singletons(), 1);
 
@@ -216,41 +217,39 @@ fn generic_nd_ride_preserves_a_permutation_certified_self_loop() {
     assert_eq!(network.saddle_singletons(), 0);
 }
 
+/// A minimum with the given value and gradient at `point`.
+fn converged(value: f64, point: Array1<f64>, gradient: Array1<f64>) -> StationaryPoint {
+    let solver = SolverIdentity::new(
+        rgmin::Method::lbfgs(),
+        rgmin::PathSettings::from_control(rgmin::Control::default()),
+    );
+    StationaryPoint::new(value, point, gradient, StopReason::Converged, 1, solver).unwrap()
+}
+
 #[test]
 fn exact_source_admission_retains_isolated_nd_minima() {
     let mut network = NdPesNetwork::new();
-    let first = QuenchedMinimum {
-        energy: -1.0,
-        coordinates: Array1::from_vec(vec![-1.0, 0.0]),
-        gradient: Array1::zeros(2),
-        max_gradient: 0.0,
-    };
+    let first = converged(-1.0, Array1::from_vec(vec![-1.0, 0.0]), Array1::zeros(2));
 
-    let first_admission = network.admit_minimum(first, &PointWitness);
+    let first_admission = network.admit_minimum(first, &PointWitness).unwrap();
     assert!(first_admission.is_new);
     assert_eq!(first_admission.id, 0);
     assert_eq!(first_admission.nearest_coordinate_distance, None);
 
-    let duplicate = QuenchedMinimum {
-        energy: -1.1,
-        coordinates: Array1::from_vec(vec![-1.0 + 1e-7, 0.0]),
-        gradient: Array1::from_vec(vec![1e-10, 0.0]),
-        max_gradient: 1e-10,
-    };
-    let duplicate_admission = network.admit_minimum(duplicate, &PointWitness);
+    let duplicate = converged(
+        -1.1,
+        Array1::from_vec(vec![-1.0 + 1e-7, 0.0]),
+        Array1::from_vec(vec![1e-10, 0.0]),
+    );
+    let duplicate_admission = network.admit_minimum(duplicate, &PointWitness).unwrap();
     assert!(!duplicate_admission.is_new);
     assert_eq!(duplicate_admission.id, 0);
     assert!(duplicate_admission.nearest_coordinate_distance.unwrap() < 1e-6);
     assert_eq!(network.minimum_count(), 1);
-    assert_eq!(network.minima()[0].energy, -1.1);
+    assert_eq!(network.minima()[0].stationary.value, -1.1);
 
-    let distinct = QuenchedMinimum {
-        energy: -0.9,
-        coordinates: Array1::from_vec(vec![1.0, 0.0]),
-        gradient: Array1::zeros(2),
-        max_gradient: 0.0,
-    };
-    let distinct_admission = network.admit_minimum(distinct, &PointWitness);
+    let distinct = converged(-0.9, Array1::from_vec(vec![1.0, 0.0]), Array1::zeros(2));
+    let distinct_admission = network.admit_minimum(distinct, &PointWitness).unwrap();
     assert!(distinct_admission.is_new);
     assert_eq!(distinct_admission.id, 1);
     assert!(distinct_admission.nearest_coordinate_distance.unwrap() > 1.9);
@@ -318,15 +317,16 @@ fn generic_nd_ride_certifies_both_minima_without_atomistic_metadata() {
     assert_eq!(network.minimum_count(), 2);
     assert_eq!(network.saddle_count(), 1);
     assert_ne!(connection.endpoints[0], connection.endpoints[1]);
-    assert_eq!(connection.saddle_coordinates.len(), 5);
-    assert_eq!(connection.negative_modes, 1);
-    assert!(connection.curvature < 0.0);
-    assert!(connection.saddle_max_gradient < config.saddle_force_tolerance);
+    assert_eq!(connection.saddle.point.len(), 5);
+    assert_eq!(negative_modes(&connection.saddle), Some(1));
+    assert!(lowest_eigenpair(&connection.saddle).unwrap().0 < 0.0);
+    assert!(connection.saddle.gradient_largest_component < config.saddle_force_tolerance);
     for minimum in network.minima() {
-        assert_eq!(minimum.coordinates.len(), 5);
-        assert!(minimum.energy < 1e-12);
-        assert!((minimum.coordinates[0].abs() - 1.0).abs() < 1e-6);
-        assert!(minimum.max_gradient < config.quench_gradient_tolerance);
+        let minimum = &minimum.stationary;
+        assert_eq!(minimum.point.len(), 5);
+        assert!(minimum.value < 1e-12);
+        assert!((minimum.point[0].abs() - 1.0).abs() < 1e-6);
+        assert!(minimum.gradient_largest_component < config.quench_gradient_tolerance);
     }
 }
 
@@ -357,8 +357,8 @@ fn loose_minimum_mode_handoff_retains_strict_prfo_certification() {
     )
     .unwrap();
 
-    assert_eq!(connection.negative_modes, 1);
-    assert!(connection.saddle_max_gradient < config.saddle_force_tolerance);
+    assert_eq!(negative_modes(&connection.saddle), Some(1));
+    assert!(connection.saddle.gradient_largest_component < config.saddle_force_tolerance);
     assert_eq!(network.minimum_count(), 2);
 }
 
@@ -455,8 +455,8 @@ fn bowl_breakout_reaches_negative_curvature_before_minimum_mode_following() {
     )
     .unwrap();
 
-    assert_eq!(connection.negative_modes, 1);
-    assert!(connection.curvature < 0.0);
+    assert_eq!(negative_modes(&connection.saddle), Some(1));
+    assert!(lowest_eigenpair(&connection.saddle).unwrap().0 < 0.0);
     assert_eq!(network.minimum_count(), 2);
 }
 
@@ -490,8 +490,8 @@ fn perpendicular_relaxation_finds_a_curved_saddle_channel() {
     )
     .unwrap();
 
-    assert_eq!(connection.negative_modes, 1);
-    assert!(connection.curvature < 0.0);
+    assert_eq!(negative_modes(&connection.saddle), Some(1));
+    assert!(lowest_eigenpair(&connection.saddle).unwrap().0 < 0.0);
     assert_eq!(network.minimum_count(), 2);
 }
 
@@ -538,8 +538,8 @@ fn every_launch_direction_climbs_the_curved_channel_to_its_saddle() {
                 )
                 .unwrap_or_else(|error| panic!("{ride_method:?} along {mode}: {error}"));
 
-                assert_eq!(connection.negative_modes, 1);
-                let mut offset = connection.saddle_coordinates.clone();
+                assert_eq!(negative_modes(&connection.saddle), Some(1));
+                let mut offset = connection.saddle.point.clone();
                 offset[1] -= 1.0;
                 let distance = offset.dot(&offset).sqrt();
                 assert!(

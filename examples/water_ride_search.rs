@@ -345,7 +345,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         quench_tolerance,
         MAX_GRADIENT_NORM,
     )?;
-    let minimum_energy = minimum.energy;
+    let minimum_energy = minimum.value;
     let minimum_gradient = minimum.gradient.clone();
     let producer_initial_calls = surface.evaluations();
     if producer_initial_calls
@@ -354,10 +354,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err(io::Error::other("initial minimum exceeds charged budget").into());
     }
-    let minimum_descriptor = descriptor.describe(minimum.coordinates.view(), Some(&species))?;
+    let minimum_descriptor = descriptor.describe(minimum.point.view(), Some(&species))?;
     let initial_candidate = CatalogCandidate {
         producer_replica: replica,
-        coordinates: minimum.coordinates.to_vec(),
+        coordinates: minimum.point.to_vec(),
         cell: None,
         energy: minimum_energy,
         forces: minimum_gradient.iter().map(|gradient| -*gradient).collect(),
@@ -389,7 +389,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "kind": "water_initial_proposal",
             "energy": initial_candidate.energy,
             "gradient_norm": initial_candidate.gradient_norm,
-            "maximum_gradient": minimum.max_gradient,
+            "maximum_gradient": minimum.gradient_largest_component,
             "minimum_pair_distance": minimum_pair_distance(&initial_candidate.coordinates),
             "descriptor_dim": initial_candidate.descriptor.len(),
             "descriptor_schema_version": initial_candidate.descriptor_schema_version,
@@ -423,7 +423,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "seed": seed,
             "energy": minimum_energy,
             "gradient_norm": euclidean_gradient_norm(minimum_gradient.as_slice().unwrap()),
-            "maximum_gradient": minimum.max_gradient,
+            "maximum_gradient": minimum.gradient_largest_component,
             "producer_calls": producer_initial_calls,
             "receiver_calls": 1,
             "charged": charged,
@@ -437,7 +437,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(basin) = live_basin {
         known_basins.insert(basin);
     }
-    let mut live_coordinates = minimum.coordinates.clone();
+    let mut live_coordinates = minimum.point.clone();
     let mut live_energy = minimum_energy;
     let mut hopping = ClusterConfig::recommended_molecular(species.clone(), groups.clone(), 1.0);
     hopping.soap_mode = SoapProposalMode::Rigid;
@@ -667,27 +667,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     })
                 );
             }
-            SourceEscapeOutcome::Converged(record) => {
-                let producer_calls = record.charged_evaluations;
+            SourceEscapeOutcome::Converged(minimum) => {
+                let producer_calls = minimum.evals as u64;
                 let candidate_sequence = producer_event_sequence;
                 producer_event_sequence = producer_event_sequence
                     .checked_add(1)
                     .ok_or_else(|| io::Error::other("producer event sequence overflow"))?;
                 let minimum_descriptor =
-                    descriptor.describe(record.minimum.coordinates.view(), Some(&species))?;
+                    descriptor.describe(minimum.point.view(), Some(&species))?;
                 let candidate = CatalogCandidate {
                     producer_replica: replica,
-                    coordinates: record.minimum.coordinates.to_vec(),
+                    coordinates: minimum.point.to_vec(),
                     cell: None,
-                    energy: record.minimum.energy,
-                    forces: record
-                        .minimum
-                        .gradient
-                        .iter()
-                        .map(|gradient| -*gradient)
-                        .collect(),
+                    energy: minimum.value,
+                    forces: minimum.gradient.iter().map(|gradient| -*gradient).collect(),
                     gradient_norm: euclidean_gradient_norm(
-                        record.minimum.gradient.as_slice().ok_or_else(|| {
+                        minimum.gradient.as_slice().ok_or_else(|| {
                             io::Error::other("escape gradient must be contiguous")
                         })?,
                     ),
@@ -745,12 +740,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         mutation.basin_visits,
                     )
                 });
-                let accepted = reached_basin.is_some()
-                    && escape_feedback.accept(record.minimum.energy - live_energy);
+                let accepted =
+                    reached_basin.is_some() && escape_feedback.accept(minimum.value - live_energy);
                 if accepted {
                     live_basin = reached_basin;
-                    live_energy = record.minimum.energy;
-                    live_coordinates = record.minimum.coordinates.clone();
+                    live_energy = minimum.value;
+                    live_coordinates = minimum.point.clone();
                 }
                 if discovered {
                     ride_available = true;
@@ -766,8 +761,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         "producer_calls": producer_calls,
                         "receiver_calls": 1,
                         "converged": true,
-                        "energy": record.minimum.energy,
-                        "gradient_norm": record.minimum.gradient.dot(&record.minimum.gradient).sqrt(),
+                        "energy": minimum.value,
+                        "gradient_norm": minimum.gradient.dot(&minimum.gradient).sqrt(),
                         "basin": reached_basin,
                         "visit": visit.map(|value| format!("{value:?}")),
                         "new_basin": discovered,

@@ -14,12 +14,13 @@ use ndarray::{Array1, ArrayView1};
 use ndarray::{Array2, ArrayView2};
 use rand::{SeedableRng, rngs::StdRng};
 use rand_distr::{Distribution, StandardNormal};
-use rgmin::GradNorm;
 #[cfg(feature = "rgsaddle")]
 use rgmin::{
-    ApplyHessian, Control, EigenParams, EigensolverKind, FireKind, ManifoldKind, Method, Oracle,
-    Solver, lowest_mode,
+    ApplyHessian, Control, EigenParams, EigensolverKind, FireKind, ManifoldKind, Method,
+    NewtonKind, Oracle, PathSettings, Solver, StopNorm, lowest_mode,
 };
+use rgmin::{GradNorm, StationaryError};
+pub use rgmin::{LowestCurvature, NegativeSpectrum, SolverIdentity, StationaryPoint, StopReason};
 #[cfg(feature = "rgsaddle")]
 use rgsaddle::internal::{CartAxis, Translation};
 #[cfg(feature = "rgsaddle")]
@@ -65,9 +66,9 @@ use crate::curvature::{project_rigid_with, rigid_basis};
 use crate::descriptor_space::{
     DescriptorError, DescriptorGeometry, DescriptorSpace, DescriptorVector,
 };
-#[cfg(feature = "rgsaddle")]
 use crate::evaluation_budget::BudgetedSurface;
-use crate::methods::warm_lbfgs::wolfe_lbfgs;
+use crate::exact_identity::{self, Minimum, Place, Structure};
+use crate::methods::warm_lbfgs::{lbfgs_identity, wolfe_lbfgs};
 
 /// Energy and Cartesian-gradient evaluator used by all exploration stages.
 pub trait PesSurface: Sync {
@@ -89,13 +90,18 @@ mod tests {
 
     #[cfg(feature = "rgsaddle")]
     use super::{
-        IrcDirection, PesExplorationError, Quenched, quench_recognizing,
-        refine_cartesian_with_prfo, roll_branch, roll_nd_branch,
+        IrcDirection, StationaryPoint, quench_towards, refine_cartesian_with_prfo, roll_branch,
+        roll_nd_branch,
     };
-    use super::{IrcKind, PesSurface, quench_minimum, quench_minimum_with_norm};
+    use super::{
+        IrcKind, PesExplorationError, PesSurface, QuenchLimits, StopReason, lbfgs_identity,
+        quench_minimum, quench_minimum_with_norm, relax, wolfe_lbfgs,
+    };
     use super::{PesExplorationConfig, activation_basis, deflate_cartesian_mode, finest_irc_step};
     use crate::curvature::project_rigid_with;
     use crate::descriptor_space::DescriptorGeometry;
+    use crate::evaluation_budget::BudgetedSurface;
+    use rgmin::GradNorm;
 
     #[test]
     fn irc_kind_does_not_change_shape_with_the_feature() {
@@ -187,33 +193,103 @@ mod tests {
         let plain = quench_minimum(&DistantBowl, start.view(), 40, 1e-9).unwrap();
         let certified =
             quench_minimum_with_norm(&DistantBowl, start.view(), 40, 1e-9, 1e-9).unwrap();
-        assert_at_the_distant_minimum(&plain.coordinates);
-        assert_at_the_distant_minimum(&certified.coordinates);
+        assert_at_the_distant_minimum(&plain.point);
+        assert_at_the_distant_minimum(&certified.point);
+    }
+
+    #[test]
+    fn a_quench_records_its_stop_its_charge_and_its_solver() {
+        let counted = BudgetedSurface::new(&DistantBowl, u64::MAX);
+        let start = Array1::zeros(6);
+        let minimum = quench_minimum(&counted, start.view(), 40, 1e-9).unwrap();
+        assert_eq!(minimum.stop, StopReason::Converged);
+        assert_eq!(minimum.evals as u64, counted.charged());
+        assert_eq!(
+            minimum.solver,
+            lbfgs_identity(&wolfe_lbfgs(1e-9, GradNorm::Infinity), 40)
+        );
+    }
+
+    #[test]
+    fn a_quench_that_ends_early_says_what_was_missing() {
+        // The line search opens at unit length and doubles it only until the
+        // slope has dropped by a tenth, so one step ends far from a minimum
+        // that is 245 away.
+        let start = Array1::zeros(6);
+        let limits = QuenchLimits::new(1, 1e-9, None).unwrap();
+        let end = relax(&DistantBowl, start.view(), limits, |_| None).unwrap();
+        assert_eq!(end.stop, StopReason::MaxIter);
+        let refused = quench_minimum(&DistantBowl, start.view(), 1, 1e-9).unwrap_err();
+        assert!(matches!(
+            refused,
+            PesExplorationError::QuenchNotConverged { max_gradient }
+                if max_gradient == end.gradient_largest_component
+        ));
+    }
+
+    #[test]
+    fn controls_that_no_quench_can_satisfy_are_refused() {
+        for (steps, component, norm) in [
+            (0, 1e-6, None),
+            (10, 0.0, None),
+            (10, f64::NAN, None),
+            (10, 1e-6, Some(-1.0)),
+            (10, 1e-6, Some(f64::INFINITY)),
+        ] {
+            assert!(matches!(
+                QuenchLimits::new(steps, component, norm),
+                Err(PesExplorationError::InvalidConfig(
+                    "minimum quench controls"
+                ))
+            ));
+        }
+    }
+
+    /// A settled record at `coordinate` in every direction.
+    #[cfg(feature = "rgsaddle")]
+    fn known_minimum(coordinate: f64) -> StationaryPoint {
+        StationaryPoint::new(
+            0.0,
+            Array1::from_elem(6, coordinate),
+            Array1::zeros(6),
+            StopReason::Converged,
+            7,
+            lbfgs_identity(&wolfe_lbfgs(1e-9, GradNorm::Infinity), 40),
+        )
+        .unwrap()
     }
 
     #[test]
     #[cfg(feature = "rgsaddle")]
     fn a_recognizing_quench_takes_the_length_of_its_steps_from_the_surface() {
-        let start = Array1::zeros(6);
-        let known = Quenched {
-            energy: 0.0,
-            coordinates: Array1::from_elem(6, -100.0),
-            gradient: Array1::zeros(6),
-            max_gradient: 0.0,
-        };
-        let distinct = |_: ArrayView1<f64>, _: ArrayView1<f64>| false;
-        let quenched = quench_recognizing(
+        let limits = QuenchLimits::new(40, 1e-9, None).unwrap();
+        let quenched = quench_towards(
             &DistantBowl,
-            start.view(),
-            &known,
-            &distinct,
-            None,
-            40,
-            1e-9,
-            None,
+            Array1::zeros(6).view(),
+            &known_minimum(-100.0),
+            |_, _| false,
+            limits,
         )
         .unwrap();
-        assert_at_the_distant_minimum(&quenched.coordinates);
+        assert_at_the_distant_minimum(&quenched.point);
+    }
+
+    #[test]
+    #[cfg(feature = "rgsaddle")]
+    fn a_recognized_minimum_carries_the_charge_of_the_run_that_met_it() {
+        let limits = QuenchLimits::new(40, 1e-9, None).unwrap();
+        let known = known_minimum(100.0);
+        let near = |left: ArrayView1<f64>, right: ArrayView1<f64>| {
+            (&left - &right).iter().all(|value| value.abs() < 60.0)
+        };
+        for (start, evaluated) in [(0.0, true), (50.0, false)] {
+            let counted = BudgetedSurface::new(&DistantBowl, u64::MAX);
+            let start = Array1::from_elem(6, start);
+            let met = quench_towards(&counted, start.view(), &known, near, limits).unwrap();
+            assert_eq!(met.point, known.point);
+            assert_eq!(met.evals as u64, counted.charged());
+            assert_eq!(met.evals > 0, evaluated);
+        }
     }
 
     #[cfg(feature = "rgsaddle")]
@@ -397,11 +473,11 @@ mod tests {
                     &config,
                 )
                 .unwrap();
-                let distance = &quenched.coordinates - &(&mode * minimum);
+                let distance = &quenched.point - &(&mode * minimum);
                 assert!(
                     distance.iter().all(|value| value.abs() < 1e-7),
                     "{irc_kind:?} {direction:?} ended at {}",
-                    quenched.coordinates
+                    quenched.point
                 );
             }
         }
@@ -569,6 +645,14 @@ impl StructureContext {
     /// Caller-defined namespace preventing cross-system identity merges.
     pub fn identity_domain(&self) -> Option<&str> {
         self.identity_domain.as_deref()
+    }
+
+    /// `coordinates` in this context, the form an exact witness compares.
+    pub fn view<'a>(&'a self, coordinates: ArrayView1<'a, f64>) -> StructureView<'a> {
+        StructureView {
+            coordinates,
+            context: self,
+        }
     }
 }
 
@@ -1207,9 +1291,18 @@ pub enum PesExplorationError {
     /// A one-sided minimum-mode ride did not reconnect to its source basin.
     #[error("saddle descent endpoints do not contain the source minimum")]
     DisconnectedConnection,
+    /// A stationary point with unstable directions was offered as a minimum.
+    #[error("a stationary point with {negative_modes} negative curvatures is no minimum")]
+    NotMinimum {
+        /// Number of negative curvatures counted at the point.
+        negative_modes: usize,
+    },
     /// Universal descriptor evaluation or comparison failed.
     #[error(transparent)]
     Descriptor(#[from] DescriptorError),
+    /// The values do not form a record of a stationary point.
+    #[error("invalid stationary point: {0}")]
+    Stationary(#[from] StationaryError),
     /// rgsaddle session failure.
     #[error("rgsaddle failed: {0}")]
     Saddle(String),
@@ -1218,21 +1311,56 @@ pub enum PesExplorationError {
     SaddleUnavailable,
 }
 
-/// One rgmin-certified local minimum.
+/// Lowest Hessian eigenvalue at a classified point with its mode, `None` when
+/// the record has no spectrum.
+pub fn lowest_eigenpair(point: &StationaryPoint) -> Option<(f64, &Array1<f64>)> {
+    match &point.lowest {
+        LowestCurvature::Computed { eigenvalue, mode } => Some((*eigenvalue, mode)),
+        _ => None,
+    }
+}
+
+/// Number of negative Hessian eigenvalues at a classified point, `None` when
+/// they were not counted.
+pub fn negative_modes(point: &StationaryPoint) -> Option<usize> {
+    match point.negative {
+        NegativeSpectrum::Computed { count, .. } => Some(count),
+        _ => None,
+    }
+}
+
+/// One local minimum of a structure network.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MinimumRecord {
     /// Stable index in the owning [`PesNetwork`].
     pub id: usize,
-    /// Receiving-side energy evaluated at the stored coordinates.
-    pub energy: f64,
-    /// Cartesian stationary point.
-    pub coordinates: Array1<f64>,
+    /// Energy, Cartesian coordinates and gradient at the minimum, with the
+    /// quench that found it.
+    pub stationary: StationaryPoint,
     /// Species, cell/PBC, and system namespace used for exact identity.
     pub context: StructureContext,
-    /// Final gradient infinity norm.
-    pub max_gradient: f64,
     /// Universal descriptor used for retrieval and novelty.
     pub descriptor: DescriptorVector,
+}
+
+impl Structure for MinimumRecord {
+    fn distance(&self, other: &Self) -> Result<f64, DescriptorError> {
+        self.descriptor.distance(&other.descriptor)
+    }
+
+    fn is_same<W: ExactStructureWitness + ?Sized>(&self, other: &Self, witness: &W) -> bool {
+        witness.equivalent_structures(
+            self.context.view(self.stationary.point.view()),
+            other.context.view(other.stationary.point.view()),
+        )
+    }
+}
+
+impl Minimum for MinimumRecord {
+    fn energy(&self) -> f64 {
+        self.stationary.value
+    }
 }
 
 /// Result of exact-witness minimum admission.
@@ -1246,8 +1374,20 @@ pub struct MinimumAdmission {
     pub nearest_descriptor_distance: Option<f64>,
 }
 
+impl MinimumAdmission {
+    /// The admission of minimum `id`, which was at `place` before it.
+    pub(crate) fn new(id: usize, place: Place) -> Self {
+        Self {
+            id,
+            is_new: place.same.is_none(),
+            nearest_descriptor_distance: place.nearest,
+        }
+    }
+}
+
 /// One index-one saddle and its two quenched IRC endpoints.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct SaddleConnection {
     /// Stable index in the owning [`PesNetwork`].
     pub id: usize,
@@ -1255,20 +1395,16 @@ pub struct SaddleConnection {
     pub origin: usize,
     /// Exact-witness endpoint minimum indices, forward then reverse.
     pub endpoints: [usize; 2],
-    /// Saddle energy.
-    pub saddle_energy: f64,
-    /// Cartesian saddle coordinates.
-    pub saddle_coordinates: Array1<f64>,
+    /// Energy, Cartesian coordinates and gradient at the saddle, with its
+    /// lowest eigenpair ([`lowest_eigenpair`]) and the number of its negative
+    /// eigenvalues ([`negative_modes`]).
+    ///
+    /// The gradient has no component along a frozen coordinate or a rigid
+    /// motion. `evals` counts the search from the quenched origin to the
+    /// certified saddle, and `solver` is the last stage of that search.
+    pub saddle: StationaryPoint,
     /// Species, cell/PBC, and system namespace used for exact identity.
     pub context: StructureContext,
-    /// Lowest curvature reported at the force-converged candidate.
-    pub curvature: f64,
-    /// Receiving-side lowest Hessian eigenvector at the certified saddle.
-    pub lowest_mode: Array1<f64>,
-    /// Number of certified negative Hessian eigenvalues.
-    pub negative_modes: usize,
-    /// Saddle gradient infinity norm.
-    pub saddle_max_gradient: f64,
     /// Descriptor retained for saddle deduplication and novelty.
     pub descriptor: DescriptorVector,
     /// Lowest-mode ride used for this connection.
@@ -1277,16 +1413,42 @@ pub struct SaddleConnection {
     pub irc_at_minimum: [bool; 2],
 }
 
-/// Result and exact potential charge of one budgeted atomistic ridge ride.
+impl Structure for SaddleConnection {
+    fn distance(&self, other: &Self) -> Result<f64, DescriptorError> {
+        self.descriptor.distance(&other.descriptor)
+    }
+
+    fn is_same<W: ExactStructureWitness + ?Sized>(&self, other: &Self, witness: &W) -> bool {
+        join_the_same(self.endpoints, other.endpoints)
+            && witness.equivalent_structures(
+                self.context.view(self.saddle.point.view()),
+                other.context.view(other.saddle.point.view()),
+            )
+    }
+}
+
+/// Whether two connections join the same two minima, in either direction.
+fn join_the_same(left: [usize; 2], right: [usize; 2]) -> bool {
+    left == right || left == [right[1], right[0]]
+}
+
+/// Result and exact potential charge of one budgeted ridge ride.
 #[derive(Debug)]
-pub struct CartesianConnectionAttempt {
+#[non_exhaustive]
+pub struct ConnectionAttempt<C> {
     /// Certified connection or the scientific failure returned by the ride.
-    pub connection: Result<SaddleConnection, PesExplorationError>,
+    pub connection: Result<C, PesExplorationError>,
     /// PES evaluations accepted by the hard counter.
     pub charged_evaluations: u64,
     /// Whether the ride attempted an evaluation beyond its assigned slice.
     pub budget_exhausted: bool,
 }
+
+/// Attempt to connect two structures.
+pub type CartesianConnectionAttempt = ConnectionAttempt<SaddleConnection>;
+
+/// Attempt to connect two points of an arbitrary-dimensional surface.
+pub type NdConnectionAttempt = ConnectionAttempt<NdSaddleConnection>;
 
 /// Exact stationary-point graph accumulated across ride attempts.
 #[derive(Debug, Clone, Default)]
@@ -1336,18 +1498,17 @@ impl PesNetwork {
     }
 
     /// Admit a certified minimum without applying a descriptor cutoff.
+    ///
+    /// A point whose run did not settle is refused, and so is a point with a
+    /// counted negative curvature.
     pub fn admit_minimum<W: ExactStructureWitness + ?Sized>(
         &mut self,
-        energy: f64,
-        coordinates: Array1<f64>,
-        max_gradient: f64,
+        stationary: StationaryPoint,
         descriptor: DescriptorVector,
         witness: &W,
-    ) -> Result<MinimumAdmission, DescriptorError> {
+    ) -> Result<MinimumAdmission, PesExplorationError> {
         self.admit_minimum_with_context(
-            energy,
-            coordinates,
-            max_gradient,
+            stationary,
             descriptor,
             StructureContext::default(),
             witness,
@@ -1355,71 +1516,24 @@ impl PesNetwork {
     }
 
     /// Admit a certified minimum with its complete exact-identity context.
+    ///
+    /// The conditions are those of [`Self::admit_minimum`].
     pub fn admit_minimum_with_context<W: ExactStructureWitness + ?Sized>(
         &mut self,
-        energy: f64,
-        coordinates: Array1<f64>,
-        max_gradient: f64,
+        stationary: StationaryPoint,
         descriptor: DescriptorVector,
         context: StructureContext,
         witness: &W,
-    ) -> Result<MinimumAdmission, DescriptorError> {
-        let mut ordered = self
-            .minima
-            .iter()
-            .enumerate()
-            .map(|(index, minimum)| {
-                minimum
-                    .descriptor
-                    .distance(&descriptor)
-                    .map(|distance| (distance, index))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        ordered.sort_by(|left, right| {
-            left.0
-                .total_cmp(&right.0)
-                .then_with(|| left.1.cmp(&right.1))
-        });
-        let nearest_descriptor_distance = ordered.first().map(|entry| entry.0);
-        for (_, index) in ordered {
-            if witness.equivalent_structures(
-                StructureView {
-                    coordinates: self.minima[index].coordinates.view(),
-                    context: &self.minima[index].context,
-                },
-                StructureView {
-                    coordinates: coordinates.view(),
-                    context: &context,
-                },
-            ) {
-                if energy < self.minima[index].energy {
-                    self.minima[index].energy = energy;
-                    self.minima[index].coordinates = coordinates;
-                    self.minima[index].context = context;
-                    self.minima[index].max_gradient = max_gradient;
-                    self.minima[index].descriptor = descriptor;
-                }
-                return Ok(MinimumAdmission {
-                    id: index,
-                    is_new: false,
-                    nearest_descriptor_distance,
-                });
-            }
-        }
-        let id = self.minima.len();
-        self.minima.push(MinimumRecord {
-            id,
-            energy,
-            coordinates,
+    ) -> Result<MinimumAdmission, PesExplorationError> {
+        let candidate = MinimumRecord {
+            id: self.minima.len(),
+            stationary: as_minimum(stationary)?,
             context,
-            max_gradient,
             descriptor,
-        });
-        Ok(MinimumAdmission {
-            id,
-            is_new: true,
-            nearest_descriptor_distance,
-        })
+        };
+        let (id, place) = exact_identity::admit(&mut self.minima, candidate, witness)?;
+        self.minima[id].id = id;
+        Ok(MinimumAdmission::new(id, place))
     }
 
     #[cfg(feature = "rgsaddle")]
@@ -1428,36 +1542,9 @@ impl PesNetwork {
         mut candidate: SaddleConnection,
         witness: &W,
     ) -> Result<SaddleConnection, DescriptorError> {
-        let mut ordered = self
-            .saddles
-            .iter()
-            .enumerate()
-            .map(|(index, saddle)| {
-                saddle
-                    .descriptor
-                    .distance(&candidate.descriptor)
-                    .map(|distance| (distance, index))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        ordered.sort_by(|left, right| left.0.total_cmp(&right.0));
-        for (_, index) in ordered {
-            let existing = &self.saddles[index];
-            let same_endpoints = existing.endpoints == candidate.endpoints
-                || existing.endpoints == [candidate.endpoints[1], candidate.endpoints[0]];
-            if same_endpoints
-                && witness.equivalent_structures(
-                    StructureView {
-                        coordinates: existing.saddle_coordinates.view(),
-                        context: &existing.context,
-                    },
-                    StructureView {
-                        coordinates: candidate.saddle_coordinates.view(),
-                        context: &candidate.context,
-                    },
-                )
-            {
-                return Ok(existing.clone());
-            }
+        let place = exact_identity::find(&self.saddles, &candidate, witness)?;
+        if let Some(index) = place.same {
+            return Ok(self.saddles[index].clone());
         }
         candidate.id = self.saddles.len();
         self.saddles.push(candidate.clone());
@@ -1471,17 +1558,34 @@ impl PesNetwork {
     }
 }
 
-/// One rgmin-certified minimum on an arbitrary-dimensional point surface.
+/// One local minimum of an arbitrary-dimensional point surface.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct NdMinimumRecord {
     /// Stable index in the owning [`NdPesNetwork`].
     pub id: usize,
-    /// Receiving-side energy evaluated at the stored point.
-    pub energy: f64,
-    /// Point in the native coordinates of the optimization problem.
-    pub coordinates: Array1<f64>,
-    /// Final gradient infinity norm.
-    pub max_gradient: f64,
+    /// Value, native coordinates and gradient at the minimum, with the quench
+    /// that found it.
+    pub stationary: StationaryPoint,
+}
+
+impl Structure for NdMinimumRecord {
+    fn distance(&self, other: &Self) -> Result<f64, DescriptorError> {
+        Ok(euclidean_distance(
+            self.stationary.point.view(),
+            other.stationary.point.view(),
+        ))
+    }
+
+    fn is_same<W: ExactStructureWitness + ?Sized>(&self, other: &Self, witness: &W) -> bool {
+        witness.equivalent(self.stationary.point.view(), other.stationary.point.view())
+    }
+}
+
+impl Minimum for NdMinimumRecord {
+    fn energy(&self) -> f64 {
+        self.stationary.value
+    }
 }
 
 /// Result of exact-witness minimum admission on one N-dimensional surface.
@@ -1497,6 +1601,7 @@ pub struct NdMinimumAdmission {
 
 /// One certified index-one connection on an arbitrary-dimensional surface.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct NdSaddleConnection {
     /// Stable index in the owning [`NdPesNetwork`].
     pub id: usize,
@@ -1504,31 +1609,15 @@ pub struct NdSaddleConnection {
     pub origin: usize,
     /// Exact-witness endpoint minimum indices, positive then negative branch.
     pub endpoints: [usize; 2],
-    /// Receiving-side saddle energy.
-    pub saddle_energy: f64,
-    /// Saddle point in the native coordinates of the optimization problem.
-    pub saddle_coordinates: Array1<f64>,
-    /// Lowest certified Hessian eigenvalue.
-    pub curvature: f64,
-    /// Receiving-side lowest Hessian eigenvector.
-    pub lowest_mode: Array1<f64>,
-    /// Number of certified negative Hessian eigenvalues.
-    pub negative_modes: usize,
-    /// Saddle gradient infinity norm.
-    pub saddle_max_gradient: f64,
+    /// Value, native coordinates and gradient at the saddle, with its lowest
+    /// eigenpair ([`lowest_eigenpair`]) and the number of its negative
+    /// eigenvalues ([`negative_modes`]).
+    ///
+    /// `evals` counts the search from the quenched origin to the certified
+    /// saddle, and `solver` is the last stage of that search.
+    pub saddle: StationaryPoint,
     /// Lowest-mode solver used for this connection.
     pub ride_method: RideMethod,
-}
-
-/// Result and exact potential charge of one budgeted N-dimensional ridge ride.
-#[derive(Debug)]
-pub struct NdConnectionAttempt {
-    /// Certified connection or the scientific failure returned by the ride.
-    pub connection: Result<NdSaddleConnection, PesExplorationError>,
-    /// PES evaluations accepted by the hard counter.
-    pub charged_evaluations: u64,
-    /// Whether the ride attempted an evaluation beyond its assigned slice.
-    pub budget_exhausted: bool,
 }
 
 /// Exact stationary-point graph for a single arbitrary-dimensional surface.
@@ -1594,78 +1683,26 @@ impl NdPesNetwork {
         &self.unresolved_saddles
     }
 
-    /// Admit a force-certified source minimum using the network's exact witness.
+    /// Admit a certified minimum using the network's exact witness.
+    ///
+    /// A point whose run did not settle is refused, and so is a point with a
+    /// counted negative curvature.
     pub fn admit_minimum<W: ExactStructureWitness + ?Sized>(
         &mut self,
-        minimum: QuenchedMinimum,
+        stationary: StationaryPoint,
         witness: &W,
-    ) -> NdMinimumAdmission {
-        self.admit_quenched(
-            Quenched {
-                energy: minimum.energy,
-                coordinates: minimum.coordinates,
-                gradient: minimum.gradient,
-                max_gradient: minimum.max_gradient,
-            },
-            witness,
-        )
-    }
-
-    fn admit_quenched<W: ExactStructureWitness + ?Sized>(
-        &mut self,
-        minimum: Quenched,
-        witness: &W,
-    ) -> NdMinimumAdmission {
-        let mut ordered = self
-            .minima
-            .iter()
-            .enumerate()
-            .map(|(index, existing)| {
-                let distance = existing
-                    .coordinates
-                    .iter()
-                    .zip(&minimum.coordinates)
-                    .map(|(left, right)| (left - right).powi(2))
-                    .sum::<f64>()
-                    .sqrt();
-                (distance, index)
-            })
-            .collect::<Vec<_>>();
-        ordered.sort_by(|left, right| {
-            left.0
-                .total_cmp(&right.0)
-                .then_with(|| left.1.cmp(&right.1))
-        });
-        let nearest_coordinate_distance = ordered.first().map(|entry| entry.0);
-        for (_, index) in ordered {
-            if witness.equivalent(
-                self.minima[index].coordinates.view(),
-                minimum.coordinates.view(),
-            ) {
-                if minimum.energy < self.minima[index].energy {
-                    self.minima[index].energy = minimum.energy;
-                    self.minima[index].coordinates = minimum.coordinates;
-                    self.minima[index].max_gradient = minimum.max_gradient;
-                }
-                return NdMinimumAdmission {
-                    id: index,
-                    is_new: false,
-                    nearest_coordinate_distance,
-                };
-            }
-        }
-        let id = self.minima.len();
-        self.minima.push(NdMinimumRecord {
+    ) -> Result<NdMinimumAdmission, PesExplorationError> {
+        let candidate = NdMinimumRecord {
+            id: self.minima.len(),
+            stationary: as_minimum(stationary)?,
+        };
+        let (id, place) = exact_identity::admit(&mut self.minima, candidate, witness)?;
+        self.minima[id].id = id;
+        Ok(NdMinimumAdmission {
             id,
-            energy: minimum.energy,
-            coordinates: minimum.coordinates,
-            max_gradient: minimum.max_gradient,
-        });
-        NdMinimumAdmission {
-            id,
-            is_new: true,
-            nearest_coordinate_distance,
-        }
+            is_new: place.same.is_none(),
+            nearest_coordinate_distance: place.nearest,
+        })
     }
 
     #[cfg(feature = "rgsaddle")]
@@ -1674,19 +1711,13 @@ impl NdPesNetwork {
         mut candidate: NdSaddleConnection,
         witness: &W,
     ) -> NdSaddleConnection {
-        for index in 0..self.saddles.len() {
-            let existing = &self.saddles[index];
-            let same_endpoints = existing.endpoints == candidate.endpoints
-                || existing.endpoints == [candidate.endpoints[1], candidate.endpoints[0]];
-            if same_endpoints
-                && witness.equivalent(
-                    existing.saddle_coordinates.view(),
-                    candidate.saddle_coordinates.view(),
-                )
-            {
-                self.saddle_visits[index] = self.saddle_visits[index].saturating_add(1);
-                return existing.clone();
-            }
+        let same = self.saddles.iter().position(|known| {
+            join_the_same(known.endpoints, candidate.endpoints)
+                && witness.equivalent(known.saddle.point.view(), candidate.saddle.point.view())
+        });
+        if let Some(index) = same {
+            self.saddle_visits[index] = self.saddle_visits[index].saturating_add(1);
+            return self.saddles[index].clone();
         }
         candidate.id = self.saddles.len();
         self.saddles.push(candidate.clone());
@@ -1700,15 +1731,13 @@ impl NdPesNetwork {
         mut candidate: NdSaddleConnection,
         witness: &W,
     ) {
-        for index in 0..self.unresolved_saddles.len() {
-            if witness.equivalent(
-                self.unresolved_saddles[index].saddle_coordinates.view(),
-                candidate.saddle_coordinates.view(),
-            ) {
-                self.unresolved_saddle_visits[index] =
-                    self.unresolved_saddle_visits[index].saturating_add(1);
-                return;
-            }
+        let same = self.unresolved_saddles.iter().position(|known| {
+            witness.equivalent(known.saddle.point.view(), candidate.saddle.point.view())
+        });
+        if let Some(index) = same {
+            self.unresolved_saddle_visits[index] =
+                self.unresolved_saddle_visits[index].saturating_add(1);
+            return;
         }
         candidate.id = self.unresolved_saddles.len();
         self.unresolved_saddles.push(candidate);
@@ -1717,38 +1746,17 @@ impl NdPesNetwork {
 }
 
 #[cfg(feature = "rgsaddle")]
-struct SaddleSurface<'a, S>(&'a S);
+struct SaddleSurface<'a, S: ?Sized>(&'a S);
 
 #[cfg(feature = "rgsaddle")]
 impl<S> PointSurface for SaddleSurface<'_, S>
 where
-    S: PesSurface,
+    S: PesSurface + ?Sized,
 {
     fn eval(&self, coordinates: ArrayView1<f64>) -> Result<(f64, Array1<f64>), SaddleError> {
         checked_evaluate(self.0, coordinates)
             .map_err(|error| SaddleError::Surface(error.to_string()))
     }
-}
-
-#[derive(Debug, Clone)]
-struct Quenched {
-    energy: f64,
-    coordinates: Array1<f64>,
-    gradient: Array1<f64>,
-    max_gradient: f64,
-}
-
-/// A force-converged local minimum produced by the rgmin quench contract.
-#[derive(Debug, Clone, PartialEq)]
-pub struct QuenchedMinimum {
-    /// Potential energy at the converged coordinates.
-    pub energy: f64,
-    /// Coordinates satisfying the requested force condition.
-    pub coordinates: Array1<f64>,
-    /// Fresh Cartesian gradient used to certify the returned coordinates.
-    pub gradient: Array1<f64>,
-    /// Infinity norm of the final Cartesian gradient.
-    pub max_gradient: f64,
 }
 
 fn checked_evaluate<S: PesSurface + ?Sized>(
@@ -1774,6 +1782,7 @@ fn checked_evaluate<S: PesSurface + ?Sized>(
     Ok((energy, gradient))
 }
 
+#[cfg(feature = "rgsaddle")]
 fn max_abs(values: ArrayView1<f64>) -> f64 {
     values.iter().map(|value| value.abs()).fold(0.0, f64::max)
 }
@@ -1794,6 +1803,20 @@ pub struct StationaryIndex {
     pub lowest_mode: Array1<f64>,
     /// Number of eigenvalues below `-negative_tolerance`.
     pub negative_modes: usize,
+    /// How far below zero an eigenvalue has to be to count as negative.
+    pub negative_tolerance: f64,
+}
+
+impl StationaryIndex {
+    /// `point` with the lowest eigenpair and the count of this index.
+    ///
+    /// The index has to belong to `point`. A minimum or a saddle that a
+    /// caller classified this way carries its evidence into a network.
+    pub fn attach(&self, point: StationaryPoint) -> Result<StationaryPoint, PesExplorationError> {
+        Ok(point
+            .with_lowest(self.eigenvalues[0], self.lowest_mode.clone())?
+            .with_negative_count(self.negative_modes, self.negative_tolerance)?)
+    }
 }
 
 #[cfg(feature = "rgsaddle")]
@@ -1873,6 +1896,7 @@ fn index_hessian(
         lowest_mode,
         eigenvalues,
         negative_modes,
+        negative_tolerance,
     })
 }
 
@@ -1959,43 +1983,157 @@ pub fn stationary_index_cartesian<S: PesSurface + ?Sized>(
     index_hessian(hessian, negative_tolerance)
 }
 
-#[cfg(feature = "rgsaddle")]
-fn quench<S: PesSurface + ?Sized>(
+/// When a quench ends and which end is a minimum.
+#[derive(Debug, Clone, Copy)]
+struct QuenchLimits {
+    /// Largest number of steps.
+    steps: usize,
+    /// rgmin stops once every gradient component is below this value.
+    component: f64,
+    /// Euclidean norm of the gradient that is enough where the noise of the
+    /// surface keeps a component above its limit.
+    norm: Option<f64>,
+}
+
+impl QuenchLimits {
+    fn new(steps: usize, component: f64, norm: Option<f64>) -> Result<Self, PesExplorationError> {
+        let positive = |value: f64| value.is_finite() && value > 0.0;
+        if steps == 0 || !positive(component) || norm.is_some_and(|norm| !positive(norm)) {
+            return Err(PesExplorationError::InvalidConfig(
+                "minimum quench controls",
+            ));
+        }
+        Ok(Self {
+            steps,
+            component,
+            norm,
+        })
+    }
+
+    #[cfg(feature = "rgsaddle")]
+    fn of(config: &PesExplorationConfig) -> Self {
+        Self {
+            steps: config.quench_steps,
+            component: config.quench_gradient_tolerance,
+            norm: config.quench_gradient_norm_tolerance,
+        }
+    }
+
+    /// Why a run of `steps` steps that ended at `point` stopped there.
+    fn stop(&self, point: &StationaryPoint, steps: usize) -> StopReason {
+        if point.gradient_largest_component < self.component {
+            StopReason::Converged
+        } else if self
+            .norm
+            .is_some_and(|norm| point.gradient_euclidean <= norm)
+        {
+            StopReason::NoiseFloor
+        } else if steps == self.steps {
+            StopReason::MaxIter
+        } else {
+            StopReason::LineSearchFailed
+        }
+    }
+}
+
+/// Relax `start` with the L-BFGS of rgmin and record the point it ends at.
+///
+/// The pairs of the quasi-Newton model begin and end with this call, so no
+/// curvature passes from one basin, or from one surface, to another. The
+/// value and the gradient of the record come from an evaluation of their own.
+/// `recognise` sees every accepted point; a minimum it returns ends the run
+/// and is the result, charged with the evaluations of this run.
+///
+/// The error is the first failure of the surface. A run that ends without a
+/// certificate has a record too, and its stop says so.
+fn relax<'a, S: PesSurface + ?Sized>(
     surface: &S,
     start: ArrayView1<f64>,
-    config: &PesExplorationConfig,
-) -> Result<Quenched, PesExplorationError> {
-    quench_with_certification(
-        surface,
+    limits: QuenchLimits,
+    mut recognise: impl FnMut(ArrayView1<f64>) -> Option<&'a StationaryPoint>,
+) -> Result<StationaryPoint, PesExplorationError> {
+    let mut optimizer = wolfe_lbfgs(limits.component, GradNorm::Infinity);
+    let solver = lbfgs_identity(&optimizer, limits.steps);
+    let mut failure = None;
+    let mut evals = 0;
+    let mut steps = 0;
+    let mut known = None;
+    let (_, coordinates, _, _) = optimizer.minimize_recognized(
         start,
-        config.quench_steps,
-        config.quench_gradient_tolerance,
-        config.quench_gradient_norm_tolerance,
-    )
+        limits.steps,
+        |trial| {
+            evals += 1;
+            match checked_evaluate(surface, trial) {
+                Ok(value_gradient) => Some(value_gradient),
+                Err(error) => {
+                    failure.get_or_insert(error);
+                    None
+                }
+            }
+        },
+        |_, _, trial| {
+            steps += 1;
+            known = recognise(trial);
+            known.map(|minimum| (minimum.value, minimum.point.clone()))
+        },
+    );
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    if let Some(minimum) = known {
+        let mut minimum = minimum.clone();
+        minimum.evals = evals;
+        return Ok(minimum);
+    }
+    let (value, gradient) = checked_evaluate(surface, coordinates.view())?;
+    evals += 1;
+    let mut end = StationaryPoint::new(
+        value,
+        coordinates,
+        gradient,
+        StopReason::Iterating,
+        evals,
+        solver,
+    )?;
+    end.stop = limits.stop(&end, steps);
+    Ok(end)
+}
+
+/// `end`, unless its run stopped before the gradient was small enough.
+fn settled(end: StationaryPoint) -> Result<StationaryPoint, PesExplorationError> {
+    if end.stop == StopReason::Iterating || end.stop.is_unmet() {
+        return Err(PesExplorationError::QuenchNotConverged {
+            max_gradient: end.gradient_largest_component,
+        });
+    }
+    Ok(end)
+}
+
+/// `point`, unless it did not settle or has a counted negative curvature.
+fn as_minimum(point: StationaryPoint) -> Result<StationaryPoint, PesExplorationError> {
+    let point = settled(point)?;
+    match negative_modes(&point) {
+        Some(negative_modes) if negative_modes > 0 => {
+            Err(PesExplorationError::NotMinimum { negative_modes })
+        }
+        _ => Ok(point),
+    }
 }
 
 /// Quench an arbitrary-dimensional PES point with rgmin L-BFGS.
 ///
 /// The returned point must satisfy the requested Cartesian infinity-norm
 /// gradient condition; exhausting the iteration limit is an explicit error.
+/// The record charges every evaluation of the quench, the one that certifies
+/// the returned point included.
 pub fn quench_minimum<S: PesSurface + ?Sized>(
     surface: &S,
     start: ArrayView1<f64>,
     steps: usize,
     gradient_tolerance: f64,
-) -> Result<QuenchedMinimum, PesExplorationError> {
-    if steps == 0 || !gradient_tolerance.is_finite() || gradient_tolerance <= 0.0 {
-        return Err(PesExplorationError::InvalidConfig(
-            "minimum quench controls",
-        ));
-    }
-    let quenched = quench_with_tolerance(surface, start, steps, gradient_tolerance)?;
-    Ok(QuenchedMinimum {
-        energy: quenched.energy,
-        coordinates: quenched.coordinates,
-        gradient: quenched.gradient,
-        max_gradient: quenched.max_gradient,
-    })
+) -> Result<StationaryPoint, PesExplorationError> {
+    let limits = QuenchLimits::new(steps, gradient_tolerance, None)?;
+    settled(relax(surface, start, limits, |_| None)?)
 }
 
 /// Quench an arbitrary-dimensional PES point with a strict rgmin target and
@@ -2003,255 +2141,77 @@ pub fn quench_minimum<S: PesSurface + ?Sized>(
 ///
 /// The component tolerance controls rgmin. The returned point is accepted if
 /// its measured gradient satisfies either that infinity-norm target or the
-/// supplied Euclidean norm contract.
+/// supplied Euclidean norm contract. In the second case the record stops at
+/// [`StopReason::NoiseFloor`].
 pub fn quench_minimum_with_norm<S: PesSurface + ?Sized>(
     surface: &S,
     start: ArrayView1<f64>,
     steps: usize,
     gradient_tolerance: f64,
     gradient_norm_tolerance: f64,
-) -> Result<QuenchedMinimum, PesExplorationError> {
-    if steps == 0
-        || !gradient_tolerance.is_finite()
-        || gradient_tolerance <= 0.0
-        || !gradient_norm_tolerance.is_finite()
-        || gradient_norm_tolerance <= 0.0
-    {
-        return Err(PesExplorationError::InvalidConfig(
-            "minimum quench controls",
-        ));
-    }
-    let quenched = quench_with_certification(
-        surface,
-        start,
-        steps,
-        gradient_tolerance,
-        Some(gradient_norm_tolerance),
-    )?;
-    Ok(QuenchedMinimum {
-        energy: quenched.energy,
-        coordinates: quenched.coordinates,
-        gradient: quenched.gradient,
-        max_gradient: quenched.max_gradient,
-    })
+) -> Result<StationaryPoint, PesExplorationError> {
+    let limits = QuenchLimits::new(steps, gradient_tolerance, Some(gradient_norm_tolerance))?;
+    settled(relax(surface, start, limits, |_| None)?)
 }
 
-fn quench_with_tolerance<S: PesSurface + ?Sized>(
+/// Quench `start`, or return `known` once the run is at the same structure.
+///
+/// A start that is `known` already costs no evaluation.
+#[cfg(feature = "rgsaddle")]
+fn quench_towards<S: PesSurface + ?Sized>(
     surface: &S,
     start: ArrayView1<f64>,
-    steps: usize,
-    gradient_tolerance: f64,
-) -> Result<Quenched, PesExplorationError> {
-    quench_with_certification(surface, start, steps, gradient_tolerance, None)
-}
-
-fn quench_with_certification<S: PesSurface + ?Sized>(
-    surface: &S,
-    start: ArrayView1<f64>,
-    steps: usize,
-    gradient_tolerance: f64,
-    gradient_norm_tolerance: Option<f64>,
-) -> Result<Quenched, PesExplorationError> {
-    let mut optimizer = wolfe_lbfgs(gradient_tolerance, GradNorm::Infinity);
-    let mut failure = None;
-    let (_, coordinates, _) = optimizer.minimize(start, steps, |trial| {
-        match checked_evaluate(surface, trial) {
-            Ok(value_gradient) => Some(value_gradient),
-            Err(error) => {
-                if failure.is_none() {
-                    failure = Some(error);
-                }
-                None
-            }
-        }
-    });
-    if let Some(error) = failure {
-        return Err(error);
+    known: &StationaryPoint,
+    same: impl Fn(ArrayView1<f64>, ArrayView1<f64>) -> bool,
+    limits: QuenchLimits,
+) -> Result<StationaryPoint, PesExplorationError> {
+    let recognise = |point: ArrayView1<f64>| same(known.point.view(), point).then_some(known);
+    if let Some(minimum) = recognise(start) {
+        let mut minimum = minimum.clone();
+        minimum.evals = 0;
+        return Ok(minimum);
     }
-    let (energy, gradient) = checked_evaluate(surface, coordinates.view())?;
-    let max_gradient = max_abs(gradient.view());
-    if !gradient_certified(
-        gradient.view(),
-        max_gradient,
-        gradient_tolerance,
-        gradient_norm_tolerance,
-    ) {
-        return Err(PesExplorationError::QuenchNotConverged { max_gradient });
-    }
-    Ok(Quenched {
-        energy,
-        coordinates,
-        gradient,
-        max_gradient,
-    })
+    settled(relax(surface, start, limits, recognise)?)
 }
 
-fn gradient_certified(
-    gradient: ArrayView1<f64>,
-    max_gradient: f64,
-    gradient_tolerance: f64,
-    gradient_norm_tolerance: Option<f64>,
-) -> bool {
-    max_gradient < gradient_tolerance
-        || gradient_norm_tolerance
-            .is_some_and(|tolerance| gradient.dot(&gradient).sqrt() <= tolerance)
-}
-
+/// Find the origin of a ride at one end of its path.
+///
+/// When neither quenched end is the origin, the origin is quenched again and
+/// then both ends, each until it is at the origin or at its own minimum. The
+/// limits are those of the ride: a gradient smaller by the square root of the
+/// machine epsilon is out of reach for a cluster, and a connection that
+/// exists would be lost.
 #[cfg(feature = "rgsaddle")]
-fn quench_recognizing<W, S>(
+fn reconcile_source_connection<S: PesSurface + ?Sized>(
     surface: &S,
-    start: ArrayView1<f64>,
-    known: &Quenched,
-    witness: &W,
-    context: Option<&StructureContext>,
-    steps: usize,
-    gradient_tolerance: f64,
-    gradient_norm_tolerance: Option<f64>,
-) -> Result<Quenched, PesExplorationError>
-where
-    S: PesSurface + ?Sized,
-    W: ExactStructureWitness + ?Sized,
-{
-    if equivalent_with_context(witness, known.coordinates.view(), start, context) {
-        return Ok(known.clone());
-    }
-    let mut optimizer = wolfe_lbfgs(gradient_tolerance, GradNorm::Infinity);
-    let mut failure = None;
-    let (_, coordinates, _, recognized) = optimizer.minimize_recognized(
-        start,
-        steps,
-        |trial| match checked_evaluate(surface, trial) {
-            Ok(value_gradient) => Some(value_gradient),
-            Err(error) => {
-                if failure.is_none() {
-                    failure = Some(error);
-                }
-                None
-            }
-        },
-        |_, _, trial| {
-            equivalent_with_context(witness, known.coordinates.view(), trial, context)
-                .then(|| (known.energy, known.coordinates.clone()))
-        },
-    );
-    if let Some(error) = failure {
-        return Err(error);
-    }
-    if recognized {
-        return Ok(known.clone());
-    }
-    let (energy, gradient) = checked_evaluate(surface, coordinates.view())?;
-    let max_gradient = max_abs(gradient.view());
-    if !gradient_certified(
-        gradient.view(),
-        max_gradient,
-        gradient_tolerance,
-        gradient_norm_tolerance,
-    ) {
-        return Err(PesExplorationError::QuenchNotConverged { max_gradient });
-    }
-    Ok(Quenched {
-        energy,
-        coordinates,
-        gradient,
-        max_gradient,
-    })
-}
-
-#[cfg(feature = "rgsaddle")]
-fn equivalent_with_context<W: ExactStructureWitness + ?Sized>(
-    witness: &W,
-    left: ArrayView1<f64>,
-    right: ArrayView1<f64>,
-    context: Option<&StructureContext>,
-) -> bool {
-    context.map_or_else(
-        || witness.equivalent(left, right),
-        |context| {
-            witness.equivalent_structures(
-                StructureView {
-                    coordinates: left,
-                    context,
-                },
-                StructureView {
-                    coordinates: right,
-                    context,
-                },
-            )
-        },
-    )
-}
-
-#[cfg(feature = "rgsaddle")]
-fn reconcile_source_connection<W, S>(
-    surface: &S,
-    origin: Quenched,
-    positive: Quenched,
-    negative: Quenched,
+    origin: StationaryPoint,
+    ends: [StationaryPoint; 2],
+    same: impl Fn(ArrayView1<f64>, ArrayView1<f64>) -> bool,
     config: &PesExplorationConfig,
-    witness: &W,
-    context: Option<&StructureContext>,
-) -> Result<(Quenched, Quenched, Quenched), PesExplorationError>
-where
-    S: PesSurface + ?Sized,
-    W: ExactStructureWitness + ?Sized,
-{
-    if equivalent_with_context(
-        witness,
-        origin.coordinates.view(),
-        positive.coordinates.view(),
-        context,
-    ) || equivalent_with_context(
-        witness,
-        origin.coordinates.view(),
-        negative.coordinates.view(),
-        context,
-    ) {
-        return Ok((origin, positive, negative));
+) -> Result<(StationaryPoint, [StationaryPoint; 2]), PesExplorationError> {
+    if ends
+        .iter()
+        .any(|end| same(origin.point.view(), end.point.view()))
+    {
+        return Ok((origin, ends));
     }
-
-    // The reconciliation quench uses the same force gate as the ride.
-    // Scaling that gate by the square root of machine epsilon asks for a
-    // residual a cluster minimizer does not reach, and a real connection
-    // is discarded.
-    let identity_tolerance = config.quench_gradient_tolerance;
-    let origin = quench_with_certification(
-        surface,
-        origin.coordinates.view(),
-        config.quench_steps,
-        identity_tolerance,
-        config.quench_gradient_norm_tolerance,
-    )?;
-    let positive = quench_recognizing(
-        surface,
-        positive.coordinates.view(),
+    let limits = QuenchLimits::of(config);
+    // The second run starts where the first one ended: both are charged.
+    let resumed = |first: &StationaryPoint, mut second: StationaryPoint| {
+        second.evals += first.evals;
+        second
+    };
+    let origin = resumed(
         &origin,
-        witness,
-        context,
-        config.quench_steps,
-        identity_tolerance,
-        config.quench_gradient_norm_tolerance,
-    )?;
-    let negative = quench_recognizing(
-        surface,
-        negative.coordinates.view(),
-        &origin,
-        witness,
-        context,
-        config.quench_steps,
-        identity_tolerance,
-        config.quench_gradient_norm_tolerance,
-    )?;
-    Ok((origin, positive, negative))
-}
-
-#[cfg(feature = "rgsaddle")]
-fn descriptor(
-    descriptor_space: &DescriptorSpace,
-    stationary: &Quenched,
-    species: Option<&[u32]>,
-) -> Result<DescriptorVector, PesExplorationError> {
-    Ok(descriptor_space.describe(stationary.coordinates.view(), species)?)
+        settled(relax(surface, origin.point.view(), limits, |_| None)?)?,
+    );
+    let quench_end = |end: StationaryPoint| {
+        let second = quench_towards(surface, end.point.view(), &origin, &same, limits)?;
+        Ok::<_, PesExplorationError>(resumed(&end, second))
+    };
+    let [first, second] = ends;
+    let ends = [quench_end(first)?, quench_end(second)?];
+    Ok((origin, ends))
 }
 
 #[cfg(feature = "rgsaddle")]
@@ -2349,6 +2309,14 @@ fn refine_nd_with_prfo<S: PesSurface + ?Sized>(
     Err(PesExplorationError::SaddleNotConverged {
         stage: SaddleConvergenceStage::Prfo,
     })
+}
+
+/// Lowest eigenvalue and mode of a saddle that [`certify_saddle`] recorded.
+#[cfg(feature = "rgsaddle")]
+fn unstable_mode(saddle: &StationaryPoint) -> Result<(f64, &Array1<f64>), PesExplorationError> {
+    lowest_eigenpair(saddle).ok_or(PesExplorationError::InvalidShape(
+        "a saddle needs its lowest mode",
+    ))
 }
 
 #[cfg(feature = "rgsaddle")]
@@ -2481,7 +2449,7 @@ fn cartesian_sella_session(
 }
 
 #[cfg(feature = "rgsaddle")]
-fn refine_cartesian_with_prfo<S: PesSurface>(
+fn refine_cartesian_with_prfo<S: PesSurface + ?Sized>(
     surface: &S,
     start: ArrayView1<f64>,
     masses: ArrayView1<f64>,
@@ -2534,16 +2502,84 @@ fn refine_cartesian_with_prfo<S: PesSurface>(
     })
 }
 
+/// The stepper of the last stage of a saddle search, which decides where the
+/// saddle is: the P-RFO refinement, or the FIRE climb without it.
+///
+/// rgmin has no name for a step that climbs along one mode. The rational
+/// function and the FIRE equations are those of the named methods.
 #[cfg(feature = "rgsaddle")]
-fn cartesian_max_gradient(
-    coordinates: ArrayView1<f64>,
-    gradient: ArrayView1<f64>,
+fn saddle_identity(config: &PesExplorationConfig) -> SolverIdentity {
+    let control = Control::default()
+        .with_gtol(config.saddle_force_tolerance)
+        .with_stop_norm(StopNorm::Inf)
+        .with_maxmove(config.maximum_move);
+    let (method, control) = if config.refine_with_prfo {
+        (
+            Method::newton(NewtonKind::Rfo),
+            control.with_maxiter(config.prfo_steps),
+        )
+    } else {
+        (
+            Method::fire(FireKind::V2),
+            control
+                .with_maxiter(config.saddle_steps)
+                .with_istep(config.saddle_time_step),
+        )
+    };
+    SolverIdentity::new(method, PathSettings::from_control(control))
+}
+
+/// Record the saddle that a search found at `coordinates`.
+///
+/// The force and the number of negative curvatures come from evaluations of
+/// their own. Both leave out frozen coordinates and rigid motion. `origin` is
+/// the charge at which the search began.
+#[cfg(feature = "rgsaddle")]
+fn certify_saddle<S: PesSurface + ?Sized>(
+    surface: &BudgetedSurface<'_, S>,
+    coordinates: Array1<f64>,
     cartesian_index: Option<(&[bool], [bool; 3])>,
-) -> Result<f64, PesExplorationError> {
-    let constraints = activation_basis(coordinates, cartesian_index);
-    let mut tangent_gradient = gradient.to_owned();
-    project_rigid_with(&mut tangent_gradient, &constraints);
-    Ok(max_abs(tangent_gradient.view()))
+    origin: u64,
+    config: &PesExplorationConfig,
+) -> Result<StationaryPoint, PesExplorationError> {
+    let (energy, mut gradient) = checked_evaluate(surface, coordinates.view())?;
+    let basis = activation_basis(coordinates.view(), cartesian_index);
+    project_activation_vector(&mut gradient, &basis);
+    if max_abs(gradient.view()) > config.saddle_force_tolerance {
+        return Err(PesExplorationError::SaddleNotConverged {
+            stage: SaddleConvergenceStage::ForceCertification,
+        });
+    }
+    let index = match cartesian_index {
+        Some((frozen_atoms, periodic)) => stationary_index_cartesian(
+            surface,
+            coordinates.view(),
+            frozen_atoms,
+            periodic,
+            config.hessian_step,
+            config.negative_curvature_tolerance,
+        )?,
+        None => stationary_index(
+            surface,
+            coordinates.view(),
+            config.hessian_step,
+            config.negative_curvature_tolerance,
+        )?,
+    };
+    if index.negative_modes != 1 {
+        return Err(PesExplorationError::NotFirstOrder {
+            negative_modes: index.negative_modes,
+            lowest_curvature: index.eigenvalues[0],
+        });
+    }
+    index.attach(StationaryPoint::new(
+        energy,
+        coordinates,
+        gradient,
+        StopReason::Converged,
+        (surface.charged() - origin) as usize,
+        saddle_identity(config),
+    )?)
 }
 
 #[cfg(feature = "rgsaddle")]
@@ -2833,7 +2869,7 @@ fn roll_branch<S: PesSurface>(
     direction: IrcDirection,
     branch_step: f64,
     config: &PesExplorationConfig,
-) -> Result<(Quenched, bool), PesExplorationError> {
+) -> Result<(StationaryPoint, bool), PesExplorationError> {
     let session = IrcSession::new(
         irc_config(config, branch_step),
         saddle.clone(),
@@ -2863,7 +2899,7 @@ fn roll_nd_branch<S: PesSurface>(
     direction: IrcDirection,
     branch_step: f64,
     config: &PesExplorationConfig,
-) -> Result<(Quenched, bool), PesExplorationError> {
+) -> Result<(StationaryPoint, bool), PesExplorationError> {
     let mut path_config = irc_config(config, branch_step);
     path_config.force_gate = ForceGate::LinfNorm;
     let session = IrcSession::new_euclidean(path_config, saddle.clone(), mode.clone(), direction)
@@ -2891,7 +2927,7 @@ fn drive_irc_branch<S: PesSurface>(
     branch_step: f64,
     config: &PesExplorationConfig,
     atomistic: bool,
-) -> Result<(Quenched, bool), PesExplorationError> {
+) -> Result<(StationaryPoint, bool), PesExplorationError> {
     let adapter = SaddleSurface(surface);
     let mut final_report = None;
     for step in 0..config.irc_steps {
@@ -2906,7 +2942,7 @@ fn drive_irc_branch<S: PesSurface>(
                     "direction": format!("{direction:?}"),
                     "iteration": step,
                     "branch_step": branch_step,
-                    "displacement_from_saddle": cartesian_distance(position, saddle.view()),
+                    "displacement_from_saddle": euclidean_distance(position, saddle.view()),
                     "minimum_pair_distance": atomistic.then(|| minimum_pair_distance(position)).flatten(),
                     "error": error.to_string(),
                 }));
@@ -2927,7 +2963,7 @@ fn drive_irc_branch<S: PesSurface>(
             "maximum_gradient": report.max_force,
             "arc": report.arc,
             "inner_steps": report.inner_steps,
-            "displacement_from_saddle": cartesian_distance(position, saddle.view()),
+            "displacement_from_saddle": euclidean_distance(position, saddle.view()),
             "minimum_pair_distance": atomistic.then(|| minimum_pair_distance(position)).flatten(),
         }));
         let at_minimum = report.at_minimum;
@@ -2938,11 +2974,11 @@ fn drive_irc_branch<S: PesSurface>(
     }
     let report = final_report.ok_or(PesExplorationError::InvalidConfig("IRC steps"))?;
     let endpoint = session.position().to_owned();
-    Ok((quench(surface, endpoint.view(), config)?, report.at_minimum))
+    let end = relax(surface, endpoint.view(), QuenchLimits::of(config), |_| None)?;
+    Ok((settled(end)?, report.at_minimum))
 }
 
-#[cfg(feature = "rgsaddle")]
-fn cartesian_distance(left: ArrayView1<f64>, right: ArrayView1<f64>) -> f64 {
+fn euclidean_distance(left: ArrayView1<f64>, right: ArrayView1<f64>) -> f64 {
     left.iter()
         .zip(right)
         .map(|(left, right)| (left - right) * (left - right))
@@ -2973,7 +3009,7 @@ fn minimum_pair_distance(coordinates: ArrayView1<f64>) -> Option<f64> {
 #[cfg(feature = "rgsaddle")]
 fn roll_branch_shells<S, W>(
     surface: &S,
-    origin: Quenched,
+    origin: StationaryPoint,
     saddle: &Array1<f64>,
     masses: &Array1<f64>,
     mode: &Array1<f64>,
@@ -2981,7 +3017,7 @@ fn roll_branch_shells<S, W>(
     config: &PesExplorationConfig,
     context: &StructureContext,
     witness: &W,
-) -> Result<(Quenched, Quenched, Quenched, [bool; 2]), PesExplorationError>
+) -> Result<(StationaryPoint, [StationaryPoint; 2], [bool; 2]), PesExplorationError>
 where
     S: PesSurface,
     W: ExactStructureWitness + ?Sized,
@@ -3012,21 +3048,32 @@ where
         step,
         config,
     )?;
-    let (resolved_origin, forward, reverse) = reconcile_source_connection(
+    let (origin, ends) = reconcile_source_connection(
         surface,
         origin,
-        forward,
-        reverse,
+        [forward, reverse],
+        |left, right| witness.equivalent_structures(context.view(left), context.view(right)),
         config,
-        witness,
-        Some(context),
     )?;
-    Ok((
-        resolved_origin,
-        forward,
-        reverse,
-        [forward_irc, reverse_irc],
-    ))
+    Ok((origin, ends, [forward_irc, reverse_irc]))
+}
+
+/// Run `ride` on `surface` with at most `maximum` evaluations.
+fn attempt<S, C>(
+    surface: &S,
+    maximum: u64,
+    ride: impl FnOnce(&BudgetedSurface<'_, S>) -> Result<C, PesExplorationError>,
+) -> ConnectionAttempt<C>
+where
+    S: PesSurface + ?Sized,
+{
+    let budgeted = BudgetedSurface::new(surface, maximum);
+    let connection = ride(&budgeted);
+    ConnectionAttempt {
+        connection,
+        charged_evaluations: budgeted.charged(),
+        budget_exhausted: budgeted.exhausted(),
+    }
 }
 
 /// Quench a point, ride one supplied mode to an index-one saddle, and quench
@@ -3037,7 +3084,9 @@ where
 /// coordinate metric, then rgmin certifies their endpoint minima. An
 /// atomistic caller uses [`discover_mode_connection`] to select the
 /// mass-weighted rigid quotient instead.
-#[cfg(feature = "rgsaddle")]
+///
+/// Without the `rgsaddle` feature the call returns
+/// [`PesExplorationError::SaddleUnavailable`].
 pub fn discover_nd_connection<S, W>(
     surface: &S,
     network: &mut NdPesNetwork,
@@ -3047,160 +3096,11 @@ pub fn discover_nd_connection<S, W>(
     witness: &W,
 ) -> Result<NdSaddleConnection, PesExplorationError>
 where
-    S: PesSurface,
+    S: PesSurface + ?Sized,
     W: ExactStructureWitness + ?Sized,
 {
-    config.validate()?;
-    if start.is_empty() {
-        return Err(PesExplorationError::InvalidShape(
-            "point coordinates must be nonempty",
-        ));
-    }
-    if mode.len() != start.len() {
-        return Err(PesExplorationError::InvalidShape(
-            "mode must match the point dimension",
-        ));
-    }
-
-    let origin_minimum = quench(surface, start, config)?;
-    let mode = normalize_mode(mode)?;
-    let activation = bowl_breakout(
-        surface,
-        origin_minimum.coordinates.view(),
-        mode.view(),
-        None,
-        config,
-    )?;
-    let adapter = SaddleSurface(surface);
-    let mut min_mode = MinModeSession::new(
-        min_mode_config(config),
-        activation.coordinates,
-        activation.mode,
-    )
-    .map_err(|error| PesExplorationError::Saddle(error.to_string()))?;
-    let min_mode_report = min_mode
-        .run(&adapter, config.saddle_steps)
-        .map_err(|error| PesExplorationError::Saddle(error.to_string()))?;
-    emit_pes_trace(serde_json::json!({
-        "kind": "pes_stage",
-        "stage": "minimum_mode",
-        "status": format!("{:?}", min_mode_report.status),
-        "method": format!("{:?}", config.ride_method),
-        "iteration": min_mode_report.iteration,
-        "maximum_gradient": min_mode_report.max_force,
-        "lowest_curvature": min_mode_report.curvature,
-        "rotations": min_mode_report.rotations,
-    }));
-    if min_mode_report.status != MinModeStatus::Converged {
-        return Err(PesExplorationError::SaddleNotConverged {
-            stage: SaddleConvergenceStage::MinimumMode,
-        });
-    }
-    if min_mode_report.curvature >= -config.negative_curvature_tolerance {
-        return Err(PesExplorationError::MinimumModeLostCurvature {
-            curvature: min_mode_report.curvature,
-        });
-    }
-
-    let mut saddle_coordinates = min_mode.position().to_owned();
-    if config.refine_with_prfo {
-        saddle_coordinates = refine_nd_with_prfo(surface, saddle_coordinates.view(), config)?;
-    }
-    let (mut saddle_energy, mut saddle_gradient) =
-        checked_evaluate(surface, saddle_coordinates.view())?;
-    let mut saddle_max_gradient = max_abs(saddle_gradient.view());
-    if saddle_max_gradient > config.saddle_force_tolerance {
-        return Err(PesExplorationError::SaddleNotConverged {
-            stage: SaddleConvergenceStage::ForceCertification,
-        });
-    }
-    let mut index = stationary_index(
-        surface,
-        saddle_coordinates.view(),
-        config.hessian_step,
-        config.negative_curvature_tolerance,
-    )?;
-    let mut curvature = index.eigenvalues[0];
-    if index.negative_modes != 1 {
-        return Err(PesExplorationError::NotFirstOrder {
-            negative_modes: index.negative_modes,
-            lowest_curvature: curvature,
-        });
-    }
-    let coordinate_error =
-        unstable_coordinate_error(saddle_gradient.view(), index.lowest_mode.view(), curvature)?;
-    if coordinate_error >= config.irc_step {
-        saddle_coordinates = center_nd_irc_saddle(surface, saddle_coordinates.view(), config)?;
-        (saddle_energy, saddle_gradient) = checked_evaluate(surface, saddle_coordinates.view())?;
-        saddle_max_gradient = max_abs(saddle_gradient.view());
-        if saddle_max_gradient > config.saddle_force_tolerance {
-            return Err(PesExplorationError::SaddleNotConverged {
-                stage: SaddleConvergenceStage::ForceCertification,
-            });
-        }
-        index = stationary_index(
-            surface,
-            saddle_coordinates.view(),
-            config.hessian_step,
-            config.negative_curvature_tolerance,
-        )?;
-        curvature = index.eigenvalues[0];
-        if index.negative_modes != 1 {
-            return Err(PesExplorationError::NotFirstOrder {
-                negative_modes: index.negative_modes,
-                lowest_curvature: curvature,
-            });
-        }
-    }
-    let lowest_mode = index.lowest_mode;
-    let (positive, _) = roll_nd_branch(
-        surface,
-        &saddle_coordinates,
-        &lowest_mode,
-        IrcDirection::Forward,
-        config.irc_step,
-        config,
-    )?;
-    let (negative, _) = roll_nd_branch(
-        surface,
-        &saddle_coordinates,
-        &lowest_mode,
-        IrcDirection::Reverse,
-        config.irc_step,
-        config,
-    )?;
-    let (origin_minimum, positive, negative) = reconcile_source_connection(
-        surface,
-        origin_minimum,
-        positive,
-        negative,
-        config,
-        witness,
-        None,
-    )?;
-    let endpoint_relation =
-        witness.relation(positive.coordinates.view(), negative.coordinates.view());
-    let origin = network.admit_quenched(origin_minimum, witness).id;
-    let positive_id = network.admit_quenched(positive, witness).id;
-    let negative_id = network.admit_quenched(negative, witness).id;
-    let candidate = NdSaddleConnection {
-        id: usize::MAX,
-        origin,
-        endpoints: [positive_id, negative_id],
-        saddle_energy,
-        saddle_coordinates,
-        curvature,
-        lowest_mode,
-        negative_modes: index.negative_modes,
-        saddle_max_gradient,
-        ride_method: config.ride_method,
-    };
-    if positive_id == negative_id && !endpoint_relation.is_nontrivial_permutation() {
-        network.retain_unresolved_saddle(candidate, witness);
-        return Err(PesExplorationError::CollapsedConnection);
-    }
-
-    Ok(network.admit_saddle(candidate, witness))
+    discover_nd_connection_with_budget(surface, network, start, mode, config, witness, u64::MAX)
+        .connection
 }
 
 /// Run one N-dimensional ridge ride under a hard PES-evaluation boundary.
@@ -3208,8 +3108,9 @@ where
 /// Calls refused at the boundary are not charged. The supplied network keeps
 /// any certified minima or unresolved saddle evidence accumulated before a
 /// scientific failure, so a hybrid explorer can reuse the evidence.
-#[allow(clippy::too_many_arguments)]
-#[cfg(feature = "rgsaddle")]
+///
+/// Without the `rgsaddle` feature the connection is
+/// [`PesExplorationError::SaddleUnavailable`] and nothing is charged.
 pub fn discover_nd_connection_with_budget<S, W>(
     surface: &S,
     network: &mut NdPesNetwork,
@@ -3223,19 +3124,17 @@ where
     S: PesSurface + ?Sized,
     W: ExactStructureWitness + ?Sized,
 {
-    let budgeted = BudgetedSurface::new(surface, maximum_evaluations);
-    let connection = discover_nd_connection(&budgeted, network, start, mode, config, witness);
-    NdConnectionAttempt {
-        connection,
-        charged_evaluations: budgeted.charged(),
-        budget_exhausted: budgeted.exhausted(),
-    }
+    attempt(surface, maximum_evaluations, |surface| {
+        ride_nd(surface, network, start, mode, config, witness)
+    })
 }
 
 /// Quench a basin, ride one supplied mode, roll both IRC branches, and admit
 /// the resulting exact minimum and saddle identities.
+///
+/// Without the `rgsaddle` feature the call returns
+/// [`PesExplorationError::SaddleUnavailable`].
 #[allow(clippy::too_many_arguments)]
-#[cfg(feature = "rgsaddle")]
 pub fn discover_mode_connection<S, W>(
     surface: &S,
     descriptor_space: &DescriptorSpace,
@@ -3248,22 +3147,24 @@ pub fn discover_mode_connection<S, W>(
     witness: &W,
 ) -> Result<SaddleConnection, PesExplorationError>
 where
-    S: PesSurface,
+    S: PesSurface + ?Sized,
     W: ExactStructureWitness + ?Sized,
 {
-    discover_mode_connection_impl(
-        surface,
-        descriptor_space,
-        network,
-        start,
-        masses,
-        mode,
-        species,
-        config,
-        None,
-        None,
-        witness,
-    )
+    let context = ride_context(descriptor_space, species, masses);
+    attempt(surface, u64::MAX, |surface| {
+        ride_structure(
+            surface,
+            descriptor_space,
+            network,
+            start,
+            None,
+            mode,
+            &context,
+            config,
+            witness,
+        )
+    })
+    .connection
 }
 
 /// Discover an atomistic connection and certify its index only on free modes.
@@ -3273,8 +3174,10 @@ where
 /// path for finite clusters, molecules, and periodic surfaces. The native
 /// [`discover_mode_connection`] path remains available for Cartesian-shaped
 /// mathematical surfaces whose coordinates do not obey atomistic symmetries.
+///
+/// Without the `rgsaddle` feature the call returns
+/// [`PesExplorationError::SaddleUnavailable`].
 #[allow(clippy::too_many_arguments)]
-#[cfg(feature = "rgsaddle")]
 pub fn discover_cartesian_mode_connection<S, W>(
     surface: &S,
     descriptor_space: &DescriptorSpace,
@@ -3288,28 +3191,23 @@ pub fn discover_cartesian_mode_connection<S, W>(
     witness: &W,
 ) -> Result<SaddleConnection, PesExplorationError>
 where
-    S: PesSurface,
+    S: PesSurface + ?Sized,
     W: ExactStructureWitness + ?Sized,
 {
-    let periodic = descriptor_space
-        .geometry()
-        .ok_or(PesExplorationError::InvalidConfig(
-            "atomistic descriptor geometry",
-        ))?
-        .periodic();
-    discover_mode_connection_impl(
+    discover_cartesian_mode_connection_with_budget(
         surface,
         descriptor_space,
         network,
         start,
         masses,
+        frozen_atoms,
         mode,
         species,
         config,
-        Some((frozen_atoms, periodic)),
-        None,
         witness,
+        u64::MAX,
     )
+    .connection
 }
 
 /// Run one atomistic ridge ride under a hard PES-evaluation boundary.
@@ -3318,8 +3216,10 @@ where
 /// certification, mass-weighted IRC, invariant descriptors, and exact identity
 /// witness of [`discover_cartesian_mode_connection`]. Calls refused at the
 /// boundary are not charged.
+///
+/// Without the `rgsaddle` feature the connection is
+/// [`PesExplorationError::SaddleUnavailable`] and nothing is charged.
 #[allow(clippy::too_many_arguments)]
-#[cfg(feature = "rgsaddle")]
 pub fn discover_cartesian_mode_connection_with_budget<S, W>(
     surface: &S,
     descriptor_space: &DescriptorSpace,
@@ -3337,24 +3237,20 @@ where
     S: PesSurface + ?Sized,
     W: ExactStructureWitness + ?Sized,
 {
-    let budgeted = BudgetedSurface::new(surface, maximum_evaluations);
-    let connection = discover_cartesian_mode_connection(
-        &budgeted,
-        descriptor_space,
-        network,
-        start,
-        masses,
-        frozen_atoms,
-        mode,
-        species,
-        config,
-        witness,
-    );
-    CartesianConnectionAttempt {
-        connection,
-        charged_evaluations: budgeted.charged(),
-        budget_exhausted: budgeted.exhausted(),
-    }
+    let context = ride_context(descriptor_space, species, masses);
+    attempt(surface, maximum_evaluations, |surface| {
+        ride_structure(
+            surface,
+            descriptor_space,
+            network,
+            start,
+            Some(frozen_atoms),
+            mode,
+            &context,
+            config,
+            witness,
+        )
+    })
 }
 
 /// Run one budgeted atomistic ridge ride in a caller-owned identity domain.
@@ -3363,8 +3259,10 @@ where
 /// namespace stored on every admitted minimum and saddle. This keeps records
 /// from distinct PES invocations non-interchangeable even when their Cartesian
 /// shapes happen to be equivalent.
+///
+/// Without the `rgsaddle` feature the connection is
+/// [`PesExplorationError::SaddleUnavailable`] and nothing is charged.
 #[allow(clippy::too_many_arguments)]
-#[cfg(feature = "rgsaddle")]
 pub fn discover_cartesian_mode_connection_in_context_with_budget<S, W>(
     surface: &S,
     descriptor_space: &DescriptorSpace,
@@ -3381,59 +3279,239 @@ where
     S: PesSurface + ?Sized,
     W: ExactStructureWitness + ?Sized,
 {
-    let budgeted = BudgetedSurface::new(surface, maximum_evaluations);
-    let connection = match (context.masses(), context.geometry()) {
-        (Some(masses), Some(geometry)) if descriptor_space.geometry() == Some(geometry) => {
-            discover_mode_connection_impl(
-                &budgeted,
-                descriptor_space,
-                network,
-                start,
-                ArrayView1::from(masses),
-                mode,
-                context.species(),
-                config,
-                Some((frozen_atoms, geometry.periodic())),
-                Some(context.clone()),
-                witness,
-            )
-        }
-        (None, _) => Err(PesExplorationError::InvalidShape(
-            "atomistic context must contain one mass per atom",
-        )),
-        (_, None) => Err(PesExplorationError::InvalidShape(
-            "atomistic context must contain descriptor geometry",
-        )),
-        (Some(_), Some(_)) => Err(PesExplorationError::InvalidShape(
-            "atomistic context geometry must match the descriptor space",
-        )),
-    };
-    CartesianConnectionAttempt {
-        connection,
-        charged_evaluations: budgeted.charged(),
-        budget_exhausted: budgeted.exhausted(),
-    }
+    attempt(surface, maximum_evaluations, |surface| {
+        ride_structure(
+            surface,
+            descriptor_space,
+            network,
+            start,
+            Some(frozen_atoms),
+            mode,
+            context,
+            config,
+            witness,
+        )
+    })
 }
 
+/// Context of a structure that its caller describes by species and masses.
+fn ride_context(
+    descriptor_space: &DescriptorSpace,
+    species: Option<&[u32]>,
+    masses: ArrayView1<f64>,
+) -> StructureContext {
+    StructureContext::new(
+        species.map(<[u32]>::to_vec),
+        descriptor_space.geometry(),
+        None,
+    )
+    .with_masses(Some(masses.to_vec()))
+}
+
+/// Where minimum-mode following ended, and the mode it followed.
+#[cfg(feature = "rgsaddle")]
+struct Climb {
+    coordinates: Array1<f64>,
+    mode: Array1<f64>,
+    curvature: f64,
+}
+
+/// Leave the basin of `origin` along `mode`, then follow the softest mode
+/// uphill.
+#[cfg(feature = "rgsaddle")]
+fn climb<S: PesSurface + ?Sized>(
+    surface: &S,
+    origin: &StationaryPoint,
+    mode: ArrayView1<f64>,
+    cartesian_index: Option<(&[bool], [bool; 3])>,
+    config: &PesExplorationConfig,
+) -> Result<Climb, PesExplorationError> {
+    let mode = normalize_mode(mode)?;
+    let activation = bowl_breakout(
+        surface,
+        origin.point.view(),
+        mode.view(),
+        cartesian_index,
+        config,
+    )?;
+    let mut session = MinModeSession::new(
+        min_mode_config(config),
+        activation.coordinates,
+        activation.mode,
+    )
+    .map_err(|error| PesExplorationError::Saddle(error.to_string()))?;
+    let report = session
+        .run(&SaddleSurface(surface), config.saddle_steps)
+        .map_err(|error| PesExplorationError::Saddle(error.to_string()))?;
+    emit_pes_trace(serde_json::json!({
+        "kind": "pes_stage",
+        "stage": "minimum_mode",
+        "status": format!("{:?}", report.status),
+        "method": format!("{:?}", config.ride_method),
+        "iteration": report.iteration,
+        "maximum_gradient": report.max_force,
+        "lowest_curvature": report.curvature,
+        "rotations": report.rotations,
+    }));
+    if report.status != MinModeStatus::Converged {
+        return Err(PesExplorationError::SaddleNotConverged {
+            stage: SaddleConvergenceStage::MinimumMode,
+        });
+    }
+    if report.curvature >= -config.negative_curvature_tolerance {
+        return Err(PesExplorationError::MinimumModeLostCurvature {
+            curvature: report.curvature,
+        });
+    }
+    Ok(Climb {
+        coordinates: session.position().to_owned(),
+        mode: session.mode().to_owned(),
+        curvature: report.curvature,
+    })
+}
+
+/// The ride of [`discover_nd_connection_with_budget`].
+#[cfg(feature = "rgsaddle")]
+fn ride_nd<S, W>(
+    surface: &BudgetedSurface<'_, S>,
+    network: &mut NdPesNetwork,
+    start: ArrayView1<f64>,
+    mode: ArrayView1<f64>,
+    config: &PesExplorationConfig,
+    witness: &W,
+) -> Result<NdSaddleConnection, PesExplorationError>
+where
+    S: PesSurface + ?Sized,
+    W: ExactStructureWitness + ?Sized,
+{
+    config.validate()?;
+    if start.is_empty() {
+        return Err(PesExplorationError::InvalidShape(
+            "point coordinates must be nonempty",
+        ));
+    }
+    if mode.len() != start.len() {
+        return Err(PesExplorationError::InvalidShape(
+            "mode must match the point dimension",
+        ));
+    }
+
+    let origin = settled(relax(surface, start, QuenchLimits::of(config), |_| None)?)?;
+    let quenched = surface.charged();
+    let mut coordinates = climb(surface, &origin, mode, None, config)?.coordinates;
+    if config.refine_with_prfo {
+        coordinates = refine_nd_with_prfo(surface, coordinates.view(), config)?;
+    }
+    let mut saddle = certify_saddle(surface, coordinates, None, quenched, config)?;
+    let (curvature, mode) = unstable_mode(&saddle)?;
+    let coordinate_error =
+        unstable_coordinate_error(saddle.gradient.view(), mode.view(), curvature)?;
+    if coordinate_error >= config.irc_step {
+        let centered = center_nd_irc_saddle(surface, saddle.point.view(), config)?;
+        saddle = certify_saddle(surface, centered, None, quenched, config)?;
+    }
+    let (_, lowest_mode) = unstable_mode(&saddle)?;
+    let (positive, _) = roll_nd_branch(
+        surface,
+        &saddle.point,
+        lowest_mode,
+        IrcDirection::Forward,
+        config.irc_step,
+        config,
+    )?;
+    let (negative, _) = roll_nd_branch(
+        surface,
+        &saddle.point,
+        lowest_mode,
+        IrcDirection::Reverse,
+        config.irc_step,
+        config,
+    )?;
+    let (origin, [positive, negative]) = reconcile_source_connection(
+        surface,
+        origin,
+        [positive, negative],
+        |left, right| witness.equivalent(left, right),
+        config,
+    )?;
+    let endpoint_relation = witness.relation(positive.point.view(), negative.point.view());
+    let origin = network.admit_minimum(origin, witness)?.id;
+    let positive_id = network.admit_minimum(positive, witness)?.id;
+    let negative_id = network.admit_minimum(negative, witness)?.id;
+    let candidate = NdSaddleConnection {
+        id: usize::MAX,
+        origin,
+        endpoints: [positive_id, negative_id],
+        saddle,
+        ride_method: config.ride_method,
+    };
+    if positive_id == negative_id && !endpoint_relation.is_nontrivial_permutation() {
+        network.retain_unresolved_saddle(candidate, witness);
+        return Err(PesExplorationError::CollapsedConnection);
+    }
+
+    Ok(network.admit_saddle(candidate, witness))
+}
+
+/// The ride of [`discover_nd_connection_with_budget`] in a build without
+/// saddle sessions.
+#[cfg(not(feature = "rgsaddle"))]
+fn ride_nd<S, W>(
+    _: &BudgetedSurface<'_, S>,
+    _: &mut NdPesNetwork,
+    _: ArrayView1<f64>,
+    _: ArrayView1<f64>,
+    _: &PesExplorationConfig,
+    _: &W,
+) -> Result<NdSaddleConnection, PesExplorationError>
+where
+    S: PesSurface + ?Sized,
+    W: ExactStructureWitness + ?Sized,
+{
+    Err(PesExplorationError::SaddleUnavailable)
+}
+
+/// The ride of every connection on a structure.
+///
+/// `frozen_atoms` marks the atoms that a physical structure holds; its
+/// periodic axes are those of the context. With `None` every coordinate of a
+/// Cartesian-shaped surface is free.
 #[allow(clippy::too_many_arguments)]
 #[cfg(feature = "rgsaddle")]
-fn discover_mode_connection_impl<S, W>(
-    surface: &S,
+fn ride_structure<S, W>(
+    surface: &BudgetedSurface<'_, S>,
     descriptor_space: &DescriptorSpace,
     network: &mut PesNetwork,
     start: ArrayView1<f64>,
-    masses: ArrayView1<f64>,
+    frozen_atoms: Option<&[bool]>,
     mode: ArrayView1<f64>,
-    species: Option<&[u32]>,
+    context: &StructureContext,
     config: &PesExplorationConfig,
-    cartesian_index: Option<(&[bool], [bool; 3])>,
-    context_override: Option<StructureContext>,
     witness: &W,
 ) -> Result<SaddleConnection, PesExplorationError>
 where
-    S: PesSurface,
+    S: PesSurface + ?Sized,
     W: ExactStructureWitness + ?Sized,
 {
+    let Some(masses) = context.masses().map(ArrayView1::from) else {
+        return Err(PesExplorationError::InvalidShape(
+            "atomistic context must contain one mass per atom",
+        ));
+    };
+    if context.geometry() != descriptor_space.geometry() {
+        return Err(PesExplorationError::InvalidShape(
+            "atomistic context geometry must match the descriptor space",
+        ));
+    }
+    let cartesian_index = match (frozen_atoms, context.geometry()) {
+        (None, _) => None,
+        (Some(frozen_atoms), Some(geometry)) => Some((frozen_atoms, geometry.periodic())),
+        (Some(_), None) => {
+            return Err(PesExplorationError::InvalidConfig(
+                "atomistic descriptor geometry",
+            ));
+        }
+    };
     config.validate()?;
     if start.is_empty() || !start.len().is_multiple_of(3) {
         return Err(PesExplorationError::InvalidShape(
@@ -3450,207 +3528,105 @@ where
             "mode must match the Cartesian dimension",
         ));
     }
-    if species.is_some_and(|species| species.len() * 3 != start.len()) {
+    if context
+        .species()
+        .is_some_and(|species| species.len() * 3 != start.len())
+    {
         return Err(PesExplorationError::InvalidShape(
             "species must contain one value per atom",
         ));
     }
-    if cartesian_index.is_some_and(|(frozen_atoms, _)| frozen_atoms.len() * 3 != start.len()) {
+    if frozen_atoms.is_some_and(|frozen_atoms| frozen_atoms.len() * 3 != start.len()) {
         return Err(PesExplorationError::InvalidShape(
             "frozen mask must contain one value per atom",
         ));
     }
 
-    let origin_minimum = quench(surface, start, config)?;
-    let context = match context_override {
-        Some(context) => {
-            let masses_match = context.masses().is_some_and(|context_masses| {
-                context_masses.len() == masses.len()
-                    && context_masses
-                        .iter()
-                        .zip(masses.iter())
-                        .all(|(left, right)| left == right)
-            });
-            if context.species() != species
-                || !masses_match
-                || context.geometry() != descriptor_space.geometry()
-            {
-                return Err(PesExplorationError::InvalidShape(
-                    "atomistic context must match species, masses, and descriptor geometry",
-                ));
-            }
-            context
-        }
-        None => StructureContext::new(
-            species.map(<[u32]>::to_vec),
-            descriptor_space.geometry(),
-            None,
-        )
-        .with_masses(Some(masses.to_vec())),
-    };
-    let mode = normalize_mode(mode)?;
-    let activation = bowl_breakout(
-        surface,
-        origin_minimum.coordinates.view(),
-        mode.view(),
-        cartesian_index,
-        config,
-    )?;
-    let adapter = SaddleSurface(surface);
-    let mut min_mode = MinModeSession::new(
-        min_mode_config(config),
-        activation.coordinates,
-        activation.mode,
-    )
-    .map_err(|error| PesExplorationError::Saddle(error.to_string()))?;
-    let min_mode_report = min_mode
-        .run(&adapter, config.saddle_steps)
-        .map_err(|error| PesExplorationError::Saddle(error.to_string()))?;
-    emit_pes_trace(serde_json::json!({
-        "kind": "pes_stage",
-        "stage": "minimum_mode",
-        "status": format!("{:?}", min_mode_report.status),
-        "method": format!("{:?}", config.ride_method),
-        "iteration": min_mode_report.iteration,
-        "maximum_gradient": min_mode_report.max_force,
-        "lowest_curvature": min_mode_report.curvature,
-        "rotations": min_mode_report.rotations,
-    }));
-    if min_mode_report.status != MinModeStatus::Converged {
-        return Err(PesExplorationError::SaddleNotConverged {
-            stage: SaddleConvergenceStage::MinimumMode,
-        });
-    }
-    if min_mode_report.curvature >= -config.negative_curvature_tolerance {
-        return Err(PesExplorationError::MinimumModeLostCurvature {
-            curvature: min_mode_report.curvature,
-        });
-    }
-    let mut saddle_coordinates = min_mode.position().to_owned();
-    let saddle_mode = min_mode.mode().to_owned();
-
-    if config.refine_with_prfo {
-        saddle_coordinates = refine_cartesian_with_prfo(
+    let origin = settled(relax(surface, start, QuenchLimits::of(config), |_| None)?)?;
+    let quenched = surface.charged();
+    let climbed = climb(surface, &origin, mode, cartesian_index, config)?;
+    let coordinates = if config.refine_with_prfo {
+        refine_cartesian_with_prfo(
             surface,
-            saddle_coordinates.view(),
+            climbed.coordinates.view(),
             masses,
-            saddle_mode.view(),
-            min_mode_report.curvature,
+            climbed.mode.view(),
+            climbed.curvature,
             cartesian_index,
             config,
-        )?;
-    }
-
-    let (saddle_energy, saddle_gradient) = checked_evaluate(surface, saddle_coordinates.view())?;
-    let saddle_max_gradient = cartesian_max_gradient(
-        saddle_coordinates.view(),
-        saddle_gradient.view(),
-        cartesian_index,
-    )?;
-    if saddle_max_gradient > config.saddle_force_tolerance {
-        return Err(PesExplorationError::SaddleNotConverged {
-            stage: SaddleConvergenceStage::ForceCertification,
-        });
-    }
-    let index = match cartesian_index {
-        Some((frozen_atoms, periodic)) => stationary_index_cartesian(
-            surface,
-            saddle_coordinates.view(),
-            frozen_atoms,
-            periodic,
-            config.hessian_step,
-            config.negative_curvature_tolerance,
-        )?,
-        None => stationary_index(
-            surface,
-            saddle_coordinates.view(),
-            config.hessian_step,
-            config.negative_curvature_tolerance,
-        )?,
+        )?
+    } else {
+        climbed.coordinates
     };
-    let curvature = index.eigenvalues[0];
-    if index.negative_modes != 1 {
-        return Err(PesExplorationError::NotFirstOrder {
-            negative_modes: index.negative_modes,
-            lowest_curvature: curvature,
-        });
-    }
-    let saddle_mode = index.lowest_mode;
-    let branch_step = config.irc_step;
-
-    let (origin_minimum, forward, reverse, irc_at_minimum) = roll_branch_shells(
+    let saddle = certify_saddle(surface, coordinates, cartesian_index, quenched, config)?;
+    let (_, lowest_mode) = unstable_mode(&saddle)?;
+    let (origin, [forward, reverse], irc_at_minimum) = roll_branch_shells(
         surface,
-        origin_minimum,
-        &saddle_coordinates,
+        origin,
+        &saddle.point,
         &masses.to_owned(),
-        &saddle_mode,
-        branch_step,
+        lowest_mode,
+        config.irc_step,
         config,
-        &context,
+        context,
         witness,
     )?;
-    let origin_descriptor = descriptor(descriptor_space, &origin_minimum, context.species())?;
-    let forward_descriptor = descriptor(descriptor_space, &forward, context.species())?;
-    let reverse_descriptor = descriptor(descriptor_space, &reverse, context.species())?;
+
+    let describe = |stationary: &StationaryPoint| {
+        descriptor_space.describe(stationary.point.view(), context.species())
+    };
+    let origin_descriptor = describe(&origin)?;
+    let forward_descriptor = describe(&forward)?;
+    let reverse_descriptor = describe(&reverse)?;
     let endpoint_relation = witness.relation_structures(
-        StructureView {
-            coordinates: forward.coordinates.view(),
-            context: &context,
-        },
-        StructureView {
-            coordinates: reverse.coordinates.view(),
-            context: &context,
-        },
+        context.view(forward.point.view()),
+        context.view(reverse.point.view()),
     );
-    let origin = network.admit_minimum_with_context(
-        origin_minimum.energy,
-        origin_minimum.coordinates,
-        origin_minimum.max_gradient,
-        origin_descriptor,
-        context.clone(),
-        witness,
-    )?;
-    let forward_id = network.admit_minimum_with_context(
-        forward.energy,
-        forward.coordinates,
-        forward.max_gradient,
-        forward_descriptor,
-        context.clone(),
-        witness,
-    )?;
-    let reverse_id = network.admit_minimum_with_context(
-        reverse.energy,
-        reverse.coordinates,
-        reverse.max_gradient,
-        reverse_descriptor,
-        context.clone(),
-        witness,
-    )?;
-    let saddle_descriptor =
-        descriptor_space.describe(saddle_coordinates.view(), context.species())?;
+    let mut admit = |stationary, descriptor| {
+        network
+            .admit_minimum_with_context(stationary, descriptor, context.clone(), witness)
+            .map(|admission| admission.id)
+    };
+    let origin = admit(origin, origin_descriptor)?;
+    let forward = admit(forward, forward_descriptor)?;
+    let reverse = admit(reverse, reverse_descriptor)?;
     let candidate = SaddleConnection {
         id: usize::MAX,
-        origin: origin.id,
-        endpoints: [forward_id.id, reverse_id.id],
-        saddle_energy,
-        saddle_coordinates,
-        context,
-        curvature,
-        lowest_mode: saddle_mode,
-        negative_modes: index.negative_modes,
-        saddle_max_gradient,
-        descriptor: saddle_descriptor,
+        origin,
+        endpoints: [forward, reverse],
+        descriptor: describe(&saddle)?,
+        saddle,
+        context: context.clone(),
         ride_method: config.ride_method,
         irc_at_minimum,
     };
-    if forward_id.id == reverse_id.id && !endpoint_relation.is_nontrivial_permutation() {
+    if forward == reverse && !endpoint_relation.is_nontrivial_permutation() {
         network.retain_unresolved_saddle(candidate);
         return Err(PesExplorationError::CollapsedConnection);
     }
+    Ok(network.admit_saddle(candidate, witness)?)
+}
 
-    network
-        .admit_saddle(candidate, witness)
-        .map_err(PesExplorationError::from)
+/// The ride of every connection on a structure, in a build without saddle
+/// sessions.
+#[allow(clippy::too_many_arguments)]
+#[cfg(not(feature = "rgsaddle"))]
+fn ride_structure<S, W>(
+    _: &BudgetedSurface<'_, S>,
+    _: &DescriptorSpace,
+    _: &mut PesNetwork,
+    _: ArrayView1<f64>,
+    _: Option<&[bool]>,
+    _: ArrayView1<f64>,
+    _: &StructureContext,
+    _: &PesExplorationConfig,
+    _: &W,
+) -> Result<SaddleConnection, PesExplorationError>
+where
+    S: PesSurface + ?Sized,
+    W: ExactStructureWitness + ?Sized,
+{
+    Err(PesExplorationError::SaddleUnavailable)
 }
 
 /// Certify a stationary-point index from central differences of PES gradients.
@@ -3690,217 +3666,4 @@ pub fn stationary_index_cartesian<S: PesSurface + ?Sized>(
         negative_tolerance,
     );
     Err(PesExplorationError::SaddleUnavailable)
-}
-
-/// Quench a point, ride one supplied mode to an index-one saddle, and quench
-/// both downhill branches on an arbitrary-dimensional surface.
-///
-/// The `rgsaddle` feature is off in this build. The call returns
-/// [`PesExplorationError::SaddleUnavailable`].
-#[cfg(not(feature = "rgsaddle"))]
-pub fn discover_nd_connection<S, W>(
-    surface: &S,
-    network: &mut NdPesNetwork,
-    start: ArrayView1<f64>,
-    mode: ArrayView1<f64>,
-    config: &PesExplorationConfig,
-    witness: &W,
-) -> Result<NdSaddleConnection, PesExplorationError>
-where
-    S: PesSurface,
-    W: ExactStructureWitness + ?Sized,
-{
-    let _ = (surface, network, start, mode, config, witness);
-    Err(PesExplorationError::SaddleUnavailable)
-}
-
-/// Run one N-dimensional ridge ride under a hard PES-evaluation boundary.
-///
-/// The `rgsaddle` feature is off in this build. The attempt's connection is
-/// [`PesExplorationError::SaddleUnavailable`] and no evaluations are charged.
-#[cfg(not(feature = "rgsaddle"))]
-pub fn discover_nd_connection_with_budget<S, W>(
-    surface: &S,
-    network: &mut NdPesNetwork,
-    start: ArrayView1<f64>,
-    mode: ArrayView1<f64>,
-    config: &PesExplorationConfig,
-    witness: &W,
-    maximum_evaluations: u64,
-) -> NdConnectionAttempt
-where
-    S: PesSurface + ?Sized,
-    W: ExactStructureWitness + ?Sized,
-{
-    let _ = (
-        surface,
-        network,
-        start,
-        mode,
-        config,
-        witness,
-        maximum_evaluations,
-    );
-    NdConnectionAttempt {
-        connection: Err(PesExplorationError::SaddleUnavailable),
-        charged_evaluations: 0,
-        budget_exhausted: false,
-    }
-}
-
-/// Quench a basin, ride one supplied mode, roll both IRC branches, and admit
-/// the resulting exact minimum and saddle identities.
-///
-/// The `rgsaddle` feature is off in this build. The call returns
-/// [`PesExplorationError::SaddleUnavailable`].
-#[cfg(not(feature = "rgsaddle"))]
-#[allow(clippy::too_many_arguments)]
-pub fn discover_mode_connection<S, W>(
-    surface: &S,
-    descriptor_space: &DescriptorSpace,
-    network: &mut PesNetwork,
-    start: ArrayView1<f64>,
-    masses: ArrayView1<f64>,
-    mode: ArrayView1<f64>,
-    species: Option<&[u32]>,
-    config: &PesExplorationConfig,
-    witness: &W,
-) -> Result<SaddleConnection, PesExplorationError>
-where
-    S: PesSurface,
-    W: ExactStructureWitness + ?Sized,
-{
-    let _ = (
-        surface,
-        descriptor_space,
-        network,
-        start,
-        masses,
-        mode,
-        species,
-        config,
-        witness,
-    );
-    Err(PesExplorationError::SaddleUnavailable)
-}
-
-/// Discover an atomistic connection and certify its index only on free modes.
-///
-/// The `rgsaddle` feature is off in this build. The call returns
-/// [`PesExplorationError::SaddleUnavailable`].
-#[cfg(not(feature = "rgsaddle"))]
-#[allow(clippy::too_many_arguments)]
-pub fn discover_cartesian_mode_connection<S, W>(
-    surface: &S,
-    descriptor_space: &DescriptorSpace,
-    network: &mut PesNetwork,
-    start: ArrayView1<f64>,
-    masses: ArrayView1<f64>,
-    frozen_atoms: &[bool],
-    mode: ArrayView1<f64>,
-    species: Option<&[u32]>,
-    config: &PesExplorationConfig,
-    witness: &W,
-) -> Result<SaddleConnection, PesExplorationError>
-where
-    S: PesSurface,
-    W: ExactStructureWitness + ?Sized,
-{
-    let _ = (
-        surface,
-        descriptor_space,
-        network,
-        start,
-        masses,
-        frozen_atoms,
-        mode,
-        species,
-        config,
-        witness,
-    );
-    Err(PesExplorationError::SaddleUnavailable)
-}
-
-/// Run one atomistic ridge ride under a hard PES-evaluation boundary.
-///
-/// The `rgsaddle` feature is off in this build. The attempt's connection is
-/// [`PesExplorationError::SaddleUnavailable`] and no evaluations are charged.
-#[cfg(not(feature = "rgsaddle"))]
-#[allow(clippy::too_many_arguments)]
-pub fn discover_cartesian_mode_connection_with_budget<S, W>(
-    surface: &S,
-    descriptor_space: &DescriptorSpace,
-    network: &mut PesNetwork,
-    start: ArrayView1<f64>,
-    masses: ArrayView1<f64>,
-    frozen_atoms: &[bool],
-    mode: ArrayView1<f64>,
-    species: Option<&[u32]>,
-    config: &PesExplorationConfig,
-    witness: &W,
-    maximum_evaluations: u64,
-) -> CartesianConnectionAttempt
-where
-    S: PesSurface + ?Sized,
-    W: ExactStructureWitness + ?Sized,
-{
-    let _ = (
-        surface,
-        descriptor_space,
-        network,
-        start,
-        masses,
-        frozen_atoms,
-        mode,
-        species,
-        config,
-        witness,
-        maximum_evaluations,
-    );
-    CartesianConnectionAttempt {
-        connection: Err(PesExplorationError::SaddleUnavailable),
-        charged_evaluations: 0,
-        budget_exhausted: false,
-    }
-}
-
-/// Run one budgeted atomistic ridge ride in a caller-owned identity domain.
-///
-/// The `rgsaddle` feature is off in this build. The attempt's connection is
-/// [`PesExplorationError::SaddleUnavailable`] and no evaluations are charged.
-#[cfg(not(feature = "rgsaddle"))]
-#[allow(clippy::too_many_arguments)]
-pub fn discover_cartesian_mode_connection_in_context_with_budget<S, W>(
-    surface: &S,
-    descriptor_space: &DescriptorSpace,
-    network: &mut PesNetwork,
-    start: ArrayView1<f64>,
-    frozen_atoms: &[bool],
-    mode: ArrayView1<f64>,
-    context: &StructureContext,
-    config: &PesExplorationConfig,
-    witness: &W,
-    maximum_evaluations: u64,
-) -> CartesianConnectionAttempt
-where
-    S: PesSurface + ?Sized,
-    W: ExactStructureWitness + ?Sized,
-{
-    let _ = (
-        surface,
-        descriptor_space,
-        network,
-        start,
-        frozen_atoms,
-        mode,
-        context,
-        config,
-        witness,
-        maximum_evaluations,
-    );
-    CartesianConnectionAttempt {
-        connection: Err(PesExplorationError::SaddleUnavailable),
-        charged_evaluations: 0,
-        budget_exhausted: false,
-    }
 }

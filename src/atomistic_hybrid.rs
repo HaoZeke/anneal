@@ -173,7 +173,7 @@ impl AtomisticHybridReport {
         self.network
             .minima()
             .iter()
-            .map(|minimum| minimum.energy)
+            .map(|minimum| minimum.stationary.value)
             .min_by(f64::total_cmp)
     }
 
@@ -199,7 +199,7 @@ impl AtomisticHybridReport {
             .network
             .minima()
             .first()
-            .is_some_and(|minimum| crate::energy_hits(minimum.energy, target, tolerance))
+            .is_some_and(|minimum| crate::energy_hits(minimum.stationary.value, target, tolerance))
         {
             return Encounter::Found {
                 charged: usize::try_from(charged).unwrap_or(usize::MAX),
@@ -499,8 +499,8 @@ where
         gradient_tolerance: config.exploration.quench_gradient_tolerance,
         gradient_norm_tolerance: norm_tolerance,
     };
-    let initial_record = match quench_source_escape(surface, initial, &initial_config) {
-        SourceEscapeOutcome::Converged(record) => record,
+    let source = match quench_source_escape(surface, initial, &initial_config) {
+        SourceEscapeOutcome::Converged(minimum) => minimum,
         SourceEscapeOutcome::Failed(failure) => {
             return Err(AtomisticHybridError::InitialSource {
                 error: failure.error,
@@ -508,17 +508,13 @@ where
             });
         }
     };
-    let mut charged_evaluations = initial_record.charged_evaluations;
+    let mut charged_evaluations = source.evals as u64;
     let mut network = PesNetwork::new();
-    let initial_descriptor = descriptor_space.describe(
-        initial_record.minimum.coordinates.view(),
-        Some(&system.species),
-    )?;
+    let source_descriptor =
+        descriptor_space.describe(source.point.view(), Some(&system.species))?;
     network.admit_minimum_with_context(
-        initial_record.minimum.energy,
-        initial_record.minimum.coordinates,
-        initial_record.minimum.max_gradient,
-        initial_descriptor,
+        source,
+        source_descriptor,
         structure_context(system, geometry),
         witness,
     )?;
@@ -559,7 +555,7 @@ where
                                 continue;
                             }
                             let mode = localized_cartesian_mode(
-                                minimum.coordinates.view(),
+                                minimum.stationary.point.view(),
                                 representative_atom,
                                 &system.frozen_atoms,
                                 geometry,
@@ -574,15 +570,15 @@ where
                                 mode_rank,
                                 direction,
                             )?;
-                            let displaced = &minimum.coordinates
+                            let displaced = &minimum.stationary.point
                                 + &(mode.clone() * config.exploration.saddle_displacement);
                             plans.push(PlannedAction::Ridge {
                                 source_basin: minimum.id,
-                                source_energy: minimum.energy,
+                                source_energy: minimum.stationary.value,
                                 representative_atom,
                                 mode_rank,
                                 direction,
-                                source: minimum.coordinates.clone(),
+                                source: minimum.stationary.point.clone(),
                                 mode,
                                 feature: action_features.encode(displaced.view())?,
                             });
@@ -595,7 +591,7 @@ where
             for minimum in network.minima() {
                 for (scale_index, scale) in config.escape_scales.iter().copied().enumerate() {
                     let proposal = constrained_gaussian_proposal(
-                        minimum.coordinates.view(),
+                        minimum.stationary.point.view(),
                         scale,
                         &system.frozen_atoms,
                         geometry,
@@ -605,7 +601,7 @@ where
                     feature.push(scale / geometry.length_scale());
                     plans.push(PlannedAction::Escape {
                         source_basin: minimum.id,
-                        source_energy: minimum.energy,
+                        source_energy: minimum.stationary.value,
                         scale_index,
                         scale,
                         proposal,
@@ -682,7 +678,7 @@ where
                     .into_iter()
                     .flat_map(|connection| connection.endpoints)
                     .chain(new_minimum_ids.iter().copied())
-                    .map(|id| network.minima()[id].energy)
+                    .map(|id| network.minima()[id].stationary.value)
                     .fold(source_energy, f64::min);
                 if ride.charged_evaluations > 0 {
                     information.observe(
@@ -739,13 +735,12 @@ where
                 };
                 let escape = quench_source_escape(surface, proposal.view(), &escape_config);
                 match escape {
-                    SourceEscapeOutcome::Converged(record) => {
+                    SourceEscapeOutcome::Converged(minimum) => {
+                        let action_charge = minimum.evals as u64;
                         let descriptor = descriptor_space
-                            .describe(record.minimum.coordinates.view(), Some(&system.species))?;
+                            .describe(minimum.point.view(), Some(&system.species))?;
                         let admission = network.admit_minimum_with_context(
-                            record.minimum.energy,
-                            record.minimum.coordinates,
-                            record.minimum.max_gradient,
+                            minimum,
                             descriptor,
                             structure_context(system, geometry),
                             witness,
@@ -755,16 +750,16 @@ where
                             .then_some(admission.id)
                             .into_iter()
                             .collect();
-                        let terminal_energy = network.minima()[admission.id].energy;
+                        let terminal_energy = network.minima()[admission.id].stationary.value;
                         information.observe(
                             SearchMechanism::BasinEscape,
                             &feature,
                             source_energy,
                             terminal_energy,
                         )?;
-                        escape_costs[scale_index].observe(record.charged_evaluations);
+                        escape_costs[scale_index].observe(action_charge);
                         charged_evaluations = charged_evaluations
-                            .saturating_add(record.charged_evaluations)
+                            .saturating_add(action_charge)
                             .min(config.evaluation_budget);
                         mechanism_pulls[1] = mechanism_pulls[1].saturating_add(1);
                         events.push(AtomisticHybridEvent {
@@ -783,12 +778,12 @@ where
                             new_minimum_ids,
                             new_saddle_ids: Vec::new(),
                             new_unresolved_saddle_ids: Vec::new(),
-                            charged_evaluations: record.charged_evaluations,
+                            charged_evaluations: action_charge,
                             converged: true,
                             budget_exhausted: false,
                             error: None,
                         });
-                        if record.charged_evaluations == 0 {
+                        if action_charge == 0 {
                             break AtomisticHybridTermination::NoPesProgress;
                         }
                     }
@@ -865,16 +860,32 @@ mod tests {
     };
     use crate::descriptor_space::DescriptorVector;
     use crate::methods::cluster_search::Encounter;
-    use crate::pes_exploration::{MinimumRecord, PesNetwork, StructureContext};
+    use crate::pes_exploration::{
+        MinimumRecord, PesNetwork, SolverIdentity, StationaryPoint, StopReason, StructureContext,
+    };
     use ndarray::Array1;
+    use rgmin::{Control, Method, PathSettings};
 
     fn report(first: f64, event_energy: Option<f64>) -> AtomisticHybridReport {
+        let solver = SolverIdentity::new(
+            Method::lbfgs(),
+            PathSettings::from_control(Control::default()),
+        );
+        let mut stationary = StationaryPoint::new(
+            0.0,
+            Array1::zeros(3),
+            Array1::zeros(3),
+            StopReason::Converged,
+            1,
+            solver,
+        )
+        .expect("a point at rest");
+        // One case asks what an energy that is no number does.
+        stationary.value = first;
         let minimum = MinimumRecord {
             id: 0,
-            energy: first,
-            coordinates: Array1::zeros(3),
+            stationary,
             context: StructureContext::default(),
-            max_gradient: 0.0,
             descriptor: DescriptorVector::from_design(vec![1.0]).expect("descriptor"),
         };
         let events = event_energy

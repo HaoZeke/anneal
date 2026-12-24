@@ -9,7 +9,7 @@
 use ndarray::ArrayView1;
 
 use crate::evaluation_budget::BudgetedSurface;
-use crate::pes_exploration::{PesSurface, QuenchedMinimum, quench_minimum_with_norm};
+use crate::pes_exploration::{PesSurface, StationaryPoint, quench_minimum_with_norm};
 
 /// Numerical and evaluation-budget contract for one source escape.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,15 +22,6 @@ pub struct SourceEscapeConfig {
     pub gradient_tolerance: f64,
     /// Independent Euclidean gradient-norm certification tolerance.
     pub gradient_norm_tolerance: f64,
-}
-
-/// One force-certified minimum produced by an escape proposal.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SourceEscapeRecord {
-    /// Certified minimum, including the fresh gradient evidence.
-    pub minimum: QuenchedMinimum,
-    /// PES evaluations actually issued by this escape.
-    pub charged_evaluations: u64,
 }
 
 /// A failed escape whose consumed PES work remains observable.
@@ -47,8 +38,9 @@ pub struct SourceEscapeFailure {
 /// Scientific result of one budgeted perturb--quench escape.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SourceEscapeOutcome {
-    /// The proposal quenched to a force-certified minimum.
-    Converged(SourceEscapeRecord),
+    /// The proposal quenched to a force-certified minimum. Its `evals` are
+    /// every evaluation this escape issued.
+    Converged(StationaryPoint),
     /// The quench failed or exhausted its evaluation slice.
     Failed(SourceEscapeFailure),
 }
@@ -75,15 +67,11 @@ where
         config.gradient_tolerance,
         config.gradient_norm_tolerance,
     );
-    let charged_evaluations = limited.charged();
     match result {
-        Ok(minimum) => SourceEscapeOutcome::Converged(SourceEscapeRecord {
-            minimum,
-            charged_evaluations,
-        }),
+        Ok(minimum) => SourceEscapeOutcome::Converged(minimum),
         Err(error) => SourceEscapeOutcome::Failed(SourceEscapeFailure {
             error: error.to_string(),
-            charged_evaluations,
+            charged_evaluations: limited.charged(),
             budget_exhausted: limited.exhausted(),
         }),
     }

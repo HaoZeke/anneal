@@ -7,18 +7,75 @@ use ndarray::Array1;
 use readcon_core::helpers::atomic_number_to_symbol;
 use readcon_core::types::{ConFrame, ConFrameBuilder, meta};
 use readcon_db::{ConCorpus, FrameKey, hash_frame_bytes};
+use rgmin::{
+    Control, FireKind, LineSearch, LowestCurvature, Method, NegativeSpectrum, NewtonKind,
+    PathSettings, STATIONARY_FORMAT, SolverIdentity, StationaryError, StationaryPoint, StopNorm,
+    StopReason,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::descriptor_space::{
     DescriptorBlockKind, DescriptorGeometry, DescriptorSpace, DescriptorVector,
 };
 use crate::pes_exploration::{
-    MinimumRecord, PesNetwork, RideMethod, SaddleConnection, StructureContext,
+    MinimumRecord, PesNetwork, RideMethod, SaddleConnection, StructureContext, lowest_eigenpair,
+    negative_modes,
 };
 
 const METADATA_KEY: &str = "anneal_pes";
 const STORE_SCHEMA: &str = "anneal-pes-network";
-const STORE_VERSION: u32 = 3;
+const STORE_VERSION: u32 = 4;
+
+/// Names of the lowest-mode rides in a frame.
+const RIDES: [(&str, RideMethod); 2] = [
+    ("dimer", RideMethod::Dimer),
+    ("lanczos", RideMethod::Lanczos),
+];
+
+/// Names of the stops at which a run settles on a stationary point.
+const STOPS: [(&str, StopReason); 4] = [
+    ("converged", StopReason::Converged),
+    ("noise_floor", StopReason::NoiseFloor),
+    ("step_tolerance", StopReason::StepTolerance),
+    ("energy_tolerance", StopReason::EnergyTolerance),
+];
+
+/// Names of the gradient norms that a run compares with its tolerance.
+const NORMS: [(&str, StopNorm); 4] = [
+    ("two", StopNorm::Two),
+    ("max_atom", StopNorm::MaxAtom),
+    ("infinity", StopNorm::Inf),
+    ("rms", StopNorm::Rms),
+];
+
+/// The name of `value` in one of the tables above.
+fn name_of<T: PartialEq + std::fmt::Debug>(
+    names: &[(&'static str, T)],
+    value: &T,
+) -> Result<String, PesDbError> {
+    names
+        .iter()
+        .find(|(_, known)| known == value)
+        .map(|(name, _)| (*name).to_owned())
+        .ok_or_else(|| PesDbError::InvalidRecord(format!("a frame has no name for {value:?}")))
+}
+
+/// The value that one of the tables above calls `name`.
+fn named<T: Copy>(names: &[(&'static str, T)], name: &str) -> Result<T, PesDbError> {
+    names
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map(|(_, value)| *value)
+        .ok_or_else(|| PesDbError::InvalidRecord(format!("unknown name {name:?}")))
+}
+
+fn to_bits(values: &Array1<f64>) -> Vec<u64> {
+    values.iter().map(|value| value.to_bits()).collect()
+}
+
+fn from_bits(bits: &[u64]) -> Array1<f64> {
+    bits.iter().map(|bits| f64::from_bits(*bits)).collect()
+}
 
 /// Conversion from a surface's native units to CON v3 storage units.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -134,6 +191,9 @@ pub enum PesDbError {
     /// Universal descriptor evaluation failed.
     #[error(transparent)]
     Descriptor(#[from] crate::descriptor_space::DescriptorError),
+    /// The stored values do not form a record of a stationary point.
+    #[error("invalid stationary point: {0}")]
+    Stationary(#[from] StationaryError),
     /// CON frame construction failed.
     #[error("CON frame construction failed: {0}")]
     Frame(String),
@@ -261,70 +321,39 @@ impl PesNetworkDatabase {
             envelope.descriptor.validate(&descriptor)?;
 
             match envelope.record {
-                RecordMetadata::Minimum {
+                RecordMetadata::Minimum { id, point } => insert_record(
+                    &mut minima,
                     id,
-                    energy_bits,
-                    max_gradient_bits,
-                } => {
-                    let energy = decode_finite_scalar(energy_bits, "minimum energy")?;
-                    let max_gradient =
-                        decode_finite_scalar(max_gradient_bits, "minimum maximum gradient")?;
-                    insert_record(
-                        &mut minima,
+                    MinimumRecord {
                         id,
-                        MinimumRecord {
-                            id,
-                            energy,
-                            coordinates,
-                            context,
-                            max_gradient,
-                            descriptor,
-                        },
-                        "minimum",
-                    )?
-                }
+                        stationary: point.stationary(coordinates)?,
+                        context,
+                        descriptor,
+                    },
+                    "minimum",
+                )?,
                 RecordMetadata::Saddle {
                     id,
                     origin,
                     endpoints,
-                    energy_bits,
-                    curvature_bits,
-                    lowest_mode_bits,
-                    negative_modes,
-                    max_gradient_bits,
+                    point,
                     ride_method,
                     irc_at_minimum,
-                } => {
-                    let energy = decode_finite_scalar(energy_bits, "saddle energy")?;
-                    let curvature = decode_finite_scalar(curvature_bits, "saddle curvature")?;
-                    let max_gradient =
-                        decode_finite_scalar(max_gradient_bits, "saddle maximum gradient")?;
-                    let lowest_mode = decode_finite_bits(
-                        &lowest_mode_bits,
-                        coordinates.len(),
-                        "saddle lowest mode",
-                    )?;
-                    insert_record(
-                        &mut saddles,
+                } => insert_record(
+                    &mut saddles,
+                    id,
+                    SaddleConnection {
                         id,
-                        SaddleConnection {
-                            id,
-                            origin,
-                            endpoints,
-                            saddle_energy: energy,
-                            saddle_coordinates: coordinates,
-                            context,
-                            curvature,
-                            lowest_mode,
-                            negative_modes,
-                            saddle_max_gradient: max_gradient,
-                            descriptor,
-                            ride_method: ride_method.parse_ride_method()?,
-                            irc_at_minimum,
-                        },
-                        "saddle",
-                    )?
-                }
+                        origin,
+                        endpoints,
+                        saddle: point.stationary(coordinates)?,
+                        context,
+                        descriptor,
+                        ride_method: named(&RIDES, &ride_method)?,
+                        irc_at_minimum,
+                    },
+                    "saddle",
+                )?,
             }
         }
 
@@ -502,21 +531,195 @@ impl DescriptorMetadata {
 enum RecordMetadata {
     Minimum {
         id: usize,
-        energy_bits: u64,
-        max_gradient_bits: u64,
+        point: PointMetadata,
     },
     Saddle {
         id: usize,
         origin: usize,
         endpoints: [usize; 2],
-        energy_bits: u64,
-        curvature_bits: u64,
-        lowest_mode_bits: Vec<u64>,
-        negative_modes: usize,
-        max_gradient_bits: u64,
+        point: PointMetadata,
         ride_method: String,
         irc_at_minimum: [bool; 2],
     },
+}
+
+/// A [`StationaryPoint`] without its coordinates, which the envelope has.
+///
+/// Its two gradient norms follow from the gradient.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct PointMetadata {
+    format: u32,
+    value_bits: u64,
+    gradient_bits: Vec<u64>,
+    stop: String,
+    evals: usize,
+    solver: SolverMetadata,
+    lowest: Option<LowestMetadata>,
+    negative: Option<NegativeMetadata>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct LowestMetadata {
+    eigenvalue_bits: u64,
+    mode_bits: Vec<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct NegativeMetadata {
+    count: usize,
+    sign_bound_bits: u64,
+}
+
+impl PointMetadata {
+    /// Refuses a point that [`Self::stationary`] would not give back.
+    fn of(stationary: &StationaryPoint) -> Result<Self, PesDbError> {
+        let metadata = Self {
+            format: stationary.format,
+            value_bits: stationary.value.to_bits(),
+            gradient_bits: to_bits(&stationary.gradient),
+            stop: name_of(&STOPS, &stationary.stop)?,
+            evals: stationary.evals,
+            solver: SolverMetadata::of(&stationary.solver)?,
+            lowest: match &stationary.lowest {
+                LowestCurvature::Computed { eigenvalue, mode } => Some(LowestMetadata {
+                    eigenvalue_bits: eigenvalue.to_bits(),
+                    mode_bits: to_bits(mode),
+                }),
+                _ => None,
+            },
+            negative: match stationary.negative {
+                NegativeSpectrum::Computed { count, sign_bound } => Some(NegativeMetadata {
+                    count,
+                    sign_bound_bits: sign_bound.to_bits(),
+                }),
+                _ => None,
+            },
+        };
+        if metadata.stationary(stationary.point.clone())? != *stationary {
+            return Err(PesDbError::InvalidRecord(format!(
+                "a frame cannot hold every setting of the solver {:?}",
+                stationary.solver
+            )));
+        }
+        Ok(metadata)
+    }
+
+    fn stationary(&self, coordinates: Array1<f64>) -> Result<StationaryPoint, PesDbError> {
+        if self.format != STATIONARY_FORMAT {
+            return Err(PesDbError::InvalidRecord(format!(
+                "stationary-point format {} is not {STATIONARY_FORMAT}",
+                self.format
+            )));
+        }
+        let mut stationary = StationaryPoint::new(
+            f64::from_bits(self.value_bits),
+            coordinates,
+            from_bits(&self.gradient_bits),
+            named(&STOPS, &self.stop)?,
+            self.evals,
+            self.solver.identity()?,
+        )?;
+        if let Some(lowest) = &self.lowest {
+            stationary = stationary.with_lowest(
+                f64::from_bits(lowest.eigenvalue_bits),
+                from_bits(&lowest.mode_bits),
+            )?;
+        }
+        if let Some(negative) = &self.negative {
+            stationary = stationary
+                .with_negative_count(negative.count, f64::from_bits(negative.sign_bound_bits))?;
+        }
+        Ok(stationary)
+    }
+}
+
+/// The settings that the quenches and the saddle searches of this crate set
+/// on a [`SolverIdentity`]. Every other setting has the default of rgmin.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct SolverMetadata {
+    method: MethodMetadata,
+    steps: usize,
+    gradient_tolerance_bits: u64,
+    stop_norm: String,
+    opening_step_bits: u64,
+    largest_move_bits: Option<u64>,
+    wolfe: Option<WolfeMetadata>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum MethodMetadata {
+    Lbfgs { memory: usize },
+    FireV2,
+    NewtonRfo,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct WolfeMetadata {
+    armijo_bits: u64,
+    curvature_bits: u64,
+    evaluations: usize,
+}
+
+impl SolverMetadata {
+    fn of(solver: &SolverIdentity) -> Result<Self, PesDbError> {
+        let control = &solver.path.control;
+        Ok(Self {
+            method: match solver.method {
+                Method::Lbfgs { memory, .. } => MethodMetadata::Lbfgs { memory },
+                Method::Fire {
+                    kind: FireKind::V2, ..
+                } => MethodMetadata::FireV2,
+                Method::Newton {
+                    kind: NewtonKind::Rfo,
+                    ..
+                } => MethodMetadata::NewtonRfo,
+                ref method => {
+                    return Err(PesDbError::InvalidRecord(format!(
+                        "a frame has no name for {method:?}"
+                    )));
+                }
+            },
+            steps: control.maxiter,
+            gradient_tolerance_bits: control.gtol.to_bits(),
+            stop_norm: name_of(&NORMS, &control.stop_norm)?,
+            opening_step_bits: control.istep.to_bits(),
+            largest_move_bits: control.maxmove.map(f64::to_bits),
+            wolfe: match solver.path.linesearch {
+                LineSearch::Wolfe {
+                    c1, c2, maxiter, ..
+                } => Some(WolfeMetadata {
+                    armijo_bits: c1.to_bits(),
+                    curvature_bits: c2.to_bits(),
+                    evaluations: maxiter,
+                }),
+                _ => None,
+            },
+        })
+    }
+
+    fn identity(&self) -> Result<SolverIdentity, PesDbError> {
+        let method = match self.method {
+            MethodMetadata::Lbfgs { memory } => Method::lbfgs_with_memory(memory),
+            MethodMetadata::FireV2 => Method::fire(FireKind::V2),
+            MethodMetadata::NewtonRfo => Method::newton(NewtonKind::Rfo),
+        };
+        let mut control = Control::default()
+            .with_maxiter(self.steps)
+            .with_gtol(f64::from_bits(self.gradient_tolerance_bits))
+            .with_stop_norm(named(&NORMS, &self.stop_norm)?)
+            .with_istep(f64::from_bits(self.opening_step_bits));
+        control.maxmove = self.largest_move_bits.map(f64::from_bits);
+        let mut path = PathSettings::from_control(control);
+        if let Some(wolfe) = &self.wolfe {
+            path.linesearch = LineSearch::wolfe(
+                f64::from_bits(wolfe.armijo_bits),
+                f64::from_bits(wolfe.curvature_bits),
+                wolfe.evaluations,
+            );
+        }
+        Ok(SolverIdentity::new(method, path))
+    }
 }
 
 fn frame_for_minimum(
@@ -526,14 +729,12 @@ fn frame_for_minimum(
 ) -> Result<ConFrame, PesDbError> {
     frame_for_record(
         snapshot_id,
-        &minimum.coordinates,
+        &minimum.stationary,
         &minimum.context,
         &minimum.descriptor,
-        minimum.energy,
         RecordMetadata::Minimum {
             id: minimum.id,
-            energy_bits: minimum.energy.to_bits(),
-            max_gradient_bits: minimum.max_gradient.to_bits(),
+            point: PointMetadata::of(&minimum.stationary)?,
         },
         provenance,
     )
@@ -541,30 +742,21 @@ fn frame_for_minimum(
 
 fn frame_for_saddle(
     snapshot_id: u64,
-    saddle: &SaddleConnection,
+    connection: &SaddleConnection,
     provenance: &PesProvenance,
 ) -> Result<ConFrame, PesDbError> {
     frame_for_record(
         snapshot_id,
-        &saddle.saddle_coordinates,
-        &saddle.context,
-        &saddle.descriptor,
-        saddle.saddle_energy,
+        &connection.saddle,
+        &connection.context,
+        &connection.descriptor,
         RecordMetadata::Saddle {
-            id: saddle.id,
-            origin: saddle.origin,
-            endpoints: saddle.endpoints,
-            energy_bits: saddle.saddle_energy.to_bits(),
-            curvature_bits: saddle.curvature.to_bits(),
-            lowest_mode_bits: saddle
-                .lowest_mode
-                .iter()
-                .map(|value| value.to_bits())
-                .collect(),
-            negative_modes: saddle.negative_modes,
-            max_gradient_bits: saddle.saddle_max_gradient.to_bits(),
-            ride_method: saddle.ride_method.name().into(),
-            irc_at_minimum: saddle.irc_at_minimum,
+            id: connection.id,
+            origin: connection.origin,
+            endpoints: connection.endpoints,
+            point: PointMetadata::of(&connection.saddle)?,
+            ride_method: name_of(&RIDES, &connection.ride_method)?,
+            irc_at_minimum: connection.irc_at_minimum,
         },
         provenance,
     )
@@ -572,24 +764,19 @@ fn frame_for_saddle(
 
 fn frame_for_record(
     snapshot_id: u64,
-    coordinates: &Array1<f64>,
+    stationary: &StationaryPoint,
     context: &StructureContext,
     descriptor: &DescriptorVector,
-    energy: f64,
     record: RecordMetadata,
     provenance: &PesProvenance,
 ) -> Result<ConFrame, PesDbError> {
+    let coordinates = &stationary.point;
     validate_context(context, coordinates.len())?;
-    if !energy.is_finite() {
-        return Err(PesDbError::InvalidRecord(
-            "stationary energy is nonfinite".into(),
-        ));
-    }
     let envelope = Envelope {
         schema: STORE_SCHEMA.into(),
         version: STORE_VERSION,
         snapshot_id,
-        coordinate_bits: coordinates.iter().map(|value| value.to_bits()).collect(),
+        coordinate_bits: to_bits(coordinates),
         context: ContextMetadata::from_context(context),
         descriptor: DescriptorMetadata::from_descriptor(descriptor),
         provenance: provenance.clone(),
@@ -623,7 +810,7 @@ fn frame_for_record(
     let mut builder = ConFrameBuilder::new(cell, angles);
     builder.prebox_header("Anneal exact PES network");
     builder.metadata(metadata);
-    builder.set_energy(energy * units.energy_to_ev);
+    builder.set_energy(stationary.value * units.energy_to_ev);
     for atom in 0..atoms {
         let symbol = atomic_number_to_symbol(u64::from(species[atom]));
         builder.add_atom(
@@ -641,18 +828,27 @@ fn frame_for_record(
         .map_err(|error| PesDbError::Frame(error.to_string()))
 }
 
+/// What every version of the store writes into a frame.
+#[derive(Debug, Deserialize)]
+struct Layout {
+    schema: String,
+    version: u32,
+}
+
 fn decode_envelope(frame: &ConFrame, snapshot_id: u64) -> Result<Envelope, PesDbError> {
     let value = frame
         .header
         .metadata
         .get(METADATA_KEY)
         .ok_or_else(|| PesDbError::InvalidRecord("frame lacks anneal_pes metadata".into()))?;
-    let envelope: Envelope = serde_json::from_value(value.clone())?;
-    if envelope.schema != STORE_SCHEMA || envelope.version != STORE_VERSION {
-        return Err(PesDbError::InvalidRecord(
-            "unsupported PES snapshot schema".into(),
-        ));
+    let layout = Layout::deserialize(value)?;
+    if layout.schema != STORE_SCHEMA || layout.version != STORE_VERSION {
+        return Err(PesDbError::InvalidRecord(format!(
+            "unsupported PES snapshot schema {:?} version {}, expected version {STORE_VERSION}",
+            layout.schema, layout.version
+        )));
     }
+    let envelope = Envelope::deserialize(value)?;
     if envelope.snapshot_id != snapshot_id {
         return Err(PesDbError::InvalidRecord(
             "frame snapshot id disagrees with its trajectory".into(),
@@ -667,45 +863,13 @@ fn decode_coordinates(frame: &ConFrame, envelope: &Envelope) -> Result<Array1<f6
             "native coordinate payload has the wrong dimension".into(),
         ));
     }
-    let coordinates = envelope
-        .coordinate_bits
-        .iter()
-        .map(|bits| f64::from_bits(*bits))
-        .collect::<Vec<_>>();
+    let coordinates = from_bits(&envelope.coordinate_bits);
     if coordinates.iter().any(|value| !value.is_finite()) {
         return Err(PesDbError::InvalidRecord(
             "native coordinate payload is nonfinite".into(),
         ));
     }
-    Ok(Array1::from_vec(coordinates))
-}
-
-fn decode_finite_bits(
-    bits: &[u64],
-    expected_len: usize,
-    field: &str,
-) -> Result<Array1<f64>, PesDbError> {
-    if bits.len() != expected_len {
-        return Err(PesDbError::InvalidRecord(format!(
-            "{field} has the wrong dimension"
-        )));
-    }
-    let values = bits
-        .iter()
-        .map(|bits| f64::from_bits(*bits))
-        .collect::<Vec<_>>();
-    if values.iter().any(|value| !value.is_finite()) {
-        return Err(PesDbError::InvalidRecord(format!("{field} is nonfinite")));
-    }
-    Ok(Array1::from_vec(values))
-}
-
-fn decode_finite_scalar(bits: u64, field: &str) -> Result<f64, PesDbError> {
-    let value = f64::from_bits(bits);
-    if !value.is_finite() {
-        return Err(PesDbError::InvalidRecord(format!("{field} is nonfinite")));
-    }
-    Ok(value)
+    Ok(coordinates)
 }
 
 fn validate_physical_frame(
@@ -782,16 +946,21 @@ fn validate_network(network: &PesNetwork) -> Result<(), PesDbError> {
                 "minimum ids are not contiguous".into(),
             ));
         }
-        validate_context(&minimum.context, minimum.coordinates.len())?;
+        if negative_modes(&minimum.stationary).is_some_and(|count| count > 0) {
+            return Err(PesDbError::InvalidRecord(
+                "stored minimum has a negative curvature".into(),
+            ));
+        }
+        validate_context(&minimum.context, minimum.stationary.point.len())?;
     }
-    for (id, saddle) in network.saddles().iter().enumerate() {
-        if saddle.id != id {
+    for (id, connection) in network.saddles().iter().enumerate() {
+        if connection.id != id {
             return Err(PesDbError::InvalidRecord(
                 "saddle ids are not contiguous".into(),
             ));
         }
-        if saddle.origin >= network.minimum_count()
-            || saddle
+        if connection.origin >= network.minimum_count()
+            || connection
                 .endpoints
                 .iter()
                 .any(|endpoint| *endpoint >= network.minimum_count())
@@ -800,20 +969,19 @@ fn validate_network(network: &PesNetwork) -> Result<(), PesDbError> {
                 "saddle references a missing minimum".into(),
             ));
         }
-        if saddle.negative_modes != 1 {
+        if negative_modes(&connection.saddle) != Some(1) {
             return Err(PesDbError::InvalidRecord(
                 "stored saddle is not certified index one".into(),
             ));
         }
-        if saddle.lowest_mode.len() != saddle.saddle_coordinates.len()
-            || saddle.lowest_mode.iter().any(|value| !value.is_finite())
-            || saddle.lowest_mode.dot(&saddle.lowest_mode) <= f64::EPSILON
+        if lowest_eigenpair(&connection.saddle)
+            .is_none_or(|(_, mode)| mode.dot(mode) <= f64::EPSILON)
         {
             return Err(PesDbError::InvalidRecord(
                 "stored saddle has an invalid lowest mode".into(),
             ));
         }
-        validate_context(&saddle.context, saddle.saddle_coordinates.len())?;
+        validate_context(&connection.context, connection.saddle.point.len())?;
     }
     Ok(())
 }
@@ -908,27 +1076,104 @@ fn block_kind_name(kind: DescriptorBlockKind) -> &'static str {
     }
 }
 
-impl RideMethod {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Dimer => "dimer",
-            Self::Lanczos => "lanczos",
+#[cfg(test)]
+mod tests {
+    use rgmin::GradNorm;
+
+    use super::*;
+    use crate::descriptor_space::universal_descriptor_space;
+    use crate::methods::warm_lbfgs::{lbfgs_identity, wolfe_lbfgs};
+
+    fn quench() -> SolverIdentity {
+        lbfgs_identity(&wolfe_lbfgs(1e-8, GradNorm::Infinity), 300)
+    }
+
+    /// Two atoms at rest. No value here has a short decimal form.
+    fn point(stop: StopReason, solver: SolverIdentity) -> StationaryPoint {
+        StationaryPoint::new(
+            -1.0 / 3.0,
+            Array1::from(vec![0.0, 0.0, 0.0, 10.0 / 9.0, 0.0, 0.0]),
+            Array1::from_elem(6, 1e-9 / 3.0),
+            stop,
+            41,
+            solver,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_frame_gives_back_every_way_a_run_settles() {
+        for (_, stop) in STOPS {
+            let minimum = point(stop, quench());
+            let spectrum = minimum
+                .clone()
+                .with_lowest(0.1 / 3.0, Array1::from_elem(6, 6.0_f64.sqrt().recip()))
+                .and_then(|point| point.with_negative_count(0, 1e-4 / 3.0))
+                .unwrap();
+            for original in [minimum, spectrum] {
+                let text = serde_json::to_string(&PointMetadata::of(&original).unwrap()).unwrap();
+                let stored: PointMetadata = serde_json::from_str(&text).unwrap();
+                assert_eq!(stored.stationary(original.point.clone()).unwrap(), original);
+            }
         }
     }
-}
 
-trait ParseRideMethod {
-    fn parse_ride_method(&self) -> Result<RideMethod, PesDbError>;
-}
-
-impl ParseRideMethod for str {
-    fn parse_ride_method(&self) -> Result<RideMethod, PesDbError> {
-        match self {
-            "dimer" => Ok(RideMethod::Dimer),
-            "lanczos" => Ok(RideMethod::Lanczos),
-            _ => Err(PesDbError::InvalidRecord(format!(
-                "unknown ride method {self:?}"
-            ))),
+    #[test]
+    fn a_point_that_a_frame_cannot_give_back_is_not_written() {
+        let settled = StopReason::Converged;
+        let method = SolverIdentity::new(Method::fire(FireKind::V1), quench().path);
+        let mut setting = quench();
+        setting.path.control.ftol_rel = Some(1e-9);
+        let mut format = point(settled, quench());
+        format.format += 1;
+        for (refused, reason) in [
+            (point(StopReason::MaxIter, quench()), "no name for MaxIter"),
+            (point(settled, method), "no name for Fire"),
+            (point(settled, setting), "cannot hold every setting"),
+            (format, "format 2 is not 1"),
+        ] {
+            let error = PointMetadata::of(&refused).unwrap_err().to_string();
+            assert!(error.contains(reason), "{error}");
         }
+    }
+
+    /// Version 3 kept the energy of a minimum and the largest component of
+    /// its gradient. The gradient, its charge and its solver are not in the
+    /// file, so no record can come from it.
+    #[test]
+    fn a_frame_of_an_older_layout_is_refused_by_its_version() {
+        let geometry = DescriptorGeometry::finite(1.0).unwrap();
+        let stationary = point(StopReason::Converged, quench());
+        let minimum = MinimumRecord {
+            id: 0,
+            descriptor: universal_descriptor_space(geometry)
+                .describe(stationary.point.view(), None)
+                .unwrap(),
+            context: StructureContext::new(None, Some(geometry), None),
+            stationary,
+        };
+        let provenance = PesProvenance {
+            campaign: "layouts".into(),
+            replica: 0,
+            event_sequence: 0,
+            potential: serde_json::Value::Null,
+            exploration: serde_json::Value::Null,
+            software: BTreeMap::new(),
+            units: PesUnits::new(1.0, 1.0, 1.0, "angstrom", "eV", "amu").unwrap(),
+        };
+        let mut frame = frame_for_minimum(5, &minimum, &provenance).unwrap();
+        assert_eq!(decode_envelope(&frame, 5).unwrap().version, STORE_VERSION);
+
+        let mut metadata = frame.header.metadata.remove(METADATA_KEY).unwrap();
+        metadata["version"] = serde_json::json!(3);
+        metadata["record"] = serde_json::json!({
+            "kind": "minimum",
+            "id": 0,
+            "energy_bits": (-1.0_f64 / 3.0).to_bits(),
+            "max_gradient_bits": (1e-9_f64 / 3.0).to_bits(),
+        });
+        frame.header.metadata.insert(METADATA_KEY.into(), metadata);
+        let error = decode_envelope(&frame, 5).unwrap_err().to_string();
+        assert!(error.contains("version 3, expected version 4"), "{error}");
     }
 }

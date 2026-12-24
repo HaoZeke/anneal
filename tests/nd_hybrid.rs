@@ -8,6 +8,8 @@ use anneal_core::nd_hybrid::{
 };
 #[cfg(feature = "rgsaddle")]
 use anneal_core::nd_hybrid::{NdEscapeKernel, explore_nd_hybrid};
+#[cfg(feature = "rgsaddle")]
+use anneal_core::pes_exploration::negative_modes;
 use anneal_core::pes_exploration::{
     ExactStructureWitness, PesExplorationConfig, PesSurface, RideMethod,
 };
@@ -208,17 +210,20 @@ fn hybrid_nd_search_shares_escaped_minima_with_budgeted_ridge_rides() {
     }
 
     for minimum in report.network.minima() {
-        assert!(minimum.max_gradient < 2e-8);
+        assert!(minimum.stationary.gradient_largest_component < 2e-8);
         assert!(
             minimum
-                .coordinates
+                .stationary
+                .point
                 .iter()
                 .all(|coordinate| (coordinate.abs() - 1.0).abs() < 1e-6)
         );
     }
     for saddle in report.network.saddles() {
-        assert_eq!(saddle.negative_modes, 1);
-        assert!(saddle.saddle_max_gradient < config.exploration.saddle_force_tolerance);
+        assert_eq!(negative_modes(&saddle.saddle), Some(1));
+        assert!(
+            saddle.saddle.gradient_largest_component < config.exploration.saddle_force_tolerance
+        );
         assert!(
             saddle
                 .endpoints

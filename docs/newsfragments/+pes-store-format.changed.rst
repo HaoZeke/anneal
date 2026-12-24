@@ -1,0 +1,1 @@
+**Breaking:** ``PesNetworkDatabase`` writes version 4 of its frames, which keeps the whole record of each minimum and saddle: the gradient, the stop, the charge and the solver as well. A snapshot of an older version has none of these and is refused with its version number.

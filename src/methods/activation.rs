@@ -52,7 +52,8 @@
 use crate::curvature::{curvature_features, project_rigid_with, rigid_basis, soft_subspace};
 use crate::descriptor_space::{DescriptorGeometry, universal_descriptor_space};
 use crate::pes_exploration::{
-    PesExplorationConfig, PesNetwork, PesSurface, RideMethod, discover_cartesian_mode_connection,
+    PesExplorationConfig, PesNetwork, PesSurface, RideMethod, SaddleConnection,
+    discover_cartesian_mode_connection, lowest_eigenpair, negative_modes,
 };
 use ndarray::{Array1, ArrayView1};
 use rand::{Rng, SeedableRng};
@@ -1748,26 +1749,27 @@ where
     };
     let mut saddle_pose: Option<(f64, Array1<f64>, Array1<f64>)> = None;
     let pushes = match connection {
-        Ok(connection) => {
-            saddle_pose = Some((
-                connection.saddle_energy,
-                connection.saddle_coordinates.clone(),
-                connection.lowest_mode.clone(),
-            ));
+        Ok(SaddleConnection { saddle, .. }) => {
+            let (Some((curvature, mode)), Some(index)) =
+                (lowest_eigenpair(&saddle), negative_modes(&saddle))
+            else {
+                return (None, found);
+            };
+            saddle_pose = Some((saddle.value, saddle.point.clone(), mode.clone()));
             println!(
-                "{{\"kind\":\"dimer\",\"hop\":{hop},\"saddle\":{:.6},\"curvature\":{:.6},\"index\":{}}}",
-                connection.saddle_energy, connection.curvature, connection.negative_modes
+                "{{\"kind\":\"dimer\",\"hop\":{hop},\"saddle\":{:.6},\"curvature\":{curvature:.6},\"index\":{index}}}",
+                saddle.value
             );
             let _ = std::io::stdout().flush();
             let mut shots = Vec::new();
             for minimum in network.minima() {
-                shots.push(minimum.coordinates.clone());
+                shots.push(minimum.stationary.point.clone());
             }
             let rms = contact * (n_atoms as f64).sqrt();
             for length in [contact, rms] {
                 for sign in [1.0_f64, -1.0] {
-                    let mut far = connection.saddle_coordinates.clone();
-                    for (value, component) in far.iter_mut().zip(connection.lowest_mode.iter()) {
+                    let mut far = saddle.point.clone();
+                    for (value, component) in far.iter_mut().zip(mode.iter()) {
                         *value += sign * length * *component;
                     }
                     shots.push(far);
@@ -1896,30 +1898,29 @@ fn ride_lowest_mode<E, Q>(
                     &witness,
                 );
                 match connection {
-                    Ok(connection) => {
+                    Ok(SaddleConnection { saddle, .. }) => {
+                        let (Some((curvature, mode)), Some(index)) =
+                            (lowest_eigenpair(&saddle), negative_modes(&saddle))
+                        else {
+                            continue;
+                        };
                         println!(
-                            "{{\"kind\":\"dimer\",\"saddle\":{:.6},\"curvature\":{:.6},\"index\":{}}}",
-                            connection.saddle_energy,
-                            connection.curvature,
-                            connection.negative_modes
+                            "{{\"kind\":\"dimer\",\"saddle\":{:.6},\"curvature\":{curvature:.6},\"index\":{index}}}",
+                            saddle.value
                         );
                         let _ = std::io::stdout().flush();
                         for minimum in network.minima() {
+                            let energy = minimum.stationary.value;
                             println!(
-                                "{{\"kind\":\"exit_candidate\",\"energy\":{:.6},\"hop\":0,\"role\":\"quench\"}}",
-                                minimum.energy
+                                "{{\"kind\":\"exit_candidate\",\"energy\":{energy:.6},\"hop\":0,\"role\":\"quench\"}}"
                             );
                             let _ = std::io::stdout().flush();
-                            if minimum.energy < *best_energy {
-                                *best_energy = minimum.energy;
-                                *best = minimum.coordinates.clone();
+                            if energy < *best_energy {
+                                *best_energy = energy;
+                                *best = minimum.stationary.point.clone();
                             }
                         }
-                        saddles.push((
-                            connection.saddle_coordinates,
-                            connection.lowest_mode,
-                            connection.curvature,
-                        ));
+                        saddles.push((saddle.point.clone(), mode.clone(), curvature));
                     }
                     Err(error) => {
                         let message = error.to_string().replace('"', "'");

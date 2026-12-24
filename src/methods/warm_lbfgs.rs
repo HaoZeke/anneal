@@ -59,12 +59,29 @@
 //! surface, so every relaxation of this crate starts from `wolfe_lbfgs`.
 
 use ndarray::{Array1, ArrayView1};
-use rgmin::{GradNorm, Lbfgs};
+use rgmin::{Control, GradNorm, Lbfgs, LineSearch, Method, PathSettings, SolverIdentity, StopNorm};
 
 /// A cold [`Lbfgs`] with the strong Wolfe search, which stops once `norm` of
 /// the gradient is below `gtol`.
 pub(crate) fn wolfe_lbfgs(gtol: f64, norm: GradNorm) -> Lbfgs {
     Lbfgs::builder().tolerance(gtol).norm(norm).wolfe().build()
+}
+
+/// The method and the settings of a run of `solver` over at most `steps`
+/// steps, in the form a record of the point it finds stores them.
+pub(crate) fn lbfgs_identity(solver: &Lbfgs, steps: usize) -> SolverIdentity {
+    let control = Control::default()
+        .with_maxiter(steps)
+        .with_gtol(solver.gtol)
+        .with_stop_norm(match solver.norm {
+            GradNorm::Euclidean => StopNorm::Two,
+            GradNorm::Infinity => StopNorm::Inf,
+        });
+    let search = LineSearch::wolfe(solver.armijo, solver.curvature, solver.max_line_evals);
+    SolverIdentity::new(
+        Method::lbfgs_with_memory(solver.max_pairs),
+        PathSettings::from_control(control).with_linesearch(search),
+    )
 }
 
 /// `fg`, with each non-finite value or gradient counted in `refused`.
@@ -234,6 +251,35 @@ impl WarmLbfgs {
 mod tests {
     use super::*;
     use ndarray::Array1;
+
+    /// Two runs that take different paths have different identities.
+    #[test]
+    fn the_identity_changes_with_every_setting_of_the_solver() {
+        let solver = wolfe_lbfgs(1e-6, GradNorm::Infinity);
+        let identity = lbfgs_identity(&solver, 40);
+        assert_eq!(identity.path.control.stop_norm, StopNorm::Inf);
+        assert_eq!(identity.path.control.gtol, 1e-6);
+        assert_eq!(identity.path.control.maxiter, 40);
+        let mut others = vec![
+            lbfgs_identity(&solver, 41),
+            lbfgs_identity(&wolfe_lbfgs(1e-7, GradNorm::Infinity), 40),
+            lbfgs_identity(&wolfe_lbfgs(1e-6, GradNorm::Euclidean), 40),
+        ];
+        let changes: [fn(&mut Lbfgs); 4] = [
+            |solver| solver.max_pairs += 1,
+            |solver| solver.armijo *= 2.0,
+            |solver| solver.curvature *= 0.5,
+            |solver| solver.max_line_evals += 1,
+        ];
+        for change in changes {
+            let mut changed = wolfe_lbfgs(1e-6, GradNorm::Infinity);
+            change(&mut changed);
+            others.push(lbfgs_identity(&changed, 40));
+        }
+        for other in others {
+            assert_ne!(other, identity);
+        }
+    }
 
     /// The watched form has to agree with the plain one when the hook never
     /// stops it, or every measurement taken through one does not describe the

@@ -4,13 +4,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use anneal_core::descriptor_space::{DescriptorGeometry, universal_descriptor_space};
 use anneal_core::pes_exploration::{
-    ExactStructureWitness, PesNetwork, PesSurface, StructureContext, quench_minimum_with_norm,
+    ExactStructureWitness, PesNetwork, PesSurface, SolverIdentity, StationaryPoint, StopReason,
+    StructureContext, quench_minimum_with_norm,
 };
 #[cfg(feature = "rgsaddle")]
 use anneal_core::pes_exploration::{
     PesExplorationConfig, RideMethod, discover_cartesian_mode_connection,
-    discover_cartesian_mode_connection_with_budget, discover_mode_connection, stationary_index,
-    stationary_index_cartesian,
+    discover_cartesian_mode_connection_with_budget, discover_mode_connection, lowest_eigenpair,
+    negative_modes, stationary_index, stationary_index_cartesian,
 };
 #[cfg(feature = "rgsaddle")]
 use ndarray::array;
@@ -255,21 +256,20 @@ fn rgmin_rgsaddle_connection_finds_both_double_well_minima() {
     assert_eq!(network.minimum_count(), 2);
     assert_eq!(network.saddle_count(), 1);
     assert_ne!(connection.endpoints[0], connection.endpoints[1]);
-    assert_eq!(connection.negative_modes, 1);
-    assert!(connection.curvature < 0.0);
-    assert!(connection.saddle_energy > 0.9);
-    let (_, saddle_gradient) = DoubleWell
-        .evaluate(connection.saddle_coordinates.view())
-        .unwrap();
+    assert_eq!(negative_modes(&connection.saddle), Some(1));
+    assert!(lowest_eigenpair(&connection.saddle).unwrap().0 < 0.0);
+    assert!(connection.saddle.value > 0.9);
+    let (_, saddle_gradient) = DoubleWell.evaluate(connection.saddle.point.view()).unwrap();
     let receiving_force = saddle_gradient
         .iter()
         .map(|value| value.abs())
         .fold(0.0, f64::max);
-    assert!((connection.saddle_max_gradient - receiving_force).abs() < 1e-12);
+    assert!((connection.saddle.gradient_largest_component - receiving_force).abs() < 1e-12);
     for minimum in network.minima() {
-        assert!(minimum.energy < 1e-10);
-        assert!((minimum.coordinates[0].abs() - 1.0).abs() < 1e-5);
-        assert!(minimum.max_gradient < config.quench_gradient_tolerance);
+        let minimum = &minimum.stationary;
+        assert!(minimum.value < 1e-10);
+        assert!((minimum.point[0].abs() - 1.0).abs() < 1e-5);
+        assert!(minimum.gradient_largest_component < config.quench_gradient_tolerance);
     }
 }
 
@@ -310,9 +310,9 @@ fn prfo_handoff_preserves_a_nonleading_unstable_mode() {
     )
     .unwrap();
 
-    assert_eq!(connection.negative_modes, 1);
-    assert!(connection.saddle_coordinates[5].abs() < 1e-6);
-    assert!(connection.saddle_max_gradient <= config.saddle_force_tolerance);
+    assert_eq!(negative_modes(&connection.saddle), Some(1));
+    assert!(connection.saddle.point[5].abs() < 1e-6);
+    assert!(connection.saddle.gradient_largest_component <= config.saddle_force_tolerance);
     assert_eq!(network.minimum_count(), 2);
 }
 
@@ -322,9 +322,10 @@ fn quench_certification_accepts_a_measured_force_floor_inside_the_norm_gate() {
         quench_minimum_with_norm(&NumericalForceFloor, Array1::zeros(3).view(), 4, 1e-6, 1e-5)
             .unwrap();
 
-    assert!(minimum.max_gradient > 1e-6);
+    assert!(minimum.gradient_largest_component > 1e-6);
     assert_eq!(minimum.gradient, Array1::from_elem(3, 2e-6));
-    assert!(minimum.gradient.dot(&minimum.gradient).sqrt() < 1e-5);
+    assert!(minimum.gradient_euclidean < 1e-5);
+    assert_eq!(minimum.stop, StopReason::NoiseFloor);
 }
 
 #[cfg(feature = "rgsaddle")]
@@ -362,8 +363,8 @@ fn prfo_refinement_uses_the_receivers_componentwise_force_gate() {
     )
     .unwrap();
 
-    assert_eq!(connection.negative_modes, 1);
-    assert!(connection.saddle_max_gradient <= config.saddle_force_tolerance);
+    assert_eq!(negative_modes(&connection.saddle), Some(1));
+    assert!(connection.saddle.gradient_largest_component <= config.saddle_force_tolerance);
 }
 
 #[cfg(feature = "rgsaddle")]
@@ -403,7 +404,7 @@ fn constrained_atomistic_connection_certifies_only_free_modes() {
     )
     .unwrap();
 
-    assert_eq!(connection.negative_modes, 1);
+    assert_eq!(negative_modes(&connection.saddle), Some(1));
     assert_eq!(network.minimum_count(), 2);
     assert_eq!(network.saddle_count(), 1);
 }
@@ -493,7 +494,7 @@ fn budgeted_atomistic_ride_preserves_free_mode_index_certification() {
     assert_eq!(attempt.charged_evaluations, surface.calls());
     assert!(attempt.charged_evaluations <= 10_000);
     let connection = attempt.connection.unwrap();
-    assert_eq!(connection.negative_modes, 1);
+    assert_eq!(negative_modes(&connection.saddle), Some(1));
     assert_eq!(network.minimum_count(), 2);
     assert_eq!(network.saddle_count(), 1);
 }
@@ -552,6 +553,15 @@ fn cartesian_index_excludes_frozen_surface_coordinates() {
     assert!(report.eigenvalues[0] < -3.9);
 }
 
+/// A minimum with the given value and gradient at `point`.
+fn converged(value: f64, point: Array1<f64>, gradient: Array1<f64>) -> StationaryPoint {
+    let solver = SolverIdentity::new(
+        rgmin::Method::lbfgs(),
+        rgmin::PathSettings::from_control(rgmin::Control::default()),
+    );
+    StationaryPoint::new(value, point, gradient, StopReason::Converged, 1, solver).unwrap()
+}
+
 #[test]
 fn descriptor_distance_orders_checks_but_exact_witness_decides_identity() {
     let descriptor_space = universal_descriptor_space(DescriptorGeometry::finite(1.0).unwrap());
@@ -559,9 +569,11 @@ fn descriptor_distance_orders_checks_but_exact_witness_decides_identity() {
     let witness = CartesianWitness { tolerance: 1e-6 };
     let first = network
         .admit_minimum(
-            -1.0,
-            Array1::from_vec(vec![0.0, 0.0, 0.0]),
-            0.0,
+            converged(
+                -1.0,
+                Array1::from_vec(vec![0.0, 0.0, 0.0]),
+                Array1::zeros(3),
+            ),
             descriptor_space
                 .describe(Array1::from_vec(vec![0.0, 0.0, 0.0]).view(), Some(&[1]))
                 .unwrap(),
@@ -570,9 +582,11 @@ fn descriptor_distance_orders_checks_but_exact_witness_decides_identity() {
         .unwrap();
     let distinct = network
         .admit_minimum(
-            -1.0,
-            Array1::from_vec(vec![1e-4, 0.0, 0.0]),
-            0.0,
+            converged(
+                -1.0,
+                Array1::from_vec(vec![1e-4, 0.0, 0.0]),
+                Array1::zeros(3),
+            ),
             descriptor_space
                 .describe(Array1::from_vec(vec![1e-4, 0.0, 0.0]).view(), Some(&[1]))
                 .unwrap(),
@@ -581,9 +595,11 @@ fn descriptor_distance_orders_checks_but_exact_witness_decides_identity() {
         .unwrap();
     let duplicate = network
         .admit_minimum(
-            -1.0,
-            Array1::from_vec(vec![0.0, 0.0, 0.0]),
-            0.0,
+            converged(
+                -1.0,
+                Array1::from_vec(vec![0.0, 0.0, 0.0]),
+                Array1::zeros(3),
+            ),
             descriptor_space
                 .describe(Array1::from_vec(vec![0.0, 0.0, 0.0]).view(), Some(&[1]))
                 .unwrap(),
@@ -625,9 +641,7 @@ fn exact_admission_preserves_species_and_identity_domain() {
 
     let first = network
         .admit_minimum_with_context(
-            -1.0,
-            coordinates.clone(),
-            0.0,
+            converged(-1.0, coordinates.clone(), Array1::zeros(6)),
             descriptor_space
                 .describe(coordinates.view(), carbon_oxygen.species())
                 .unwrap(),
@@ -637,9 +651,7 @@ fn exact_admission_preserves_species_and_identity_domain() {
         .unwrap();
     let swapped = network
         .admit_minimum_with_context(
-            -1.0,
-            coordinates.clone(),
-            0.0,
+            converged(-1.0, coordinates.clone(), Array1::zeros(6)),
             descriptor_space
                 .describe(coordinates.view(), oxygen_carbon.species())
                 .unwrap(),
@@ -649,9 +661,7 @@ fn exact_admission_preserves_species_and_identity_domain() {
         .unwrap();
     let different_system = network
         .admit_minimum_with_context(
-            -1.0,
-            coordinates.clone(),
-            0.0,
+            converged(-1.0, coordinates.clone(), Array1::zeros(6)),
             descriptor_space
                 .describe(coordinates.view(), other_domain.species())
                 .unwrap(),
@@ -661,9 +671,7 @@ fn exact_admission_preserves_species_and_identity_domain() {
         .unwrap();
     let duplicate = network
         .admit_minimum_with_context(
-            -1.0,
-            coordinates.clone(),
-            0.0,
+            converged(-1.0, coordinates.clone(), Array1::zeros(6)),
             descriptor_space
                 .describe(coordinates.view(), carbon_oxygen.species())
                 .unwrap(),

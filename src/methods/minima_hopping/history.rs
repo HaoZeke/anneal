@@ -3,12 +3,13 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
-use ndarray::ArrayView1;
+use ndarray::{Array1, ArrayView1};
 
 use crate::descriptor_space::{DescriptorError, DescriptorSpace, DescriptorVector};
+use crate::exact_identity::{self, Minimum, Structure};
 use crate::methods::cluster_hopping::QuenchBoundary;
 use crate::pes_exploration::{
-    ExactStructureRelation, ExactStructureWitness, MinimumAdmission, PesNetwork, StructureContext,
+    ExactStructureRelation, ExactStructureWitness, MinimumAdmission, StructureContext,
     StructureView,
 };
 
@@ -41,14 +42,41 @@ pub enum MinimumHistoryError {
     UnknownMinimum(usize),
 }
 
+/// A minimum of the history: the lowest representative that was observed.
+struct KnownMinimum {
+    energy: f64,
+    coordinates: Array1<f64>,
+    context: StructureContext,
+    descriptor: DescriptorVector,
+}
+
+impl Structure for KnownMinimum {
+    fn distance(&self, other: &Self) -> Result<f64, DescriptorError> {
+        self.descriptor.distance(&other.descriptor)
+    }
+
+    fn is_same<W: ExactStructureWitness + ?Sized>(&self, other: &Self, witness: &W) -> bool {
+        witness.equivalent_structures(
+            self.context.view(self.coordinates.view()),
+            other.context.view(other.coordinates.view()),
+        )
+    }
+}
+
+impl Minimum for KnownMinimum {
+    fn energy(&self) -> f64 {
+        self.energy
+    }
+}
+
 /// Shared search memory without state adoption or an acceptance policy.
 ///
 /// A private instance gives the isolated-chain comparison; serializing access
 /// to one instance shares the same identity and visit rules across replicas.
-/// Descriptors order the exact witness checks in [`PesNetwork`]. Descriptor
-/// distance and packing-family membership never decide minimum identity.
+/// Descriptors order the exact witness checks. Descriptor distance and
+/// packing-family membership never decide minimum identity.
 pub struct MinimumHistory {
-    network: PesNetwork,
+    minima: Vec<KnownMinimum>,
     visits: Vec<u64>,
     accepted_visits: Vec<u64>,
     completed: Vec<bool>,
@@ -63,7 +91,7 @@ impl MinimumHistory {
             return Err(MinimumHistoryError::InvalidTolerance);
         }
         Ok(Self {
-            network: PesNetwork::new(),
+            minima: Vec::new(),
             visits: Vec::new(),
             accepted_visits: Vec::new(),
             completed: Vec::new(),
@@ -74,7 +102,7 @@ impl MinimumHistory {
 
     /// Number of exact minimum identities in the shared history.
     pub fn minimum_count(&self) -> usize {
-        self.network.minimum_count()
+        self.minima.len()
     }
 
     /// Number of validated observations, including replica initializations.
@@ -143,14 +171,14 @@ impl MinimumHistory {
             .total_visits
             .checked_add(1)
             .ok_or(MinimumHistoryError::CounterOverflow)?;
-        let minimum = self.network.admit_minimum_with_context(
-            quench.energy(),
-            quench.state().to_owned(),
-            max_gradient,
-            descriptor,
+        let observed = KnownMinimum {
+            energy: quench.energy(),
+            coordinates: quench.state().to_owned(),
             context,
-            witness,
-        )?;
+            descriptor,
+        };
+        let (id, place) = exact_identity::admit(&mut self.minima, observed, witness)?;
+        let minimum = MinimumAdmission::new(id, place);
         if minimum.is_new {
             self.visits.push(0);
             self.accepted_visits.push(0);

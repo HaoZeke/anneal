@@ -45,14 +45,14 @@ fn generic_source_escape_returns_the_certifying_gradient_and_exact_charge() {
     };
 
     let outcome = quench_source_escape(&surface, array![4.0, 3.0, -1.0].view(), &config);
-    let SourceEscapeOutcome::Converged(record) = outcome else {
+    let SourceEscapeOutcome::Converged(minimum) = outcome else {
         panic!("quadratic escape did not converge: {outcome:?}")
     };
 
-    assert_eq!(record.charged_evaluations, surface.calls());
-    assert!(record.charged_evaluations > 0);
-    assert!(record.minimum.gradient.dot(&record.minimum.gradient).sqrt() < 1e-8);
-    let coordinate_error = &record.minimum.coordinates - &array![1.0, -2.0, 0.5];
+    assert_eq!(minimum.evals as u64, surface.calls());
+    assert!(minimum.evals > 0);
+    assert!(minimum.gradient_euclidean < 1e-8);
+    let coordinate_error = &minimum.point - &array![1.0, -2.0, 0.5];
     assert!(coordinate_error.dot(&coordinate_error) < 1e-12);
 }
 

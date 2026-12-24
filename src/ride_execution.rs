@@ -74,6 +74,8 @@ fn classify_failure(error: PesExplorationError, budget_exhausted: bool) -> RideF
         | PesExplorationError::InvalidConfig(_)
         | PesExplorationError::Surface(_)
         | PesExplorationError::InvalidEvaluation(_)
+        | PesExplorationError::NotMinimum { .. }
+        | PesExplorationError::Stationary(_)
         | PesExplorationError::Descriptor(_)
         | PesExplorationError::Saddle(_)
         | PesExplorationError::SaddleUnavailable => RideFailure::Surface,
@@ -265,7 +267,7 @@ where
                 match stationary_candidate(
                     &counted,
                     descriptor_space,
-                    saddle.saddle_coordinates.view(),
+                    saddle.saddle.point.view(),
                     species,
                     work.order.replica,
                     work.source.cell,
@@ -305,9 +307,15 @@ where
     }
 
     let records = [
-        connection.saddle_coordinates.view(),
-        network.minima()[connection.endpoints[0]].coordinates.view(),
-        network.minima()[connection.endpoints[1]].coordinates.view(),
+        connection.saddle.point.view(),
+        network.minima()[connection.endpoints[0]]
+            .stationary
+            .point
+            .view(),
+        network.minima()[connection.endpoints[1]]
+            .stationary
+            .point
+            .view(),
     ];
     let mut candidates = Vec::with_capacity(records.len());
     for (offset, coordinates) in records.into_iter().enumerate() {

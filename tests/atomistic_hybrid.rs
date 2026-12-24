@@ -8,6 +8,8 @@ use anneal_core::atomistic_hybrid::{
 use anneal_core::descriptor_space::{DescriptorGeometry, universal_descriptor_space};
 #[cfg(feature = "rgsaddle")]
 use anneal_core::methods::cluster_search::Encounter;
+#[cfg(feature = "rgsaddle")]
+use anneal_core::pes_exploration::negative_modes;
 use anneal_core::pes_exploration::{
     ExactStructureWitness, PesExplorationConfig, PesSurface, RideMethod,
 };
@@ -147,7 +149,7 @@ fn ridge_only_atomistic_search_uses_the_budgeted_rgsaddle_path() {
     );
     assert_eq!(report.network.minimum_count(), 2);
     assert_eq!(report.network.saddle_count(), 1);
-    assert_eq!(report.network.saddles()[0].negative_modes, 1);
+    assert_eq!(negative_modes(&report.network.saddles()[0].saddle), Some(1));
     assert!(
         report
             .best_energy()

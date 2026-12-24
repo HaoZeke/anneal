@@ -589,8 +589,8 @@ where
         gradient_tolerance: config.exploration.quench_gradient_tolerance,
         gradient_norm_tolerance: norm_tolerance,
     };
-    let initial_record = match quench_source_escape(surface, initial, &initial_config) {
-        SourceEscapeOutcome::Converged(record) => record,
+    let source = match quench_source_escape(surface, initial, &initial_config) {
+        SourceEscapeOutcome::Converged(minimum) => minimum,
         SourceEscapeOutcome::Failed(failure) => {
             return Err(NdHybridError::InitialSource {
                 error: failure.error,
@@ -598,16 +598,15 @@ where
             });
         }
     };
-    let mut charged_evaluations = initial_record.charged_evaluations;
+    let mut charged_evaluations = source.evals as u64;
     let mut network = NdPesNetwork::new();
-    let initial_admission = network.admit_minimum(initial_record.minimum, witness);
-    let mut live_basin = initial_admission.id;
-    let mut live_coordinates = network.minima()[live_basin].coordinates.clone();
-    let mut live_energy = network.minima()[live_basin].energy;
+    let mut live_basin = network.admit_minimum(source, witness)?.id;
+    let mut live_coordinates = network.minima()[live_basin].stationary.point.clone();
+    let mut live_energy = network.minima()[live_basin].stationary.value;
 
     let mut rng = StdRng::seed_from_u64(seed);
     let mut mechanism_accounting = DiscoveryAccounting::new(2);
-    mechanism_accounting.observe(ESCAPE_ARM, 1, initial_record.charged_evaluations);
+    mechanism_accounting.observe(ESCAPE_ARM, 1, charged_evaluations);
     let information_amplitude = config.initial_acceptance_threshold;
     let information_noise = (information_amplitude * f64::EPSILON.sqrt()).max(f64::MIN_POSITIVE);
     let mut minimum_information = MinimumInformationSearch::new(
@@ -653,8 +652,9 @@ where
                 if required_ride_source.is_some_and(|required| source_basin != required) {
                     continue;
                 }
-                let source = network.minima()[source_basin].coordinates.clone();
-                let source_energy = network.minima()[source_basin].energy;
+                let minimum = &network.minima()[source_basin].stationary;
+                let source = minimum.point.clone();
+                let source_energy = minimum.value;
                 let mode_seed =
                     seed ^ (source_basin as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
                 let mode = orthonormal_nd_mode(dimension, mode_seed, mode_rank, direction)?;
@@ -789,7 +789,7 @@ where
                 .into_iter()
                 .flat_map(|connection| connection.endpoints)
                 .chain(new_minimum_ids.iter().copied())
-                .map(|id| network.minima()[id].energy)
+                .map(|id| network.minima()[id].stationary.value)
                 .fold(source_energy, f64::min);
             minimum_information.observe(
                 SearchMechanism::SaddleRide,
@@ -908,10 +908,11 @@ where
                     break NdHybridTermination::NoPesProgress;
                 }
             }
-            SourceEscapeOutcome::Converged(record) => {
-                let candidate_energy = record.minimum.energy;
-                let candidate_coordinates = record.minimum.coordinates.clone();
-                let admission = network.admit_minimum(record.minimum, witness);
+            SourceEscapeOutcome::Converged(minimum) => {
+                let event_charge = minimum.evals as u64;
+                let candidate_energy = minimum.value;
+                let candidate_coordinates = minimum.point.clone();
+                let admission = network.admit_minimum(minimum, witness)?;
                 let discovered = admission.is_new;
                 let new_minimum_ids = discovered.then_some(admission.id).into_iter().collect();
                 if discovered && policy == NdHybridPolicy::Adaptive {
@@ -931,21 +932,15 @@ where
                     live_energy = candidate_energy;
                     live_coordinates = candidate_coordinates;
                 }
-                mechanism_accounting.observe(
-                    ESCAPE_ARM,
-                    u64::from(discovered),
-                    record.charged_evaluations,
-                );
+                mechanism_accounting.observe(ESCAPE_ARM, u64::from(discovered), event_charge);
                 move_pulls[move_index] = move_pulls[move_index].saturating_add(1);
-                move_charged[move_index] =
-                    move_charged[move_index].saturating_add(record.charged_evaluations);
+                move_charged[move_index] = move_charged[move_index].saturating_add(event_charge);
                 if candidate_energy < source_energy {
                     move_improvements[move_index] = move_improvements[move_index].saturating_add(1);
                 }
                 charged_evaluations = charged_evaluations
-                    .saturating_add(record.charged_evaluations)
+                    .saturating_add(event_charge)
                     .min(config.evaluation_budget);
-                let event_charge = record.charged_evaluations;
                 let coverage = escape_coverage.evidence();
                 events.push(NdHybridEvent {
                     attempt,
