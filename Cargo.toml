@@ -112,7 +112,7 @@ nauty-pet = { version = "0.14", optional = true }
 thiserror   = "2"
 ndarray     = "0.17"
 dlpk        = { version = "0.1.5", features = ["ndarray", "half"] }
-linkcell    = { version = "=0.8.7", default-features = false }
+linkcell    = { version = "0.8.7", default-features = false }
 # rgmin and rgsaddle pass eindir-core types across their API, and every
 # release so far asks for eindir-core 0.6. A newer one here would be a
 # second, incompatible copy of those types.
@@ -147,7 +147,7 @@ libc = { version = "0.2", optional = true }
 featomic   = { version = "0.6.0", features = ["metatensor-static"], optional = true }
 metatensor = { version = "=0.2.3", optional = true }
 rgdesc-core = { version = "0.4.2", optional = true }
-rgconf = { version = "0.6", optional = true }
+rgconf = { version = ">=0.6.0, <0.9.0", optional = true }
 # The Thomson cover is pinned to one bit pattern. The `arch` feature
 # switches sqrt and fma to the host, so both targets use the soft path.
 libm = { version = "0.2.16", default-features = false }
