@@ -1008,9 +1008,9 @@ dependencies = [
 
 [[package]]
 name = "readcon-core"
-version = "0.26.0"
+version = "0.27.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83341d917c761c49cc50c5de0114d1d168bb764fab7978115f1c3ee1a9bddf66"
+checksum = "08d079d3c96cf8851ac48c97346d2e8f555b1087a30d9f4df47e0e49560e1775"
 dependencies = [
  "dlpk",
  "fast-float2",
@@ -1030,9 +1030,9 @@ dependencies = [
 
 [[package]]
 name = "readcon-db"
-version = "0.3.2"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5397d6f9e54d4c1e17bbd460e22f3e655d2016567c1e7ed8683319f9741cd5a5"
+checksum = "5ed147dc410cc18ac56189269a09e959fdc651e257b16320960f05ac40ba7734"
 dependencies = [
  "heed",
  "readcon-core",

@@ -119,9 +119,10 @@ linkcell    = { version = "=0.8.7", default-features = false }
 eindir-core = { version = "0.6.0", features = ["capi"] }
 rgmin = "1.7.0"
 rgsaddle = { version = "2.1.0", optional = true }
-# A readcon-db release accepts exactly one readcon-core.
-readcon-core = "=0.26.0"
-readcon-db = "=0.3.2"
+# readcon-db passes readcon-core types across its API, so the two move
+# together.
+readcon-core = "0.27.3"
+readcon-db = "0.4.0"
 num-traits  = "0.2"
 rand        = "0.9"
 rand_distr  = "0.5"

@@ -8,7 +8,7 @@ Python scripts and the paper audit share one CODATA edition with Rust
 
 from __future__ import annotations
 
-# CODATA 2018 SI values (identical to readcon-core 0.26.0 src/units.rs).
+# CODATA 2018 SI values (identical to readcon-core 0.27.3 src/units.rs).
 HARTREE_JOULE = 4.359_744_722_207_1e-18
 ELEMENTARY_CHARGE_C = 1.602_176_634e-19
 BOHR_METER = 5.291_772_109_03e-11
