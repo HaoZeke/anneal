@@ -63,7 +63,7 @@ Rust API (``anneal-core``)
 # -- Options for HTML output -------------------------------------------------
 html_theme = "shibuya"
 html_static_path = ["_static"]
-html_extra_path = ["robots.txt", "llms.txt", "llms-full.txt"]
+html_extra_path = ["robots.txt", "llms.txt", "llms-full.txt", "404.html"]
 html_favicon = "_static/favicon.png"
 html_baseurl = "https://anneal.rgoswami.me/"
 
