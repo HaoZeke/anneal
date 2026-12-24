@@ -2527,9 +2527,9 @@ dependencies = [
 
 [[package]]
 name = "rgsaddle"
-version = "3.0.0"
+version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a13a097a10406b89ea56eeaa27f179bbbdb2a9fd3e9a2aff2fb8ca35f6b5fa0"
+checksum = "3ebcc10ed5b1cee0e755e5d352419727d28bf85822f361cc66728f260d868f34"
 dependencies = [
  "dlpk",
  "eindir-core",

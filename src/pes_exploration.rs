@@ -25,14 +25,15 @@ pub use rgmin::{LowestCurvature, NegativeSpectrum, SolverIdentity, StationaryPoi
 use rgsaddle::internal::{CartAxis, Translation};
 #[cfg(feature = "rgsaddle")]
 pub use rgsaddle::{
-    ChargedEvaluations, EdgeFailure, EdgeRecord, EdgeStage, EdgeStatus, EndRole, IrcDirection,
-    ReactionCoordinate,
+    ChargedEvaluations, EdgeFailure, EdgeRecord, EdgeStage, EdgeStatus, EndRole, FiniteDifference,
+    HessianSource, IrcDirection, ReactionCoordinate,
 };
 #[cfg(feature = "rgsaddle")]
 use rgsaddle::{
     Constraints, EdgeRequest, EdgeStart, ForceGate, HessUpdate, IrcConfig, MinModeConfig,
-    MinModeKind, MinModeSession, MinModeStatus, PointSurface, SaddleError, SellaGeom,
-    SellaSaddleConfig, SellaSaddleSession, edge_with_quench, exact_eigh, prfo_trust_region,
+    MinModeKind, MinModeSession, MinModeStatus, PointSurface, SaddleError, SaddleIndexCheck,
+    SellaGeom, SellaSaddleConfig, SellaSaddleSession, edge_with_quench, exact_eigh,
+    prfo_trust_region,
 };
 use serde::{Deserialize, Serialize};
 
@@ -97,8 +98,9 @@ mod tests {
 
     #[cfg(feature = "rgsaddle")]
     use super::{
-        EdgeRequest, EdgeStage, EdgeStatus, EndRole, IrcDirection, StationaryPoint, descend,
-        end_roles, irc_config, quench_towards, refine_cartesian_with_prfo,
+        EdgeRequest, EdgeStage, EdgeStatus, EndRole, FiniteDifference, HessianSource, IrcDirection,
+        StationaryPoint, descend, descent, end_roles, irc_config, lowest_eigenpair, negative_modes,
+        quench_towards, refine_cartesian_with_prfo, with_ends,
     };
     use super::{
         IrcKind, PesExplorationError, PesSurface, QuenchLimits, StopReason, lbfgs_identity,
@@ -321,9 +323,7 @@ mod tests {
         .and_then(|saddle| saddle.with_lowest(curvature, mode))
         .and_then(|saddle| saddle.with_negative_count(1, 1e-6))
         .unwrap();
-        EdgeRequest::saddle(saddle)
-            .with_irc(irc_config(config, 0.1))
-            .with_path_steps(config.irc_steps)
+        descent(saddle, irc_config(config, 0.1), config)
     }
 
     #[cfg(feature = "rgsaddle")]
@@ -497,6 +497,7 @@ mod tests {
             let surface = RecordingQuarticSaddle::default();
             let (edge, passage) = descend(
                 &BudgetedSurface::new(&surface, u64::MAX),
+                None,
                 &descent_from_zero(6, 1.0, -4.0, &config).with_masses(Array1::ones(2)),
                 &known_minimum(0.0),
                 |_, _| true,
@@ -542,6 +543,7 @@ mod tests {
         let surface = BudgetedSurface::new(&FailingIrcSurface, u64::MAX);
         let (edge, passage) = descend(
             &surface,
+            None,
             &descent_from_zero(6, 0.0, -1.0, &config).with_masses(Array1::ones(2)),
             &known_minimum(0.0),
             |_, _| true,
@@ -569,6 +571,7 @@ mod tests {
         let request = descent_from_zero(6, 0.0, -1.0, &config).with_masses(array![1.0, 0.0]);
         let (edge, passage) = descend(
             &surface,
+            None,
             &request,
             &known_minimum(0.0),
             |_, _| true,
@@ -580,8 +583,121 @@ mod tests {
         let edge = edge.unwrap();
         assert_eq!(edge.status, EdgeStatus::Failed);
         assert_eq!(edge.saddle.unwrap().point, Array1::<f64>::zeros(6));
+        assert_eq!(edge.saddle_hessian, request.saddle_hessian);
         assert_eq!(edge.evals.total(), 0);
         assert_eq!(surface.charged(), 0);
+    }
+
+    /// `height ((x^2 - 1)^2 + (x + 1/2) y^2 + |z|^2 / 2)`, whose right end is a
+    /// minimum and whose left end is a ridge: the path stays at `y = 0`.
+    #[cfg(feature = "rgsaddle")]
+    struct Ridge {
+        height: f64,
+    }
+
+    #[cfg(feature = "rgsaddle")]
+    impl PesSurface for Ridge {
+        type Error = &'static str;
+
+        fn evaluate(
+            &self,
+            coordinates: ArrayView1<f64>,
+        ) -> Result<(f64, Array1<f64>), Self::Error> {
+            let (x, y) = (coordinates[0], coordinates[1]);
+            let rest = coordinates.dot(&coordinates) - x * x - y * y;
+            let energy = (x * x - 1.0).powi(2) + (x + 0.5) * y * y + 0.5 * rest;
+            let mut gradient = coordinates.to_owned();
+            gradient[0] = 4.0 * x * (x * x - 1.0) + y * y;
+            gradient[1] = 2.0 * (x + 0.5) * y;
+            Ok((self.height * energy, gradient * self.height))
+        }
+    }
+
+    /// The count sees the ridge whatever the unit of the energy is.
+    #[test]
+    #[cfg(feature = "rgsaddle")]
+    fn an_end_on_a_ridge_is_no_minimum() {
+        for height in [1.0, 1e-4] {
+            let config = PesExplorationConfig {
+                quench_gradient_tolerance: 1e-7 * height,
+                negative_curvature_tolerance: 1e-6 * height,
+                irc_force_tolerance: 0.05 * height,
+                ..PesExplorationConfig::default()
+            };
+            let ridge = Ridge { height };
+            let (edge, passage) = descend(
+                &BudgetedSurface::new(&ridge, u64::MAX),
+                None,
+                &descent_from_zero(8, height, -4.0 * height, &config),
+                &known_minimum(0.0),
+                |_, _| true,
+                &config,
+            );
+            assert!(
+                matches!(
+                    passage,
+                    Err(PesExplorationError::NotMinimum { negative_modes: 1 })
+                ),
+                "{height:e}: {passage:?}"
+            );
+            let edge = edge.unwrap();
+            assert_eq!(edge.status, EdgeStatus::Disconnected);
+            assert_eq!(edge.ends, [EndRole::NegativeCurvature, EndRole::New]);
+            // Resolved to a hundredth of the curvature at the saddle, which is 4.
+            for (end, lowest) in edge.minima.iter().flatten().zip([-1.0, 1.0]) {
+                let (curvature, _) = lowest_eigenpair(end).unwrap();
+                assert!(
+                    (curvature / height - lowest).abs() < 0.04,
+                    "{curvature:e} at the height {height:e}"
+                );
+            }
+        }
+    }
+
+    /// Neither end is the origin of the ride, so both are quenched again. Each
+    /// is at its minimum already and keeps the count that belongs to it.
+    #[test]
+    #[cfg(feature = "rgsaddle")]
+    fn an_end_that_stays_where_it_is_keeps_its_count() {
+        let config = PesExplorationConfig {
+            quench_gradient_tolerance: 1e-7,
+            ..PesExplorationConfig::default()
+        };
+        let surface = RecordingQuarticSaddle::default();
+        let request = descent_from_zero(6, 1.0, -4.0, &config).with_masses(Array1::ones(2));
+        let descend_to = |origin_is_there: bool| {
+            let (edge, passage) = descend(
+                &BudgetedSurface::new(&surface, u64::MAX),
+                None,
+                &request,
+                &known_minimum(0.0),
+                |_, _| origin_is_there,
+                &config,
+            );
+            (edge.unwrap(), passage.unwrap().ends)
+        };
+        let (_, settled) = descend_to(true);
+        let (edge, quenched_again) = descend_to(false);
+        for (end, first) in quenched_again.iter().zip(&settled) {
+            assert_eq!(end.point, first.point);
+            assert_eq!(negative_modes(end), Some(0));
+            assert_eq!(end.lowest, first.lowest);
+            // The second quench asks the surface at its start and for its
+            // record.
+            assert_eq!(end.evals, first.evals + 2);
+        }
+
+        let central = Some(HessianSource::Difference {
+            scheme: FiniteDifference::Central,
+            dr: config.hessian_step,
+        });
+        let edge = with_ends(edge, quenched_again, [EndRole::New; 2]).unwrap();
+        assert_eq!(edge.saddle_hessian, central);
+        assert_eq!(edge.end_hessians, [central; 2]);
+        let elsewhere = [known_minimum(1.0), known_minimum(2.0)];
+        let edge = with_ends(edge, elsewhere, [EndRole::New; 2]).unwrap();
+        assert_eq!(edge.saddle_hessian, central);
+        assert_eq!(edge.end_hessians, [None; 2]);
     }
 
     #[test]
@@ -633,6 +749,7 @@ mod tests {
         let surface = RecordingQuarticSaddle::default();
         let (_, passage) = descend(
             &BudgetedSurface::new(&surface, u64::MAX),
+            None,
             &request(&config),
             &known_minimum(0.0),
             |_, _| true,
@@ -1157,7 +1274,8 @@ pub struct PesExplorationConfig {
     pub saddle_displacement: f64,
     /// Curvature must be below the negative of this value.
     pub negative_curvature_tolerance: f64,
-    /// Cartesian finite-difference step used to certify stationary index.
+    /// Finite-difference step of the Hessian, with which the negative
+    /// curvatures of a saddle and of both ends of its path are counted.
     pub hessian_step: f64,
     /// Maximum Cartesian move used by minimum-mode and IRC steppers.
     pub maximum_move: f64,
@@ -1463,8 +1581,8 @@ pub struct RideCharge {
     pub search: u64,
     /// Both branches of the reaction path.
     pub path: u64,
-    /// The quenches of both ends, with those that look for the origin of the
-    /// ride at one of them.
+    /// The quenches of both ends, the counts of their negative curvatures, and
+    /// the quenches that look for the origin of the ride at one of them.
     pub quench: u64,
 }
 
@@ -1929,8 +2047,24 @@ impl NdPesNetwork {
     }
 }
 
+/// A surface as the sessions of rgsaddle ask it.
 #[cfg(feature = "rgsaddle")]
-struct SaddleSurface<'a, S: ?Sized>(&'a S);
+struct SaddleSurface<'a, S: ?Sized> {
+    surface: &'a S,
+    /// Atoms that do not move and periodic axes of a structure whose rigid
+    /// motions a session leaves out. `None` keeps every direction.
+    cartesian_index: Option<(&'a [bool], [bool; 3])>,
+}
+
+#[cfg(feature = "rgsaddle")]
+impl<'a, S: ?Sized> SaddleSurface<'a, S> {
+    fn new(surface: &'a S) -> Self {
+        Self {
+            surface,
+            cartesian_index: None,
+        }
+    }
+}
 
 #[cfg(feature = "rgsaddle")]
 impl<S> PointSurface for SaddleSurface<'_, S>
@@ -1938,7 +2072,15 @@ where
     S: PesSurface + ?Sized,
 {
     fn eval(&self, coordinates: ArrayView1<f64>) -> Result<(f64, Array1<f64>), SaddleError> {
-        checked_evaluate(self.0, coordinates).map_err(|error| stage_error(&error))
+        checked_evaluate(self.surface, coordinates).map_err(|error| stage_error(&error))
+    }
+
+    fn excluded_modes(&self, coordinates: ArrayView1<f64>) -> Result<Array2<f64>, SaddleError> {
+        let basis = activation_basis(coordinates, self.cartesian_index);
+        let shape = (basis.len(), coordinates.len());
+        Ok(Array2::from_shape_fn(shape, |(row, column)| {
+            basis[row][column]
+        }))
     }
 }
 
@@ -2174,24 +2316,7 @@ pub fn stationary_index_cartesian<S: PesSurface + ?Sized>(
         ));
     }
 
-    let mut constraints = Vec::new();
-    for (atom, frozen) in frozen_atoms.iter().copied().enumerate() {
-        if frozen {
-            for axis in 0..3 {
-                let mut coordinate = Array1::zeros(coordinates.len());
-                coordinate[3 * atom + axis] = 1.0;
-                constraints.push(coordinate);
-            }
-        }
-    }
-    if constraints.is_empty() {
-        constraints = if periodic.iter().any(|axis| *axis) {
-            translation_basis(atom_count)
-        } else {
-            rigid_basis(coordinates)
-        };
-    }
-
+    let constraints = activation_basis(coordinates, Some((frozen_atoms, periodic)));
     let mut hessian = finite_difference_hessian(surface, coordinates, step)?;
     for column in 0..hessian.ncols() {
         let mut projected = hessian.column(column).to_owned();
@@ -2410,7 +2535,8 @@ fn quench_towards<S: PesSurface + ?Sized>(
 /// then both ends, each until it is at the origin or at its own minimum. The
 /// limits are those of the ride: a gradient smaller by the square root of the
 /// machine epsilon is out of reach for a cluster, and a connection that
-/// exists would be lost.
+/// exists would be lost. The count of negative curvatures belongs to one
+/// point, so an end keeps it only where it is.
 #[cfg(feature = "rgsaddle")]
 fn reconcile_source_connection<S: PesSurface + ?Sized>(
     surface: &S,
@@ -2427,17 +2553,18 @@ fn reconcile_source_connection<S: PesSurface + ?Sized>(
     }
     let limits = QuenchLimits::of(config);
     // The second run starts where the first one ended: both are charged.
-    let resumed = |first: &StationaryPoint, mut second: StationaryPoint| {
-        second.evals += first.evals;
-        second
+    let resumed = |first: StationaryPoint, second: StationaryPoint| {
+        let evals = first.evals + second.evals;
+        let stayed = first.point == second.point;
+        let mut point = if stayed { first } else { second };
+        point.evals = evals;
+        point
     };
-    let origin = resumed(
-        &origin,
-        settled(relax(surface, origin.point.view(), limits, |_| None)?)?,
-    );
+    let second = settled(relax(surface, origin.point.view(), limits, |_| None)?)?;
+    let origin = resumed(origin, second);
     let quench_end = |end: StationaryPoint| {
         let second = quench_towards(surface, end.point.view(), &origin, &same, limits)?;
-        Ok::<_, PesExplorationError>(resumed(&end, second))
+        Ok::<_, PesExplorationError>(resumed(end, second))
     };
     let [first, second] = ends;
     let ends = [quench_end(first)?, quench_end(second)?];
@@ -2714,7 +2841,7 @@ fn refine_cartesian_with_prfo<S: PesSurface + ?Sized>(
     session
         .seed_mode(initial_mode, initial_curvature)
         .map_err(|error| PesExplorationError::Saddle(error.to_string()))?;
-    let adapter = SaddleSurface(surface);
+    let adapter = SaddleSurface::new(surface);
     for iteration in 0..config.prfo_steps {
         let report = session
             .step(&adapter)
@@ -2824,6 +2951,34 @@ fn irc_config(config: &PesExplorationConfig, branch_step: f64) -> IrcConfig {
         .with_kind(config.irc_kind.into())
 }
 
+/// The descent from `saddle` on both sides of its path.
+///
+/// The negative curvatures of both ends are counted with the difference and
+/// the tolerance that [`certify_saddle`] used for the saddle, and with at most
+/// as many of these differences: one for each coordinate. Fewer are enough
+/// once the residual of the lowest curvature is small.
+#[cfg(feature = "rgsaddle")]
+fn descent(saddle: StationaryPoint, irc: IrcConfig, config: &PesExplorationConfig) -> EdgeRequest {
+    let (scheme, dr) = (FiniteDifference::Central, config.hessian_step);
+    let check = SaddleIndexCheck::default();
+    // The residual of the default suits curvatures of about one. The one of
+    // the saddle says how much smaller those of a flat surface are.
+    let scale = lowest_eigenpair(&saddle).map_or(1.0, |(curvature, _)| {
+        curvature.abs().clamp(f64::EPSILON, 1.0)
+    });
+    let check = check
+        .with_difference(scheme)
+        .with_dr(dr)
+        .with_negative_tol(config.negative_curvature_tolerance)
+        .with_residual_tol(check.residual_tol * scale)
+        .with_max_actions(saddle.point.len().max(check.block));
+    EdgeRequest::saddle(saddle)
+        .with_saddle_hessian(HessianSource::Difference { scheme, dr })
+        .with_saddle_check(check)
+        .with_irc(irc)
+        .with_path_steps(config.irc_steps)
+}
+
 fn normalize_mode(mode: ArrayView1<f64>) -> Result<Array1<f64>, PesExplorationError> {
     if mode.iter().any(|value| !value.is_finite()) {
         return Err(PesExplorationError::InvalidShape("mode is nonfinite"));
@@ -2876,6 +3031,11 @@ fn directional_curvature<S: PesSurface + ?Sized>(
     Ok(curvature)
 }
 
+/// Orthonormal directions in which a structure does not move or its energy
+/// does not change: the frozen coordinates, without them the translations of a
+/// periodic structure, or the translations and rotations of a finite one.
+///
+/// Empty when every coordinate is free (`None`).
 fn activation_basis(
     coordinates: ArrayView1<f64>,
     cartesian_index: Option<(&[bool], [bool; 3])>,
@@ -3168,21 +3328,23 @@ fn with_ends(
     [forward, reverse]: [StationaryPoint; 2],
     roles: [EndRole; 2],
 ) -> Result<EdgeRecord, PesExplorationError> {
-    let joined = EdgeRecord::new(
-        edge.saddle,
-        [Some(reverse), Some(forward)],
-        roles,
-        edge.evals,
-    )
-    .map_err(|error| PesExplorationError::Saddle(error.to_string()))?;
+    let minima = [reverse, forward];
+    // An end that moved on has no count any more.
+    let mut hessians = edge.end_hessians;
+    for (hessian, minimum) in hessians.iter_mut().zip(&minima) {
+        *hessian = hessian.filter(|_| negative_modes(minimum).is_some());
+    }
+    let joined = EdgeRecord::new(edge.saddle, minima.map(Some), roles, edge.evals)
+        .map_err(|error| PesExplorationError::Saddle(error.to_string()))?
+        .with_hessians(edge.saddle_hessian, hessians);
     Ok(match edge.path {
         Some(path) => joined.with_path(path, edge.at_minimum),
         None => joined,
     })
 }
 
-/// The saddle of a descent and both settled ends, forward then reverse, or
-/// what the descent lacks.
+/// The saddle of a descent and the minima at both ends, forward then reverse,
+/// or what the descent lacks.
 #[cfg(feature = "rgsaddle")]
 fn settled_ends(
     edge: &EdgeRecord,
@@ -3200,20 +3362,25 @@ fn settled_ends(
     match &edge.minima {
         [Some(reverse), Some(forward)] => Ok((
             saddle.clone(),
-            [settled(forward.clone())?, settled(reverse.clone())?],
+            [as_minimum(forward.clone())?, as_minimum(reverse.clone())?],
         )),
         _ => Err(PesExplorationError::DisconnectedConnection),
     }
 }
 
 /// Follow the reaction path from the saddle of `request` down on both sides,
-/// quench both ends, and look for `origin` at one of them.
+/// quench both ends, count their negative curvatures, and look for `origin` at
+/// one of them.
 ///
-/// The record says how far the descent came. Its evaluations are those of the
-/// whole ride, and its roles name no minimum of a network.
+/// The count leaves out the directions of `cartesian_index`, as the one of the
+/// saddle does. A path along a symmetric ridge can end on another saddle, and
+/// only the count tells that from a minimum. The record says how far the
+/// descent came. Its evaluations are those of the whole ride, and its roles
+/// name no minimum of a network.
 #[cfg(feature = "rgsaddle")]
 fn descend<S: PesSurface + ?Sized>(
     surface: &BudgetedSurface<'_, S>,
+    cartesian_index: Option<(&[bool], [bool; 3])>,
     request: &EdgeRequest,
     origin: &StationaryPoint,
     same: impl Fn(ArrayView1<f64>, ArrayView1<f64>) -> bool,
@@ -3224,7 +3391,10 @@ fn descend<S: PesSurface + ?Sized>(
     let mut followed = None;
     let mut refused = None;
     let found = edge_with_quench(
-        &SaddleSurface(surface),
+        &SaddleSurface {
+            surface,
+            cartesian_index,
+        },
         request,
         // The witness of the network compares the ends afterwards.
         |_, _| false,
@@ -3247,7 +3417,9 @@ fn descend<S: PesSurface + ?Sized>(
             };
             let failure = EdgeFailure::path(IrcDirection::Reverse, 1, error);
             let error = PesExplorationError::Saddle(failure.to_string());
-            return (unfinished_edge(saddle, searched, failure), Err(error));
+            let edge = unfinished_edge(saddle, searched, failure)
+                .map(|edge| edge.with_hessians(request.saddle_hessian, [None; 2]));
+            return (edge, Err(error));
         }
     };
     let found = match refused {
@@ -3286,6 +3458,7 @@ fn descend<S: PesSurface + ?Sized>(
 fn ride<S, C>(
     surface: &BudgetedSurface<'_, S>,
     start: ArrayView1<f64>,
+    cartesian_index: Option<(&[bool], [bool; 3])>,
     config: &PesExplorationConfig,
     search: impl FnOnce(&StationaryPoint) -> Result<EdgeRequest, PesExplorationError>,
     same: impl Fn(ArrayView1<f64>, ArrayView1<f64>) -> bool,
@@ -3300,7 +3473,7 @@ where
         let quenched = settled(relax(surface, start, QuenchLimits::of(config), |_| None)?)?;
         let quenched = origin.insert(quenched);
         let request = search(quenched)?;
-        let (found, passage) = descend(surface, &request, quenched, same, config);
+        let (found, passage) = descend(surface, cartesian_index, &request, quenched, same, config);
         edge = found;
         let passage = passage?;
         let ends = passage.ends.clone();
@@ -3352,9 +3525,10 @@ where
 ///
 /// This path has no atomistic descriptor, mass, species, or 3N requirement.
 /// rgsaddle follows both branches of the reaction path in the Euclidean
-/// metric of the coordinates, then rgmin certifies their endpoint minima. An
-/// atomistic caller uses [`discover_mode_connection`] to select the
-/// mass-weighted rigid quotient instead.
+/// metric of the coordinates, rgmin quenches their ends, and an end with a
+/// negative curvature is [`PesExplorationError::NotMinimum`]. An atomistic
+/// caller uses [`discover_mode_connection`] to select the mass-weighted rigid
+/// quotient instead.
 ///
 /// Without the `rgsaddle` feature the call returns
 /// [`PesExplorationError::SaddleUnavailable`].
@@ -3615,7 +3789,7 @@ fn climb<S: PesSurface + ?Sized>(
     )
     .map_err(|error| PesExplorationError::Saddle(error.to_string()))?;
     let report = session
-        .run(&SaddleSurface(surface), config.saddle_steps)
+        .run(&SaddleSurface::new(surface), config.saddle_steps)
         .map_err(|error| PesExplorationError::Saddle(error.to_string()))?;
     emit_pes_trace(serde_json::json!({
         "kind": "pes_stage",
@@ -3705,9 +3879,7 @@ where
             saddle = certify_saddle(surface, centered, None, quenched, config)?;
         }
         let irc = irc_config(config, config.irc_step).with_force_gate(ForceGate::LinfNorm);
-        Ok(EdgeRequest::saddle(saddle)
-            .with_irc(irc)
-            .with_path_steps(config.irc_steps))
+        Ok(descent(saddle, irc, config))
     };
     let join = |passage: Passage| {
         let [positive, negative] = &passage.ends;
@@ -3742,7 +3914,7 @@ where
         })
     };
     let same = |left: ArrayView1<f64>, right: ArrayView1<f64>| witness.equivalent(left, right);
-    let (attempt, origin) = ride(surface, start, config, search, same, join);
+    let (attempt, origin) = ride(surface, start, None, config, search, same, join);
 
     let failed = FailedSearch::of(attempt.edge.as_ref(), || {
         let candidate = NdMinimumRecord {
@@ -3909,11 +4081,11 @@ where
         let saddle = certify_saddle(surface, coordinates, cartesian_index, quenched, config)?;
         let held =
             frozen_atoms.map(|atoms| per_coordinate(atoms).map(u8::from).collect::<Vec<_>>());
-        Ok(EdgeRequest::saddle(saddle)
-            .with_irc(irc_config(config, irc_step))
-            .with_path_steps(config.irc_steps)
+        let periodic = cartesian_index.map_or([false; 3], |(_, periodic)| periodic);
+        Ok(descent(saddle, irc_config(config, irc_step), config)
             .with_masses(masses.to_owned())
-            .with_frozen(held))
+            .with_frozen(held)
+            .with_pbc(periodic))
     };
     let describe = |stationary: &StationaryPoint| {
         descriptor_space.describe(stationary.point.view(), context.species())
@@ -3966,7 +4138,7 @@ where
     let same = |left: ArrayView1<f64>, right: ArrayView1<f64>| {
         witness.equivalent_structures(context.view(left), context.view(right))
     };
-    let (attempt, origin) = ride(surface, start, config, search, same, join);
+    let (attempt, origin) = ride(surface, start, cartesian_index, config, search, same, join);
 
     let failed = FailedSearch::of(attempt.edge.as_ref(), || {
         let stationary = origin?;

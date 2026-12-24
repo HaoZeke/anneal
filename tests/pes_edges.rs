@@ -21,7 +21,9 @@ use anneal_core::pes_exploration::{
 };
 use anneal_core::potentials::PairPotential;
 use ndarray::{Array1, ArrayView1, array, s};
-use rgsaddle::{EdgeRequest, IrcConfig, PointSurface, SaddleError};
+use rgsaddle::{
+    EdgeRequest, FiniteDifference, IrcConfig, PointSurface, SaddleError, SaddleIndexCheck,
+};
 
 /// A surface that counts how often it was asked.
 struct Counted<'a, S> {
@@ -75,6 +77,8 @@ struct Known {
     value: f64,
     reach: f64,
     error: f64,
+    /// Size of the curvature closest to zero, where it is known.
+    softest: Option<f64>,
 }
 
 impl Known {
@@ -87,14 +91,16 @@ impl Known {
     /// product. The curvatures here change by less than one per cent on this
     /// way. The rest is the rounding of a sum of a few numbers of order one.
     fn within(force: f64, point: Array1<f64>, value: f64, softest: f64) -> Self {
+        let softest = softest.abs();
         let gradient = (point.len() as f64).sqrt() * force;
-        let reach = 1.01 * gradient / softest.abs();
+        let reach = 1.01 * gradient / softest;
         let error = 0.5 * reach * gradient + 1e-14;
         Self {
             point,
             value,
             reach,
             error,
+            softest: Some(softest),
         }
     }
 
@@ -116,6 +122,29 @@ impl Known {
             self.error
         );
     }
+
+    /// Check a minimum whose negative curvatures were counted. The count
+    /// resolves the lowest curvature to 1e-2.
+    #[track_caller]
+    fn check_minimum(&self, found: &StationaryPoint) {
+        self.check(found);
+        assert_eq!(negative_modes(found), Some(0));
+        let (lowest, _) = lowest_eigenpair(found).unwrap();
+        let softest = self.softest.unwrap_or(lowest.abs());
+        assert!(
+            (lowest - softest).abs() <= 1e-2 * (1.0 + softest),
+            "the lowest curvature at {} is {lowest}, not {softest}",
+            self.point
+        );
+    }
+}
+
+/// The saddle and both ends say where their curvatures come from.
+#[track_caller]
+fn assert_one_hessian(edge: &EdgeRecord) {
+    let hessian = edge.saddle_hessian;
+    assert!(hessian.is_some());
+    assert_eq!(edge.end_hessians, [hessian; 2]);
 }
 
 /// Check the index, the ends and both barriers of an edge over `saddle`.
@@ -123,6 +152,7 @@ impl Known {
 fn assert_joins(edge: &EdgeRecord, saddle: &Known, [left, right]: [&Known; 2]) {
     assert_eq!(edge.status, EdgeStatus::Joined);
     assert_eq!(edge.at_minimum, [true; 2]);
+    assert_one_hessian(edge);
     let found = edge.saddle.as_ref().unwrap();
     saddle.check(found);
     assert_eq!(negative_modes(found), Some(1));
@@ -134,7 +164,7 @@ fn assert_joins(edge: &EdgeRecord, saddle: &Known, [left, right]: [&Known; 2]) {
         [right, left]
     };
     for ((end, known), barrier) in [reverse, forward].into_iter().zip(ends).zip(edge.barriers) {
-        known.check(end);
+        known.check_minimum(end);
         let error = (barrier.unwrap() - (saddle.value - known.value)).abs();
         assert!(
             error <= saddle.error + known.error,
@@ -322,6 +352,7 @@ impl MuellerBrown {
             value: value / 100.0,
             reach: 2.0_f64.sqrt() * rounding,
             error: rounding / 100.0,
+            softest: None,
         }
     }
 }
@@ -377,6 +408,22 @@ impl PesSurface for Ring {
         let mut gradient = &x * (4.0 * height * excess);
         gradient[0] += tilt;
         Ok((height * excess * excess + tilt * x[0], gradient))
+    }
+}
+
+/// `(x^2 - 1)^2 + (x + 1/2) y^2 + y^4`. The right well is a minimum. The left
+/// one is a ridge at `y = 0`, with a minimum on either side.
+struct Ridge;
+
+impl PesSurface for Ridge {
+    type Error = Infallible;
+
+    fn evaluate(&self, point: ArrayView1<f64>) -> Result<(f64, Array1<f64>), Infallible> {
+        let (x, y) = (point[0], point[1]);
+        let (well, bend) = (x * x - 1.0, x + 0.5);
+        let value = well * well + bend * y * y + y.powi(4);
+        let gradient = array![4.0 * x * well + y * y, 2.0 * bend * y + 4.0 * y.powi(3)];
+        Ok((value, gradient))
     }
 }
 
@@ -529,6 +576,10 @@ fn every_evaluation_belongs_to_one_stage_of_the_ride() {
     let connection = whole.connection.unwrap();
     let charge = connection.charge;
     assert_eq!(charge.total(), whole.charged_evaluations);
+    // An end has the charge of its quench and of its count.
+    let ends = whole.edge.unwrap().minima;
+    let spent: usize = ends.iter().flatten().map(|end| end.evals).sum();
+    assert_eq!(charge.quench, spent as u64);
     let stored = serde_json::to_string(&charge).unwrap();
     assert_eq!(serde_json::from_str::<RideCharge>(&stored).unwrap(), charge);
 
@@ -536,6 +587,8 @@ fn every_evaluation_belongs_to_one_stage_of_the_ride() {
         (charge.search - 1, EdgeStage::Search),
         (charge.search + 1, EdgeStage::Path),
         (charge.search + charge.path + 1, EdgeStage::Quench),
+        // Within the count at the second end.
+        (charge.total() - 1, EdgeStage::Quench),
     ] {
         let attempt = rides.ride(&start, &mode, budget);
         assert!(attempt.connection.is_err());
@@ -549,7 +602,7 @@ fn every_evaluation_belongs_to_one_stage_of_the_ride() {
         assert_eq!(spent.path, (budget - spent.search).min(charge.path));
     }
     let kept = rides.network.failed_searches();
-    assert_eq!(kept.len(), 3);
+    assert_eq!(kept.len(), 4);
     assert!(
         kept.iter()
             .all(|search| search.origin == Some(connection.origin))
@@ -644,7 +697,7 @@ fn a_path_back_to_its_own_minimum_is_a_duplicate() {
         assert_eq!(edge.ends, [role; 2]);
         saddle.check(edge.saddle.as_ref().unwrap());
         for end in &edge.minima {
-            minimum.check(end.as_ref().unwrap());
+            minimum.check_minimum(end.as_ref().unwrap());
         }
     }
     assert_eq!(rides.network.minimum_count(), 1);
@@ -652,6 +705,40 @@ fn a_path_back_to_its_own_minimum_is_a_duplicate() {
     assert_eq!(rides.network.unresolved_saddles().len(), 1);
     assert_eq!(rides.network.saddle_observations(), 2);
     assert!(rides.network.failed_searches().is_empty());
+}
+
+/// The path and the quench stay at `y = 0`, where the ridge has no force.
+#[test]
+fn a_path_that_ends_on_a_ridge_finds_no_minimum_there() {
+    let config = Wells::config();
+    let force = config.quench_gradient_tolerance;
+    let mut rides = Rides::new(&Ridge, config);
+    let attempt = rides.ride(&array![1.0, 0.0], &array![-1.0, 0.0], u64::MAX);
+    assert!(
+        matches!(
+            attempt.connection,
+            Err(PesExplorationError::NotMinimum { negative_modes: 1 })
+        ),
+        "{:?}",
+        attempt.connection
+    );
+    let edge = attempt.edge.unwrap();
+    assert_eq!(edge.status, EdgeStatus::Disconnected);
+    assert_one_hessian(&edge);
+    let is_ridge = |role: &EndRole| *role == EndRole::NegativeCurvature;
+    let ridge = edge.ends.iter().position(is_ridge).unwrap();
+    assert_eq!(edge.ends[1 - ridge], EndRole::New);
+    assert_eq!(edge.barriers[ridge], None);
+    let [ridge, minimum] = [ridge, 1 - ridge].map(|end| edge.minima[end].as_ref().unwrap());
+    Known::within(force, array![-1.0, 0.0], 0.0, 1.0).check(ridge);
+    Known::within(force, array![1.0, 0.0], 0.0, 3.0).check_minimum(minimum);
+    assert_eq!(negative_modes(ridge), Some(1));
+
+    let network = &rides.network;
+    assert_eq!(network.minimum_count(), 0);
+    let kept = network.failed_searches();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].edge.ends, edge.ends);
 }
 
 /// Rides on one structure of atoms with unit masses.
@@ -712,7 +799,13 @@ where
             .iter()
             .flat_map(|&atom| [u8::from(atom); 3])
             .collect();
+        let check = SaddleIndexCheck::default()
+            .with_difference(FiniteDifference::Central)
+            .with_dr(config.hessian_step)
+            .with_negative_tol(config.negative_curvature_tolerance);
         let request = EdgeRequest::saddle(record.saddle.clone().unwrap())
+            .with_saddle_hessian(record.saddle_hessian)
+            .with_saddle_check(check)
             .with_irc(irc)
             .with_path_steps(config.irc_steps)
             .with_masses(self.masses())
@@ -747,6 +840,7 @@ where
 
         let again = self.follow(&edge);
         assert_eq!(again.status, EdgeStatus::Joined);
+        assert_one_hessian(&again);
         assert_eq!(again.path.as_ref(), Some(path));
         assert_eq!(again.at_minimum, edge.at_minimum);
         // Both quenches end above the minimum by at most half the squared
@@ -854,8 +948,15 @@ fn assert_rides_find_the_minima_of_seven_atoms<W: ExactStructureWitness>(witness
         if attempt.connection.is_ok() {
             let edge = attempt.edge.unwrap();
             assert_eq!(edge.status, EdgeStatus::Joined);
-            assert_eq!(negative_modes(&edge.saddle.unwrap()), Some(1));
+            assert_one_hessian(&edge);
+            assert_eq!(negative_modes(edge.saddle.as_ref().unwrap()), Some(1));
             assert!(edge.barriers.iter().all(|height| height.unwrap() > 0.0));
+            // The four minima are stiffer than 12 in every direction, and no
+            // count sees a rigid motion, which has no curvature.
+            for end in edge.minima.iter().flatten() {
+                assert_eq!(negative_modes(end), Some(0));
+                assert!(lowest_eigenpair(end).unwrap().0 > 12.0);
+            }
         }
     }
     assert!(network.saddle_count() + network.unresolved_saddles().len() <= 12);
