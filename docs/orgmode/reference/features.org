@@ -50,7 +50,7 @@ cargo check --locked --features rgdesc
 
 * =conf=
 
-SOAP settings from a TOML document through =rgconf=, in pure Rust. =conf::soap_spec_from_toml= starts from =SoapSpec::default=, and =conf::apply_soap_toml= writes onto a spec that already exists. Both copy only the keys the document sets, and a refused document changes nothing. With =rgdesc=, =conf::rgdesc_soap_config_from_toml= reads the same document into =rgdesc_core::SoapConfig=. It refuses a factor of the automatic scale without =auto_scale_from_rnn = true= and a smoothing width with the smoothing =none=, because nothing would read them.
+SOAP settings from a TOML document through =rgconf=, in pure Rust. =conf::soap_spec_from_toml= starts from =SoapSpec::default=, and =conf::apply_soap_toml= writes onto a spec that already exists. Both copy only the keys the document sets, and a refused document changes nothing. With =rgdesc=, =conf::rgdesc_soap_config_from_toml= reads the same document into =rgdesc_core::SoapConfig=. It refuses a factor of the automatic scale without ~auto_scale_from_rnn = true~ and a smoothing width with the smoothing =none=, because nothing would read them.
 
 #+begin_src sh
 cargo check --locked --features conf,rgdesc
