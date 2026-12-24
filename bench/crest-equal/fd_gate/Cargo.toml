@@ -11,6 +11,6 @@ license = "MIT"
 anneal-core = { path = "../../..", features = ["rgpot-ex"] }
 eindir-core = { version = "=0.6.0", features = ["capi"] }
 ndarray = "=0.17.2"
-rgpot-core = { version = "=3.5.1", default-features = false }
+rgpot-core = { version = "3.8.0", default-features = false }
 libloading = "=0.8.9"
 serde_json = "1"

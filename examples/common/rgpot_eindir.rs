@@ -40,9 +40,9 @@ pub(crate) const OVERLAP_CALL_LIMIT_A: f64 = 0.90;
 /// Bit 0 of the engine word `rgpot_xtb_last_eval_flags`.
 ///
 /// rgpot sets it when xtb smears a non-converged SCC and still returns
-/// success. crates.io rgpot-core 3.5.1 does not declare the word. It is
-/// the engine ABI of rgpot 3.8.0 (`ac6f6f5f`), which is not on crates.io.
-/// The symbol is resolved with `dlsym` and is absent on older engines.
+/// success. The word belongs to the engine library since rgpot commit
+/// `ac6f6f5f`, which is in no release up to 3.9.0. The symbol is resolved
+/// with `dlsym` and is absent on every other engine.
 const RGPOT_XTB_EVAL_SCC_RESCUED: u64 = 0x1;
 
 fn scc_was_rescued(flags: u64) -> bool {
@@ -213,7 +213,9 @@ mod tests {
                 .is_ok()
         };
         if !exports_flags {
-            eprintln!("rgpot_xtb_last_eval_flags is absent; rgpot 3.8.0 (ac6f6f5f) is required");
+            eprintln!(
+                "rgpot_xtb_last_eval_flags is absent; an engine built from rgpot ac6f6f5f has it"
+            );
             return;
         }
         let previous = std::env::var("RGPOT_XTB_ETEMP").ok();
@@ -896,8 +898,8 @@ impl RgpotObjective {
             unsafe { lib.get(b"rgpot_xtb_reset\0") }.unwrap_or_else(|_| {
                 panic!("rgpot xtb engine {RGPOT_XTB_ENGINE_REV} is required for rgpot_xtb_reset")
             });
-        // Optional. An engine from before rgpot 3.8.0 (`ac6f6f5f`) has no
-        // `rgpot_xtb_last_eval_flags` symbol. A missing word is not a rescue.
+        // Optional. Only an engine built from rgpot `ac6f6f5f` exports
+        // `rgpot_xtb_last_eval_flags`. A missing word is not a rescue.
         let flags: Option<XtbEvalFlags> =
             unsafe { lib.get::<XtbEvalFlags>(b"rgpot_xtb_last_eval_flags\0") }
                 .ok()

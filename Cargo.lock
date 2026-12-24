@@ -1532,6 +1532,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ceec5bc11778974d1bcb055b18002eba7f4b3518b6a0081b3af5f21666da9ad"
 
 [[package]]
+name = "maryada"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c771bcdd0648e4bf72e914f1717159aae96ec98cf05458675e96e8f16a12061a"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "matrixmultiply"
 version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2514,18 +2523,20 @@ dependencies = [
 
 [[package]]
 name = "rgpot-core"
-version = "3.5.1"
+version = "3.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df34626c5c9d888c234e6a0921e7e6c0335561ec50460fcf74e4b77772c89ede"
+checksum = "0c74535a45a0b7978a14c1451df8f49ce03b0bf10223d646a2e96013f8c5f57e"
 dependencies = [
  "dlpk",
  "eindir-core",
+ "maryada",
 ]
 
 [[package]]
 name = "rgpot-pair"
-version = "3.7.0"
-source = "git+https://github.com/OmniPotentRPC/rgpot?rev=8efdd246322d1f32bc1bcbd7e5dfdd7a4237960e#8efdd246322d1f32bc1bcbd7e5dfdd7a4237960e"
+version = "3.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01a2c15ee1589a5f0b095626fd98ea87bde883c1983936d23da97b5342f40596"
 dependencies = [
  "cc",
 ]

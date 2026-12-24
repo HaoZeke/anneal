@@ -13,4 +13,4 @@ anneal-core = { path = "../../..", features = ["rgsaddle"] }
 eindir-core = { version = "0.6.0", features = ["capi"] }
 ndarray = "0.17"
 rand = "0.9"
-rgpot-pair = { git = "https://github.com/OmniPotentRPC/rgpot", rev = "8efdd246322d1f32bc1bcbd7e5dfdd7a4237960e" }
+rgpot-pair = "3.8.0"

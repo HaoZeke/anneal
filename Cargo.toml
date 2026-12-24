@@ -6,8 +6,8 @@
 # Vendored path dependencies live in this tree. Cargo would otherwise adopt
 # them as workspace members, and `cargo fmt --all` would rewrite them with
 # stable rustfmt.
-# crates/anneal-python builds the wheel. It links rgpot-pair, which is a
-# git dependency, so it is not published.
+# crates/anneal-python builds the wheel, which PyPI carries. The crate
+# itself is not published.
 members = ["crates/anneal-python"]
 exclude = ["vendor/nng", "vendor/nng-sys", "vendor/metatensor-sys"]
 
@@ -153,11 +153,10 @@ libm = { version = "0.2.16", default-features = false }
 rgsafemath-core = "0.10.1"
 
 [dev-dependencies]
-# Free-cluster Morse, Lennard-Jones, and Gupta. This revision carries
-# the kernels; binaries here install them through
-# anneal_core::install_rgpot_kernels!. Not on crates.io, so it is a
-# dev-dependency, which cargo package drops.
-rgpot-pair = { git = "https://github.com/OmniPotentRPC/rgpot", rev = "8efdd246322d1f32bc1bcbd7e5dfdd7a4237960e" }
+# Free-cluster Morse, Lennard-Jones, and Gupta. Binaries here install the
+# kernels through anneal_core::install_rgpot_kernels!. The library takes
+# them from its caller, so this is a dev-dependency.
+rgpot-pair = "3.8.0"
 criterion = { version = "0.6", features = ["html_reports"] }
 proptest  = "1"
 tempfile = "3"
@@ -166,11 +165,9 @@ capnp-rpc = "0.21"
 futures = "0.3"
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["compat"] }
-# Registry 3.5.1 depends on eindir-core 0.6.0, the same crate the rest of
-# the workspace uses. A git pin of 3.0.2 packages as registry 3.0.2, and
-# that release depends on eindir-core 0.5.2.
+# It depends on eindir-core 0.6.0, the crate the rest of the workspace uses.
 # Do not enable rgpot-core/rpc: that needs a host capnp compiler.
-rgpot-core = { version = "=3.5.1" }
+rgpot-core = "3.8.0"
 libloading = "0.8"
 # The workflow contract tests parse .github/workflows/release.yml and ci.yml.
 serde_yaml_ng = "0.10"

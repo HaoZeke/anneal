@@ -26,4 +26,4 @@ graphkey = ["anneal-core/graphkey"]
 anneal-core = { version = "0.14.0", path = "../..", features = ["python-host"] }
 # [[[end]]]
 pyo3 = { version = "0.26", features = ["extension-module", "abi3-py310"] }
-rgpot-pair = { git = "https://github.com/OmniPotentRPC/rgpot", rev = "8efdd246322d1f32bc1bcbd7e5dfdd7a4237960e" }
+rgpot-pair = "3.8.0"

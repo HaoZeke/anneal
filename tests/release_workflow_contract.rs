@@ -335,11 +335,13 @@ fn release_tags_match_every_public_package_version() {
 }
 
 #[test]
-fn crate_publication_has_a_registry_fallback_for_git_dependencies() {
+fn every_dependency_of_the_published_crate_names_a_registry_version() {
     let manifest = source_manifest();
     let workflow = include_str!("../.github/workflows/ci.yml");
 
-    assert!(manifest.contains("rgpot-core = { version = \"=3.5.1\" }"));
+    assert!(!manifest.contains("git ="));
+    assert!(manifest.contains("rgpot-pair = \"3.8.0\""));
+    assert!(manifest.contains("rgpot-core = \"3.8.0\""));
     assert!(manifest.contains("linkcell    = { version = \"=0.8.7\", default-features = false }"));
     assert!(manifest.contains("eindir-core = { version = \"0.6.0\", features = [\"capi\"] }"));
     assert!(manifest.contains("rgmin = \"1.7.0\""));
@@ -1458,7 +1460,7 @@ fn rgpot_pair_stays_out_of_the_published_dependencies() {
         .nth(1)
         .and_then(|rest| rest.split("\n[").next())
         .expect("[dependencies] table");
-    assert!(!dependencies.contains("git ="));
+    assert!(!dependencies.contains("rgpot-pair"));
     assert!(manifest.contains("members = [\"crates/anneal-python\"]"));
     let pyproject = include_str!("../pyproject.toml");
     assert!(pyproject.contains("manifest-path = \"crates/anneal-python/Cargo.toml\""));
@@ -1476,36 +1478,21 @@ fn rgpot_pair_stays_out_of_the_published_dependencies() {
 }
 
 /// The development dependency of the root crate, the wheel crate's
-/// dependency and the lockfile entry must name one rgpot revision. Cargo
-/// accepts two revisions side by side, which links two copies of the
-/// kernels, and a lockfile that disagrees with a manifest fails `--locked`.
+/// dependency and the lockfile entry must name one rgpot-pair. Cargo
+/// accepts two incompatible versions side by side, which links two copies
+/// of the kernels, and a lockfile that disagrees with a manifest fails
+/// `--locked`.
 #[test]
-fn rgpot_pair_is_pinned_to_one_revision() {
-    let rev_of = |manifest: &toml::Table, table: &str| -> String {
-        let pin = &manifest[table]["rgpot-pair"];
-        assert_eq!(
-            pin["git"].as_str(),
-            Some("https://github.com/OmniPotentRPC/rgpot")
-        );
-        pin["rev"]
+fn one_rgpot_pair_is_linked() {
+    let version_of = |manifest: &toml::Table, table: &str| -> String {
+        manifest[table]["rgpot-pair"]
             .as_str()
-            .expect("a rev, not a branch or tag")
+            .expect("a registry version")
             .to_owned()
     };
     let root: toml::Table = source_manifest().parse().expect("root manifest");
     let lock: toml::Table = include_str!("../Cargo.lock").parse().expect("Cargo.lock");
-
-    let rev = rev_of(&root, "dev-dependencies");
-    assert_eq!(rev.len(), 40);
-    assert!(rev.chars().all(|c| c.is_ascii_hexdigit()), "{rev}");
-
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    if root.join("Cargo.toml.orig").is_file() {
-        use std::io::Write;
-        let msg = "warning: skipped lockfile and wheel revision subchecks in packaged release contract: Cargo rewrites the dependency graph\n";
-        let _ = std::io::stderr().write_all(msg.as_bytes());
-        return;
-    }
+    let version = version_of(&root, "dev-dependencies");
 
     let entries: Vec<&toml::Value> = lock["package"]
         .as_array()
@@ -1516,15 +1503,22 @@ fn rgpot_pair_is_pinned_to_one_revision() {
     assert_eq!(entries.len(), 1, "one rgpot-pair in Cargo.lock");
     assert_eq!(
         entries[0]["source"].as_str(),
-        Some(format!("git+https://github.com/OmniPotentRPC/rgpot?rev={rev}#{rev}").as_str())
+        Some("registry+https://github.com/rust-lang/crates.io-index")
     );
 
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let wheel_path = root.join("crates/anneal-python/Cargo.toml");
+    if root.join("Cargo.toml.orig").is_file() && !wheel_path.is_file() {
+        use std::io::Write;
+        let msg = "warning: skipped wheel manifest subcheck in packaged release contract: Cargo omits nested subpackage directories\n";
+        let _ = std::io::stderr().write_all(msg.as_bytes());
+        return;
+    }
     let wheel: toml::Table = std::fs::read_to_string(&wheel_path)
         .unwrap_or_else(|err| panic!("failed to read {}: {err}", wheel_path.display()))
         .parse()
         .expect("wheel manifest");
-    assert_eq!(rev_of(&wheel, "dependencies"), rev);
+    assert_eq!(version_of(&wheel, "dependencies"), version);
 }
 
 #[test]
