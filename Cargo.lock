@@ -51,7 +51,7 @@ dependencies = [
  "libc",
  "libloading",
  "libm",
- "linkcell 0.8.8",
+ "linkcell",
  "metatensor",
  "nauty-pet",
  "ndarray 0.17.2",
@@ -72,7 +72,7 @@ dependencies = [
  "rgpot-core",
  "rgpot-pair",
  "rgsaddle",
- "rgsafemath-core 0.10.1",
+ "rgsafemath-core",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -1484,22 +1484,12 @@ dependencies = [
 
 [[package]]
 name = "linkcell"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d37b50d4e1643620f68f9f37c8a55a444a44ca4166b87b86959bfb300aca463"
-dependencies = [
- "cc",
- "minimage 0.2.3",
-]
-
-[[package]]
-name = "linkcell"
 version = "0.8.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a4bba0da44cc2cc7cc46cd56bd1de89434d286d876739f9af37a133d6db1eda8"
 dependencies = [
  "cc",
- "minimage 0.3.6",
+ "minimage",
 ]
 
 [[package]]
@@ -1600,12 +1590,6 @@ name = "metrology"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7964688f2711cfbc228d8a5b50096323533bf6fc7a0e736020bc4ce64f639757"
-
-[[package]]
-name = "minimage"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d618b9714c2b6d2a72601fe8895134c44db19d5f0ba59958449d92257a0c9f4"
 
 [[package]]
 name = "minimage"
@@ -2495,10 +2479,10 @@ checksum = "53b746aa3edcf7bbba6fca837ec0b0683df26736312505bb06764a63e87c49b6"
 dependencies = [
  "faer",
  "libm",
- "linkcell 0.8.8",
- "minimage 0.3.6",
+ "linkcell",
+ "minimage",
  "ndarray 0.17.2",
- "rgsafemath-core 0.11.0",
+ "rgsafemath-core",
  "serde",
  "serde_json",
  "sha2",
@@ -2507,9 +2491,9 @@ dependencies = [
 
 [[package]]
 name = "rgmin"
-version = "1.7.0"
+version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9095668e0c4f3db8f2a2b5b227edc70eb099208fa0eb5ae6c0c7ec48c5f19461"
+checksum = "7e92bf79c78e7a23dd796d2a6f505e59f9f80a56ee725f8bb196c4052b2f93c3"
 dependencies = [
  "dlpk",
  "eindir-core",
@@ -2517,7 +2501,7 @@ dependencies = [
  "multiversion",
  "ndarray 0.17.2",
  "rand 0.9.5",
- "rgsafemath-core 0.10.1",
+ "rgsafemath-core",
  "thiserror 2.0.18",
 ]
 
@@ -2543,31 +2527,22 @@ dependencies = [
 
 [[package]]
 name = "rgsaddle"
-version = "2.1.0"
+version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9585823fa32664793e2f1fb4c7d3b3895894ee2556b0253cb1fce7352bcde738"
+checksum = "1a13a097a10406b89ea56eeaa27f179bbbdb2a9fd3e9a2aff2fb8ca35f6b5fa0"
 dependencies = [
  "dlpk",
  "eindir-core",
  "either",
  "faer",
- "linkcell 0.4.2",
- "minimage 0.2.3",
+ "linkcell",
+ "minimage",
  "ndarray 0.17.2",
  "rayon",
  "rgmin",
- "rgsafemath-core 0.10.1",
+ "rgsafemath-core",
  "thiserror 2.0.18",
  "zerocopy",
-]
-
-[[package]]
-name = "rgsafemath-core"
-version = "0.10.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adaa1cf73a31e31035582646a96f2a1d1d6a71975c2aca62eb8f4d606b1bae0c"
-dependencies = [
- "ndarray 0.17.2",
 ]
 
 [[package]]
@@ -2575,6 +2550,9 @@ name = "rgsafemath-core"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "383f0e8e6700afd28e14858de57c75d8baad032df6379e163468e8bb26e898ba"
+dependencies = [
+ "ndarray 0.17.2",
+]
 
 [[package]]
 name = "rustc-hash"
@@ -2933,7 +2911,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys",
