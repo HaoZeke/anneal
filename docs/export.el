@@ -24,6 +24,15 @@
 ;; resolves them.
 (setq inhibit-automatic-native-compilation t)
 (require 'ox-rst)
+
+(defun anneal-manual-link (text backend _info)
+  "Keep links between Org chapters on the published HTML pages."
+  (if (eq backend 'rst)
+      (replace-regexp-in-string
+       "<\\([[:alnum:]_./-]+\\)\\.rst\\(#[^>]+\\)?>" "<\\1.html\\2>" text)
+    text))
+
+(add-to-list 'org-export-filter-link-functions #'anneal-manual-link)
 (load (locate-library "ox-rst.el") nil nil t)
 
 (defun radsex-changelog-body (org-dir)
@@ -37,7 +46,15 @@ block, which ox-rst copies through."
     (unless (zerop (call-process "pandoc" nil nil nil
                                  "-f" "markdown+tex_math_single_backslash"
                                  "-t" "rst" markdown "-o" body))
-      (error "pandoc could not convert %s" markdown))))
+      (error "pandoc could not convert %s" markdown))
+    ;; The changelog lives at the root of the manual. Link to the exported
+    ;; chapter and let Sphinx verify the target for each output format.
+    (with-temp-buffer
+      (insert-file-contents body)
+      (goto-char (point-min))
+      (while (re-search-forward "`docs/source/\\([[:alnum:]_./-]+\\) <docs/source/\\1\\.rst>`__?" nil t)
+        (replace-match ":doc:`/\\1`" t))
+      (write-region (point-min) (point-max) body nil 'silent))))
 
 (defun radsex-export-all ()
   "Export all orgmode files under docs/orgmode/ to RST under docs/source/.
@@ -65,3 +82,11 @@ while providing explicit per-file messages."
             (kill-buffer))
           (message "Exported %s -> %s" org-file rst-file))))))
 (radsex-export-all)
+
+;; A standalone error page keeps its links and styles at any request depth.
+(require 'ox-html)
+(let* ((root (file-name-directory load-file-name))
+       (target (expand-file-name "source/404.html" root)))
+  (with-current-buffer (find-file-noselect (expand-file-name "404.org" root))
+    (org-export-to-file 'html target nil nil nil nil)
+    (kill-buffer)))

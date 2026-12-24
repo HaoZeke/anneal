@@ -63,9 +63,9 @@ coordinates, raw-incumbent retention and actual callback accounting.
 
 * Entry points and channels
 
-The [[file:../../../src/methods/ensemble.rs][atomic ensemble runner]], the
-[[file:../../../src/methods/box_hopping.rs][box ensemble runner]], and the
-[[file:../../../examples/lj_cluster_search.rs][cooperative LJ driver]] do not
+The [[https://github.com/HaoZeke/anneal/blob/main/src/methods/ensemble.rs][atomic ensemble runner]], the
+[[https://github.com/HaoZeke/anneal/blob/main/src/methods/box_hopping.rs][box ensemble runner]], and the
+[[https://github.com/HaoZeke/anneal/blob/main/examples/lj_cluster_search.rs][cooperative LJ driver]] do not
 have interchangeable communication configurations.
 
 | Path | Information exchanged | Consumer and direct effect |
@@ -78,7 +78,7 @@ have interchangeable communication configurations.
 | Census-bus well messages | Descriptor centres and accumulated well depths | A =MergeBias= checkpoint action updates local well depths |
 | Catalog coordinator | Validated candidates, policy state, population plans and work records | Hearing, population and other boundary policies can construct or adopt coordinates |
 
-The [[file:../../../src/python.rs][Python binding]] dispatches
+The [[https://github.com/HaoZeke/anneal/blob/main/src/python.rs][Python binding]] dispatches
 =ensemble_optimize= through =ensemble_hop_optimize=. With a gradient it uses
 the box-gradient path. Without a gradient, two or more replicas use the
 values-only box path; one replica uses the portfolio and has no minimum-history
@@ -88,7 +88,7 @@ so an external potential handle need not be shared between replicas.
 
 ** Persistent portfolio replicas
 
-The [[file:../../../src/methods/portfolio/ensemble.rs][portfolio ensemble]]
+The [[https://github.com/HaoZeke/anneal/blob/main/src/methods/portfolio/ensemble.rs][portfolio ensemble]]
 keeps one uninterrupted multi-arm controller per replica. Its bandit,
 populations, occupied states, local archive and random stream remain private.
 Replica count splits one aggregate objective-plus-gradient allowance; it does
@@ -554,7 +554,7 @@ These checks establish measurement invariants, not an optimization benefit.
 Three different questions require three different checks.
 
 1. /Is this an admissible minimum report?/ A
-   [[file:../../../src/methods/cluster_hopping.rs][=QuenchBoundary=]] carries
+   [[https://github.com/HaoZeke/anneal/blob/main/src/methods/cluster_hopping.rs][QuenchBoundary]] carries
    the energy, coordinates and fresh validation gradient. =MinimumHistory=
    requires a valid boundary and a maximum absolute gradient component below
    its configured tolerance. The atomic runner also has its own relaxation
@@ -569,16 +569,16 @@ Three different questions require three different checks.
    admission rules, not a proof of global optimality or a positive-definite
    Hessian.
 2. /Is this the same minimum?/ The
-   [[file:../../../src/methods/minima_hopping/history.rs][minimum history]]
+   [[https://github.com/HaoZeke/anneal/blob/main/src/methods/minima_hopping/history.rs][minimum history]]
    delegates identity to =PesNetwork= and the configured
-   [[file:../../../src/pes_exploration.rs][=ExactStructureWitness=]]. A
+   [[https://github.com/HaoZeke/anneal/blob/main/src/pes_exploration.rs][ExactStructureWitness]]. A
    descriptor orders comparisons; descriptor proximity alone does not
    identify a minimum. The box witness compares each coordinate difference
    against =identity_tol * max(box_width, 1e-12)=, with default
    ~identity_tol=1e-3~. Here "exact history" means witness-based identity
    under this declared numerical rule, not exact real arithmetic.
 3. /Are the structures nearby packings?/ The
-   [[file:../../../src/catalog/packing.rs][packing map]] uses leader-clustered
+   [[https://github.com/HaoZeke/anneal/blob/main/src/catalog/packing.rs][packing map]] uses leader-clustered
    local environments and normalized class histograms. =nearby_packing=
    constructs a pairwise book and tests histogram L1 distance against
    ~PACKING_LINK=0.35~. Community calculations can connect structures through
@@ -587,8 +587,8 @@ Three different questions require three different checks.
    population group per energy funnel.
 
 Catalog admission is another boundary. A
-[[file:../../../src/catalog/validator.rs][=CandidateRecord=]] includes the
-[[file:../../../src/catalog/signature.rs][system signature]], producer
+[[https://github.com/HaoZeke/anneal/blob/main/src/catalog/validator.rs][CandidateRecord]] includes the
+[[https://github.com/HaoZeke/anneal/blob/main/src/catalog/signature.rs][system signature]], producer
 forces and convergence status, descriptor schema, coordinates and provenance.
 The validator checks compatibility and a fresh receiving-side potential
 evaluation. This signature-checked catalog protocol must not be attributed to
@@ -609,7 +609,7 @@ minima accepted by a chain. An unaccepted archived identity can still be new
 for exclusion purposes. =Observed= counts every certified observation and is
 reported as =observed-exclusion=. Their visit counts are not interchangeable.
 
-The [[file:../../../src/methods/minima_hopping.rs][escape controller]]
+The [[https://github.com/HaoZeke/anneal/blob/main/src/methods/minima_hopping.rs][escape controller]]
 distinguishes =Same=, =Known= and =New=. =Same= requires that the reached
 identity be the identity of the occupied coordinates. A minimum known only
 through another replica is =Known=, even if the local controller has never
@@ -623,13 +623,13 @@ this hook interface does not make observation, local acceptance and acceptance
 publication one atomic transaction.
 
 The hand-written NVE comparison in
-[[file:../../../examples/lj_joint_optimum.rs][=lj_joint_optimum=]] uses a
+[[https://github.com/HaoZeke/anneal/blob/main/examples/lj_joint_optimum.rs][lj_joint_optimum]] uses a
 different path: =observe_history= holds the history guard while its callback
 classifies the visit, decides threshold acceptance and calls =mark_accepted=.
 That broader transaction must not be inferred for the generic hook wrappers.
 
 With the =history-nng= feature, box shared history can use
-[[file:../../../src/history_nng.rs][=HistoryNngClient=]] and its request/reply
+[[https://github.com/HaoZeke/anneal/blob/main/src/history_nng.rs][HistoryNngClient]] and its request/reply
 server instead of the in-process mutex table. =HISTORY_NNG= selects the
 endpoint and ~HISTORY_NNG_SERVE=1~ requests a local server. The client sends
 energy, design coordinates, gradient and box widths, and receives identity
@@ -661,7 +661,7 @@ guarantee.
 
 ** Catalog byte-stream carrier
 
-The [[file:../../../src/nng_rpc.rs][catalog carrier]] transports the Cap'n Proto
+The [[https://github.com/HaoZeke/anneal/blob/main/src/nng_rpc.rs][catalog carrier]] transports the Cap'n Proto
 conversation over an NNG Pair socket. Its =ANIO= version-one framing is
 separate from the catalog schema, the history request/reply protocol and
 census pub/sub. Both stream endpoints must speak that framing version.
@@ -694,7 +694,7 @@ cache can still perform separate validations.
 
 ** Live-minimum census
 
-[[file:../../../src/census_bus.rs][=CensusBus=]] stores the latest record for
+[[https://github.com/HaoZeke/anneal/blob/main/src/census_bus.rs][CensusBus]] stores the latest record for
 each directly heard peer. Changed coordinates or energy make a fresh
 observation; hop-only refreshes update retained state without another fresh
 event. A changed minimum publishes at an eligible checkpoint, and an unchanged
@@ -748,7 +748,7 @@ advantage over independent chains.
 ** Well-table gossip
 
 A well table contains descriptor centres and bias depths, not live structures
-to adopt. [[file:../../../src/bias.rs][=BasinBias::merge_wells=]] applies
+to adopt. [[https://github.com/HaoZeke/anneal/blob/main/src/bias.rs][BasinBias::merge_wells]] applies
 =(1-weight)*local_depth + weight*peer_depth= to matching wells and opens
 unmatched peer wells at =weight*peer_depth=. A complete table treats absent
 local wells as zero on the peer and attenuates them; a top-k table does not.
@@ -766,7 +766,7 @@ automatic conservation or convergence guarantees.
 
 ** Shared deposits
 
-The atomic runner's [[file:../../../src/shared_bias.rs][=SharedDeposits=]]
+The atomic runner's [[https://github.com/HaoZeke/anneal/blob/main/src/shared_bias.rs][SharedDeposits]]
 exchanges descriptor-centre visit deltas. Each reader has a cursor, excludes
 its own publications and drains each retained foreign batch once; pruning
 waits for all readers. =DepositDescriptors= applies the counts to the local
@@ -840,7 +840,7 @@ must implement the declared periodic and frozen-coordinate equivalences.
 
 * Colored-noise state and search ownership
 
-The [[file:../../../src/methods/gle_langevin.rs][GLE driver]] is a standalone
+The [[https://github.com/HaoZeke/anneal/blob/main/src/methods/gle_langevin.rs][GLE driver]] is a standalone
 annealing method and an arm of the gradient-enabled portfolio. It is not a
 move in the communicating atomic or box-hop loops. The thermostat's physical
 momentum and auxiliary rows form one correlated state. Temperature changes
@@ -864,8 +864,8 @@ in both box paths. In the atomic runner, two-choice family crowding can return
 coordinate-changing restart, even though the information that triggers it is
 an occupied-family observation rather than a transmitted parent structure.
 
-The [[file:../../../src/catalog_rpc/server.rs][catalog coordinator]] and the
-[[file:../../../examples/lj_cluster_search.rs][LJ checkpoint handler]] also
+The [[https://github.com/HaoZeke/anneal/blob/main/src/catalog_rpc/server.rs][catalog coordinator]] and the
+[[https://github.com/HaoZeke/anneal/blob/main/examples/lj_cluster_search.rs][LJ checkpoint handler]] also
 support hearing, population assignments and catalog-derived boundary
 proposals. Population synchronization can return a parent and rejuvenation
 plan; the receiving driver constructs a proposal and routes it through a
@@ -907,7 +907,7 @@ refinement and finite-difference certification consume objective calls;
 the absence of a user gradient does not make those probes free. Numerical
 derivative estimates do not increment the count of user gradient callbacks.
 
-The [[file:../../../src/cooperative_search/ledger.rs][cooperative ledger]]
+The [[https://github.com/HaoZeke/anneal/blob/main/src/cooperative_search/ledger.rs][cooperative ledger]]
 charges quench work, fresh validation, retries, auxiliary potential calls,
 basin escapes and saddle rides. Descriptor evaluation, Cartesian proposal
 construction and communication fallback markers carry no potential calls.
@@ -929,12 +929,12 @@ results remain a separate requirement.
 - Polling one message class must preserve unread notifications of the other.
   The census =poll_wells= path shares =drain= with live-minimum polling, so
   updating =latest= is insufficient if the fresh-event return is discarded.
-  [[file:../../../tests/census_bus_delivery.rs][Census delivery regressions]]
+  [[https://github.com/HaoZeke/anneal/blob/main/tests/census_bus_delivery.rs][Census delivery regressions]]
   include =polling_wells_preserves_a_fresh_minimum_until_it_is_polled_once=
   and =interleaved_wells_and_minima_retain_each_notification_once=.
 - Accepted coordinates without a history report must not retain the occupied
   ID of another structure. The
-  [[file:../../../src/methods/box_hopping.rs][box adoption regressions]] include
+  [[https://github.com/HaoZeke/anneal/blob/main/src/methods/box_hopping.rs][box adoption regressions]] include
   =accepted_uncertified_trial_clears_the_occupied_history_identity= and
   =return_after_uncertified_adoption_uses_population_known_feedback=, with
   companion certified-adoption and rejected-trial checks. The same invariant

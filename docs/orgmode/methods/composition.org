@@ -293,8 +293,8 @@ digraph composition {
 
 * Corrections and precise terminology
 
-Three points in the narrative above use looser language than the code
-supports. Stated precisely, with the file:line evidence.
+The source files and line numbers below show where the implementation
+qualifies three claims in the walkthrough.
 
 ** The five-fold typed design
 
