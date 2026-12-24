@@ -6,6 +6,63 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 <!-- towncrier release notes start -->
 
+## [0.15.0](https://github.com/HaoZeke/anneal/tree/v0.15.0) - 2026-12-24
+
+### Removed
+
+- **Breaking:** the public module ``types``. It was empty.
+
+### Added
+
+- **Breaking:** ``PesExplorationConfig::saddle_time_step`` sets the opening time
+  step of the climb to a saddle. A literal that names every field needs the new
+  one. The default of 0.1 suits energies in eV and lengths in angstrom; a surface
+  in other units needs its own value. A climb along a stiff curved valley no
+  longer leaves the valley at its start.
+
+### Changed
+
+- **Breaking:** ``IrcKind::Gs2`` takes the Gonzalez-Schlegel step its name
+  promises: the energy minimum on a sphere of half a step about a pivot half a
+  step down the gradient. The sphere about the last point that it selected
+  before is ``IrcKind::SellaSphere`` and stays the default.
+- **Breaking:** ``PesNetworkDatabase`` writes version 4 of its frames, which keeps the whole record of each minimum and saddle: the gradient, the stop, the charge and the solver as well. It also keeps the saddles whose two branches ended in one minimum, and the evaluations of each stage of the ride to a saddle. A snapshot of an older version has none of these and is refused with its version number.
+- **Breaking:** the minima and saddles of ``pes_exploration`` are records of the type ``rgmin::StationaryPoint``. Each holds its value, its coordinates, its gradient with two norms, why its run stopped, what the run cost and the settings of its solver, and a saddle also its lowest eigenpair and its number of negative eigenvalues.
+  ``quench_minimum`` and ``quench_minimum_with_norm`` return that type in place of ``QuenchedMinimum``, and ``SourceEscapeOutcome::Converged`` holds it in place of ``SourceEscapeRecord``.
+  ``MinimumRecord::stationary`` and ``NdMinimumRecord::stationary`` replace the fields ``energy``, ``coordinates`` and ``max_gradient``. ``SaddleConnection::saddle`` and ``NdSaddleConnection::saddle`` replace ``saddle_energy``, ``saddle_coordinates``, ``saddle_max_gradient``, ``curvature``, ``lowest_mode`` and ``negative_modes``. ``lowest_eigenpair`` and ``negative_modes`` read the spectrum of a record.
+  ``admit_minimum`` and ``admit_minimum_with_context`` take a record and refuse one whose run did not settle or that has a counted negative curvature. ``NdPesNetwork::admit_minimum`` therefore returns a ``Result``.
+  ``CartesianConnectionAttempt`` and ``NdConnectionAttempt`` are one generic type, ``ConnectionAttempt``. The records of a network and the attempts are non-exhaustive.
+- **Breaking:** the solver, saddle, descriptor and neighbour-list crates are the current releases:
+  ``rgmin`` 2.1.0, ``rgsaddle`` 3.1.0, ``rgsafemath-core`` 0.11.0,
+  ``rgdesc-core`` 0.4.2 and ``linkcell`` 0.8.8. Types of ``rgmin``, ``rgsaddle``,
+  ``rgdesc-core`` and ``readcon-db`` are part of the interface, so a program that
+  names them needs these versions. The minimum Rust version stays 1.89. Every
+  quench still takes its steps from the strong Wolfe search.
+- Structures are read with ``readcon-core`` 0.27.3 and ``readcon-db`` 0.4.0.
+  A build from source now needs a C compiler and CMake, because ``readcon-core`` compiles zlib-ng.
+  Unit names are case sensitive: ``MinimaCorpus::record`` refuses ``Hartree`` and takes ``hartree``.
+  A frame that ``PesNetworkDatabase`` or ``MinimaCorpus`` writes carries the current patch level of the CON specification, so its content hash, and with it ``PesSnapshotReceipt::frame_hashes``, differs from the one an older version gives the same structure. A minima corpus written by an older version stays readable.
+- The branches of a ride to a saddle come from ``rgsaddle::edge_with_quench``.
+  ``ConnectionAttempt::edge`` is its record of the edge: the saddle, both ends with their barriers, the reaction path, the evaluations of each stage and the error that stopped one.
+  ``charge`` on ``SaddleConnection`` and ``NdSaddleConnection`` splits the evaluations of a ride into search, path and quench, and ``NdSaddleConnection::irc_at_minimum`` says whether each branch met its force condition. ``failed_searches`` on ``PesNetwork`` and ``NdPesNetwork`` keeps the rides that found no edge.
+  The negative curvatures of both ends are counted like those of the saddle, and each end carries its lowest eigenpair. A path along a symmetric ridge can end on another saddle: the ride then returns ``NotMinimum`` and no connection. A count costs at most one central difference for each coordinate and belongs to ``RideCharge::quench``.
+  Both branches run before the first end is quenched, the reverse branch first. A ride whose first end does not settle therefore costs more evaluations than before. The error of a failed path names its branch and counts its steps from one.
+
+### Fixed
+
+- A molecular quench goes on after trial steps that break a declared bond.
+  Such a step never calls the potential, but it was counted as a failed call,
+  and the second one ended the quench at its start.
+- A quench that holds its stereocentres no longer takes a contact repair that
+  turns one of them over.
+- A ride to a saddle holds its frozen atoms also when the surface reports a force on them. The quenches of its start and of both ends moved them, while the search for the saddle did not.
+- A source escape whose surface reports a spent budget of its own is no longer recorded as one that spent its evaluation budget.
+  The hybrid explorers read that from the text of the error; ``SourceEscapeFailure::budget_exhausted`` states it now, and a literal that names every field needs the new one.
+- Links between manual chapters open the rendered pages and preserve section fragments.
+- ``conf::apply_soap_toml`` leaves the spec as it was when it refuses a document. The keys before the refused one were already written.
+  ``conf::rgdesc_soap_config_from_toml`` refuses a setting that nothing reads and names it: a factor of the automatic scale without ``auto_scale_from_rnn = true``, and a smoothing width with the smoothing ``none``.
+
+
 ## [0.14.0](https://github.com/HaoZeke/anneal/tree/v0.14.0) - 2026-12-23
 
 ### Added
