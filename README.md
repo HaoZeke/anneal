@@ -459,7 +459,7 @@ mechanism as it fires, plus a dataflow diagram:
 |---|---|
 | Local search | Quenching, screening, biased hopping, move kernels, stall escapes |
 | Learned allocation | Thompson/depth/contextual allocators, budget-window temperature, regime selection |
-| Descriptors and identity | SOAP/ACE spaces, featomic, IRA/SOFI shape matching, census calibration |
+| Descriptors and identity | SOAP/ACE spaces, featomic keys (feature `featomic`), IRA/SOFI shape matching (feature `ira`), census calibration |
 | Cooperative layer | Catalog/census, policy, boundary transport, descriptor holes, Feynman-Kac population epochs, spectral referee, umbrella bridges, the Cap'n Proto protocol |
 | Population methods | CSA bank, archive search, splice, portfolio, replica exchange, warm L-BFGS |
 | Statistics and accounting | Cooperative and local ledgers, Good-Turing census accounting, paired-seed evaluation methodology |
