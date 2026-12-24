@@ -46,7 +46,15 @@ block, which ox-rst copies through."
     (unless (zerop (call-process "pandoc" nil nil nil
                                  "-f" "markdown+tex_math_single_backslash"
                                  "-t" "rst" markdown "-o" body))
-      (error "pandoc could not convert %s" markdown))))
+      (error "pandoc could not convert %s" markdown))
+    ;; The changelog lives at the root of the manual. Link to the exported
+    ;; chapter and let Sphinx verify the target for each output format.
+    (with-temp-buffer
+      (insert-file-contents body)
+      (goto-char (point-min))
+      (while (re-search-forward "`docs/source/\\([[:alnum:]_./-]+\\) <docs/source/\\1\\.rst>`__?" nil t)
+        (replace-match ":doc:`/\\1`" t))
+      (write-region (point-min) (point-max) body nil 'silent))))
 
 (defun radsex-export-all ()
   "Export all orgmode files under docs/orgmode/ to RST under docs/source/.
