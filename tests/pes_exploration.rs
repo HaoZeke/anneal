@@ -13,9 +13,9 @@ use anneal_core::pes_exploration::{
     discover_cartesian_mode_connection_with_budget, discover_mode_connection, lowest_eigenpair,
     negative_modes, stationary_index, stationary_index_cartesian,
 };
-#[cfg(feature = "rgsaddle")]
-use ndarray::array;
 use ndarray::{Array1, ArrayView1};
+#[cfg(feature = "rgsaddle")]
+use ndarray::{array, s};
 
 #[cfg(feature = "rgsaddle")]
 struct DoubleWell;
@@ -176,6 +176,29 @@ impl PesSurface for CountingRadialPairBarrier {
     fn evaluate(&self, coordinates: ArrayView1<f64>) -> Result<(f64, Array1<f64>), Self::Error> {
         self.calls.fetch_add(1, Ordering::Relaxed);
         RadialPairBarrier.evaluate(coordinates)
+    }
+}
+
+/// Two atoms with a barrier between them along `x`. Their forces are opposite:
+/// the surface knows of no atom that a caller holds.
+#[cfg(feature = "rgsaddle")]
+struct LinePairBarrier;
+
+#[cfg(feature = "rgsaddle")]
+impl PesSurface for LinePairBarrier {
+    type Error = Infallible;
+
+    fn evaluate(&self, coordinates: ArrayView1<f64>) -> Result<(f64, Array1<f64>), Self::Error> {
+        let apart = |axis: usize| coordinates[3 + axis] - coordinates[axis];
+        let shifted = apart(0) - 1.0;
+        let energy = (shifted * shifted - 0.25).powi(2) + apart(1).powi(2) + apart(2).powi(2);
+        let along = [
+            4.0 * shifted * (shifted * shifted - 0.25),
+            2.0 * apart(1),
+            2.0 * apart(2),
+        ];
+        let gradient = along.map(|component| -component).into_iter().chain(along);
+        Ok((energy, gradient.collect()))
     }
 }
 
@@ -497,6 +520,64 @@ fn budgeted_atomistic_ride_preserves_free_mode_index_certification() {
     assert_eq!(negative_modes(&connection.saddle), Some(1));
     assert_eq!(network.minimum_count(), 2);
     assert_eq!(network.saddle_count(), 1);
+}
+
+/// The first atom keeps the bits of the start in every stage of the ride. The
+/// second one goes over the barrier of `(s^2 - 1/4)^2` at `s = 0`, from the
+/// distance 1/2 to 3/2.
+#[cfg(feature = "rgsaddle")]
+#[test]
+fn a_ride_holds_its_frozen_atoms_against_the_force_of_the_surface() {
+    let descriptor_space = universal_descriptor_space(DescriptorGeometry::finite(1.0).unwrap());
+    let mut network = PesNetwork::new();
+    let config = PesExplorationConfig {
+        quench_gradient_tolerance: 1e-8,
+        saddle_force_tolerance: 1e-6,
+        saddle_displacement: 0.1,
+        irc_step: 0.05,
+        ..PesExplorationConfig::default()
+    };
+    let start = array![0.1, -0.2, 0.3, 0.72, -0.15, 0.34];
+
+    let attempt = discover_cartesian_mode_connection_with_budget(
+        &LinePairBarrier,
+        &descriptor_space,
+        &mut network,
+        start.view(),
+        array![1.0, 1.0].view(),
+        &[true, false],
+        array![0.0, 0.0, 0.0, 1.0, 0.0, 0.0].view(),
+        Some(&[1, 1]),
+        &config,
+        &CartesianWitness { tolerance: 1e-4 },
+        u64::MAX,
+    );
+
+    let saddle = attempt.connection.unwrap().saddle;
+    let path = attempt.edge.unwrap().path.unwrap();
+    let minima = || network.minima().iter().map(|minimum| &minimum.stationary);
+    let held = start.slice(s![..3]);
+    let points = minima().map(|minimum| &minimum.point).chain(&path.points);
+    for point in points.chain([&saddle.point]) {
+        assert_eq!(point.slice(s![..3]), held);
+    }
+    let mut distances: Vec<f64> = minima()
+        .map(|minimum| minimum.point[3] - minimum.point[0])
+        .collect();
+    distances.sort_by(f64::total_cmp);
+    // The remaining force over the curvature is the distance to the exact
+    // point. The curvature along `x` is 2 at the minima and -1 at the saddle,
+    // and constant to one per cent over that distance.
+    let near = |found: f64, exact: f64, force: f64, curvature: f64| {
+        (found - exact).abs() <= 1.01 * force / curvature
+    };
+    let quenched = config.quench_gradient_tolerance;
+    assert_eq!(distances.len(), 2);
+    assert!(near(distances[0], 0.5, quenched, 2.0));
+    assert!(near(distances[1], 1.5, quenched, 2.0));
+    let climbed = saddle.point[3] - saddle.point[0];
+    assert!(near(climbed, 1.0, config.saddle_force_tolerance, 1.0));
+    assert!((saddle.value - 0.0625).abs() < 1e-12);
 }
 
 #[cfg(feature = "rgsaddle")]

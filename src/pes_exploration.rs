@@ -1942,6 +1942,36 @@ where
     }
 }
 
+/// A surface without a force on the atoms that a structure holds.
+///
+/// Every stage of a ride moves along the gradient, so these atoms stay where
+/// they are whether the surface knows about them or not.
+#[cfg(feature = "rgsaddle")]
+struct HeldSurface<'a, S: ?Sized> {
+    surface: &'a S,
+    /// One entry per atom, true for one that does not move. Empty when every
+    /// atom is free.
+    frozen_atoms: &'a [bool],
+}
+
+#[cfg(feature = "rgsaddle")]
+impl<S> PesSurface for HeldSurface<'_, S>
+where
+    S: PesSurface + ?Sized,
+{
+    type Error = S::Error;
+
+    fn evaluate(&self, coordinates: ArrayView1<f64>) -> Result<(f64, Array1<f64>), Self::Error> {
+        let (energy, mut gradient) = self.surface.evaluate(coordinates)?;
+        for (component, held) in gradient.iter_mut().zip(per_coordinate(self.frozen_atoms)) {
+            if held {
+                *component = 0.0;
+            }
+        }
+        Ok((energy, gradient))
+    }
+}
+
 /// A mask of atoms as one of Cartesian coordinates.
 #[cfg(feature = "rgsaddle")]
 fn per_coordinate(atoms: &[bool]) -> impl Iterator<Item = bool> + '_ {
@@ -3415,9 +3445,10 @@ where
 
 /// Discover an atomistic connection and certify its index only on free modes.
 ///
-/// The descriptor geometry determines whether rotations are rigid symmetries;
-/// `frozen_atoms` removes externally fixed coordinates. This is the production
-/// path for finite clusters, molecules, and periodic surfaces. The native
+/// The descriptor geometry determines whether rotations are rigid symmetries.
+/// The atoms in `frozen_atoms` stay where `start` has them in every stage, also
+/// when the surface reports a force on them. This is the production path for
+/// finite clusters, molecules, and periodic surfaces. The native
 /// [`discover_mode_connection`] path remains available for Cartesian-shaped
 /// mathematical surfaces whose coordinates do not obey atomistic symmetries.
 ///
@@ -3853,7 +3884,11 @@ where
         cartesian_index,
         irc_step,
     } = atoms;
-    let surface = &BudgetedSurface::new(surface, maximum_evaluations);
+    let held = HeldSurface {
+        surface,
+        frozen_atoms: frozen_atoms.unwrap_or_default(),
+    };
+    let surface = &BudgetedSurface::new(&held, maximum_evaluations);
 
     let search = |origin: &StationaryPoint| {
         let quenched = surface.charged();
