@@ -236,6 +236,22 @@ impl RigidBodyGeometry {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct StoredRigidBody {
+    sites: Vec<[f64; 3]>,
+    species: Vec<u32>,
+    #[serde(default)]
+    bonds: Vec<[usize; 2]>,
+}
+
+impl TryFrom<StoredRigidBody> for RigidBodyGeometry {
+    type Error = &'static str;
+
+    fn try_from(stored: StoredRigidBody) -> Result<Self, Self::Error> {
+        Self::new_bonded(stored.sites, stored.species, stored.bonds)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::RigidBodyGeometry;
@@ -289,21 +305,5 @@ mod tests {
         let back: RigidBodyGeometry = serde_json::from_str(&text).expect("deserialize");
         assert!(back.bonds().is_empty());
         assert_eq!(back.sites(), plain.sites());
-    }
-}
-
-#[derive(serde::Deserialize)]
-struct StoredRigidBody {
-    sites: Vec<[f64; 3]>,
-    species: Vec<u32>,
-    #[serde(default)]
-    bonds: Vec<[usize; 2]>,
-}
-
-impl TryFrom<StoredRigidBody> for RigidBodyGeometry {
-    type Error = &'static str;
-
-    fn try_from(stored: StoredRigidBody) -> Result<Self, Self::Error> {
-        Self::new_bonded(stored.sites, stored.species, stored.bonds)
     }
 }
