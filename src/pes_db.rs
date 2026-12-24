@@ -18,8 +18,8 @@ use crate::descriptor_space::{
     DescriptorBlockKind, DescriptorGeometry, DescriptorSpace, DescriptorVector,
 };
 use crate::pes_exploration::{
-    MinimumRecord, PesNetwork, RideMethod, SaddleConnection, StructureContext, lowest_eigenpair,
-    negative_modes,
+    MinimumRecord, PesNetwork, RideCharge, RideMethod, SaddleConnection, StructureContext,
+    lowest_eigenpair, negative_modes,
 };
 
 const METADATA_KEY: &str = "anneal_pes";
@@ -216,6 +216,10 @@ impl PesNetworkDatabase {
     }
 
     /// Append one immutable network snapshot as a readcon-db trajectory.
+    ///
+    /// Its frames are the minima, the connections, and the saddles whose two
+    /// branches ended in one minimum. A search that found no edge has no
+    /// frame: `PesNetwork::failed_searches` is not part of a snapshot.
     pub fn write_snapshot(
         &self,
         snapshot_id: u64,
@@ -230,12 +234,17 @@ impl PesNetworkDatabase {
         }
         validate_network(network)?;
 
-        let mut frames = Vec::with_capacity(network.minimum_count() + network.saddle_count());
+        let mut frames = Vec::new();
         for minimum in network.minima() {
             frames.push(frame_for_minimum(snapshot_id, minimum, provenance)?);
         }
-        for saddle in network.saddles() {
-            frames.push(frame_for_saddle(snapshot_id, saddle, provenance)?);
+        for (saddles, joined) in [
+            (network.saddles(), true),
+            (network.unresolved_saddles(), false),
+        ] {
+            for saddle in saddles {
+                frames.push(frame_for_saddle(snapshot_id, saddle, joined, provenance)?);
+            }
         }
         self.corpus.append_trajectory_frames_with_precision(
             snapshot_id,
@@ -281,6 +290,7 @@ impl PesNetworkDatabase {
 
         let mut minima = Vec::<Option<MinimumRecord>>::new();
         let mut saddles = Vec::<Option<SaddleConnection>>::new();
+        let mut unresolved_saddles = Vec::<Option<SaddleConnection>>::new();
         let mut provenance = None;
         let mut frame_hashes = Vec::with_capacity(trajectory.n_frames as usize);
         for frame_idx in 0..trajectory.n_frames {
@@ -334,32 +344,43 @@ impl PesNetworkDatabase {
                 )?,
                 RecordMetadata::Saddle {
                     id,
+                    joined,
                     origin,
                     endpoints,
                     point,
                     ride_method,
                     irc_at_minimum,
-                } => insert_record(
-                    &mut saddles,
-                    id,
-                    SaddleConnection {
+                    charge,
+                } => {
+                    let (records, kind) = if joined {
+                        (&mut saddles, "saddle")
+                    } else {
+                        (&mut unresolved_saddles, "unresolved saddle")
+                    };
+                    insert_record(
+                        records,
                         id,
-                        origin,
-                        endpoints,
-                        saddle: point.stationary(coordinates)?,
-                        context,
-                        descriptor,
-                        ride_method: named(&RIDES, &ride_method)?,
-                        irc_at_minimum,
-                    },
-                    "saddle",
-                )?,
+                        SaddleConnection {
+                            id,
+                            origin,
+                            endpoints,
+                            saddle: point.stationary(coordinates)?,
+                            context,
+                            descriptor,
+                            ride_method: named(&RIDES, &ride_method)?,
+                            irc_at_minimum,
+                            charge,
+                        },
+                        kind,
+                    )?;
+                }
             }
         }
 
         let minima = collect_records(minima, "minimum")?;
         let saddles = collect_records(saddles, "saddle")?;
-        let network = PesNetwork::from_records(minima, saddles);
+        let unresolved_saddles = collect_records(unresolved_saddles, "unresolved saddle")?;
+        let network = PesNetwork::from_records(minima, saddles, unresolved_saddles);
         validate_network(&network)?;
         Ok(StoredPesNetwork {
             network,
@@ -535,11 +556,14 @@ enum RecordMetadata {
     },
     Saddle {
         id: usize,
+        /// False for a saddle whose branches ended in one minimum.
+        joined: bool,
         origin: usize,
         endpoints: [usize; 2],
         point: PointMetadata,
         ride_method: String,
         irc_at_minimum: [bool; 2],
+        charge: RideCharge,
     },
 }
 
@@ -743,6 +767,7 @@ fn frame_for_minimum(
 fn frame_for_saddle(
     snapshot_id: u64,
     connection: &SaddleConnection,
+    joined: bool,
     provenance: &PesProvenance,
 ) -> Result<ConFrame, PesDbError> {
     frame_for_record(
@@ -752,11 +777,13 @@ fn frame_for_saddle(
         &connection.descriptor,
         RecordMetadata::Saddle {
             id: connection.id,
+            joined,
             origin: connection.origin,
             endpoints: connection.endpoints,
             point: PointMetadata::of(&connection.saddle)?,
             ride_method: name_of(&RIDES, &connection.ride_method)?,
             irc_at_minimum: connection.irc_at_minimum,
+            charge: connection.charge,
         },
         provenance,
     )
@@ -953,35 +980,37 @@ fn validate_network(network: &PesNetwork) -> Result<(), PesDbError> {
         }
         validate_context(&minimum.context, minimum.stationary.point.len())?;
     }
-    for (id, connection) in network.saddles().iter().enumerate() {
-        if connection.id != id {
-            return Err(PesDbError::InvalidRecord(
-                "saddle ids are not contiguous".into(),
-            ));
+    for connections in [network.saddles(), network.unresolved_saddles()] {
+        for (id, connection) in connections.iter().enumerate() {
+            if connection.id != id {
+                return Err(PesDbError::InvalidRecord(
+                    "saddle ids are not contiguous".into(),
+                ));
+            }
+            if connection.origin >= network.minimum_count()
+                || connection
+                    .endpoints
+                    .iter()
+                    .any(|endpoint| *endpoint >= network.minimum_count())
+            {
+                return Err(PesDbError::InvalidRecord(
+                    "saddle references a missing minimum".into(),
+                ));
+            }
+            if negative_modes(&connection.saddle) != Some(1) {
+                return Err(PesDbError::InvalidRecord(
+                    "stored saddle is not certified index one".into(),
+                ));
+            }
+            if lowest_eigenpair(&connection.saddle)
+                .is_none_or(|(_, mode)| mode.dot(mode) <= f64::EPSILON)
+            {
+                return Err(PesDbError::InvalidRecord(
+                    "stored saddle has an invalid lowest mode".into(),
+                ));
+            }
+            validate_context(&connection.context, connection.saddle.point.len())?;
         }
-        if connection.origin >= network.minimum_count()
-            || connection
-                .endpoints
-                .iter()
-                .any(|endpoint| *endpoint >= network.minimum_count())
-        {
-            return Err(PesDbError::InvalidRecord(
-                "saddle references a missing minimum".into(),
-            ));
-        }
-        if negative_modes(&connection.saddle) != Some(1) {
-            return Err(PesDbError::InvalidRecord(
-                "stored saddle is not certified index one".into(),
-            ));
-        }
-        if lowest_eigenpair(&connection.saddle)
-            .is_none_or(|(_, mode)| mode.dot(mode) <= f64::EPSILON)
-        {
-            return Err(PesDbError::InvalidRecord(
-                "stored saddle has an invalid lowest mode".into(),
-            ));
-        }
-        validate_context(&connection.context, connection.saddle.point.len())?;
     }
     Ok(())
 }

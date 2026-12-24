@@ -913,7 +913,7 @@ mod tests {
             .collect();
         AtomisticHybridReport {
             identity_domain: "boundary".into(),
-            network: PesNetwork::from_records(vec![minimum], Vec::new()),
+            network: PesNetwork::from_records(vec![minimum], Vec::new(), Vec::new()),
             policy: AtomisticHybridPolicy::Adaptive,
             charged_evaluations: 10,
             events,

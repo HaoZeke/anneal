@@ -1,0 +1,4 @@
+The branches of a ride to a saddle come from ``rgsaddle::edge_with_quench``.
+``ConnectionAttempt::edge`` is its record of the edge: the saddle, both ends with their barriers, the reaction path, the evaluations of each stage and the error that stopped one.
+``charge`` on ``SaddleConnection`` and ``NdSaddleConnection`` splits the evaluations of a ride into search, path and quench, and ``NdSaddleConnection::irc_at_minimum`` says whether each branch met its force condition. ``failed_searches`` on ``PesNetwork`` and ``NdPesNetwork`` keeps the rides that found no edge.
+Both branches run before the first end is quenched, the reverse branch first. A ride whose first end does not settle therefore costs more evaluations than before. The error of a failed path names its branch and counts its steps from one.
