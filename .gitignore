@@ -342,3 +342,4 @@ paper/jctc/**/*.tar.xz
 
 # The manuscript tree lives in its own repository. A checkout may link it here.
 /paper/jctc
+/docs/source/404.html

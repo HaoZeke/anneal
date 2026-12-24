@@ -13,10 +13,9 @@ All three occupy the same five component slots; only the concrete =Cool=, =Neigh
 #+begin_export rst
 .. admonition:: Reference
 
-   The typed component algebra and the reduction of the three
-   Generalized-SA families to the five slots are documented in the reference
-   paper (see [[file:../used_by.org][used_by]]) and in the reproducibility package
-   (SymPy witnesses of the four limit cases).
+   The paper in :doc:`../used_by` describes the typed component algebra
+   and reduces the three Generalized-SA families to five slots.
+   The reproducibility package includes SymPy proofs of the four limiting cases.
 #+end_export
 
 * Prerequisites
