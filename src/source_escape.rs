@@ -6,11 +6,9 @@
 //! the catalog's decision, so source generation and transition discovery can
 //! share evidence without conflating their search coordinates or their PES.
 
-use std::fmt::{Display, Formatter};
-use std::sync::atomic::{AtomicU64, Ordering};
+use ndarray::ArrayView1;
 
-use ndarray::{Array1, ArrayView1};
-
+use crate::evaluation_budget::BudgetedSurface;
 use crate::pes_exploration::{PesSurface, QuenchedMinimum, quench_minimum_with_norm};
 
 /// Numerical and evaluation-budget contract for one source escape.
@@ -42,6 +40,8 @@ pub struct SourceEscapeFailure {
     pub error: String,
     /// PES evaluations issued before the failure.
     pub charged_evaluations: u64,
+    /// Whether the quench asked for an evaluation beyond its budget.
+    pub budget_exhausted: bool,
 }
 
 /// Scientific result of one budgeted perturb--quench escape.
@@ -51,67 +51,6 @@ pub enum SourceEscapeOutcome {
     Converged(SourceEscapeRecord),
     /// The quench failed or exhausted its evaluation slice.
     Failed(SourceEscapeFailure),
-}
-
-#[derive(Debug)]
-enum LimitedSurfaceError {
-    Exhausted,
-    Surface(String),
-}
-
-impl Display for LimitedSurfaceError {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Exhausted => formatter.write_str("source escape evaluation budget exhausted"),
-            Self::Surface(error) => formatter.write_str(error),
-        }
-    }
-}
-
-struct LimitedSurface<'a, S: ?Sized> {
-    surface: &'a S,
-    maximum_evaluations: u64,
-    calls: AtomicU64,
-}
-
-impl<S: ?Sized> LimitedSurface<'_, S> {
-    fn calls(&self) -> u64 {
-        self.calls.load(Ordering::Relaxed)
-    }
-}
-
-fn reserve_evaluation(counter: &AtomicU64, maximum: u64) -> bool {
-    loop {
-        let current = counter.load(Ordering::Relaxed);
-        if current >= maximum {
-            return false;
-        }
-        if counter
-            .compare_exchange_weak(current, current + 1, Ordering::Relaxed, Ordering::Relaxed)
-            .is_ok()
-        {
-            return true;
-        }
-    }
-}
-
-impl<S> PesSurface for LimitedSurface<'_, S>
-where
-    S: PesSurface + ?Sized,
-{
-    type Error = LimitedSurfaceError;
-
-    fn evaluate(
-        &self,
-        coordinates: ArrayView1<'_, f64>,
-    ) -> Result<(f64, Array1<f64>), Self::Error> {
-        if !reserve_evaluation(&self.calls, self.maximum_evaluations) {
-            return Err(LimitedSurfaceError::Exhausted);
-        }
-        self.surface
-            .evaluate(coordinates)
-            .map_err(|error| LimitedSurfaceError::Surface(error.to_string()))
-    }
 }
 
 /// Quenches one caller-generated escape proposal under a hard PES-call cap.
@@ -128,11 +67,7 @@ pub fn quench_source_escape<S>(
 where
     S: PesSurface + ?Sized,
 {
-    let limited = LimitedSurface {
-        surface,
-        maximum_evaluations: config.maximum_evaluations,
-        calls: AtomicU64::new(0),
-    };
+    let limited = BudgetedSurface::new(surface, config.maximum_evaluations);
     let result = quench_minimum_with_norm(
         &limited,
         proposal,
@@ -140,7 +75,7 @@ where
         config.gradient_tolerance,
         config.gradient_norm_tolerance,
     );
-    let charged_evaluations = limited.calls();
+    let charged_evaluations = limited.charged();
     match result {
         Ok(minimum) => SourceEscapeOutcome::Converged(SourceEscapeRecord {
             minimum,
@@ -149,6 +84,7 @@ where
         Err(error) => SourceEscapeOutcome::Failed(SourceEscapeFailure {
             error: error.to_string(),
             charged_evaluations,
+            budget_exhausted: limited.exhausted(),
         }),
     }
 }

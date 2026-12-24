@@ -6,10 +6,7 @@
 //! through one hard counter. The receiving coordinator independently
 //! re-evaluates the structures and certifies the saddle index.
 
-use std::fmt::{self, Display};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-
-use ndarray::{Array1, ArrayView1};
+use ndarray::ArrayView1;
 
 use crate::catalog::euclidean_gradient_norm;
 use crate::catalog_rpc::{
@@ -17,6 +14,7 @@ use crate::catalog_rpc::{
     CatalogRideSaddleEvidence, CatalogRideWork,
 };
 use crate::descriptor_space::DescriptorSpace;
+use crate::evaluation_budget::BudgetedSurface;
 use crate::pes_exploration::{
     ExactStructureWitness, PesExplorationConfig, PesExplorationError, PesNetwork, PesSurface,
     RideModeDirection, SaddleConvergenceStage, deflate_cartesian_mode,
@@ -37,82 +35,6 @@ pub struct CatalogRideExecutionConfig {
     pub producer_event_sequence: u64,
     /// Producer cumulative PES counter before this experiment starts.
     pub producer_charged_work: u64,
-}
-
-#[derive(Debug)]
-enum BudgetedSurfaceError {
-    Exhausted,
-    Surface(String),
-}
-
-impl Display for BudgetedSurfaceError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Exhausted => formatter.write_str("ride PES-call budget exhausted"),
-            Self::Surface(message) => formatter.write_str(message),
-        }
-    }
-}
-
-struct BudgetedSurface<'a, S: ?Sized> {
-    inner: &'a S,
-    maximum: u64,
-    evaluations: AtomicU64,
-    exhausted: AtomicBool,
-}
-
-impl<'a, S: ?Sized> BudgetedSurface<'a, S> {
-    fn new(inner: &'a S, maximum: u64) -> Self {
-        Self {
-            inner,
-            maximum,
-            evaluations: AtomicU64::new(0),
-            exhausted: AtomicBool::new(false),
-        }
-    }
-
-    fn evaluations(&self) -> u64 {
-        self.evaluations.load(Ordering::Relaxed)
-    }
-
-    fn exhausted(&self) -> bool {
-        self.exhausted.load(Ordering::Relaxed)
-    }
-}
-
-fn reserve_evaluation(counter: &AtomicU64, maximum: u64) -> bool {
-    loop {
-        let current = counter.load(Ordering::Relaxed);
-        if current >= maximum {
-            return false;
-        }
-        if counter
-            .compare_exchange_weak(current, current + 1, Ordering::Relaxed, Ordering::Relaxed)
-            .is_ok()
-        {
-            return true;
-        }
-    }
-}
-
-impl<S> PesSurface for BudgetedSurface<'_, S>
-where
-    S: PesSurface + ?Sized,
-{
-    type Error = BudgetedSurfaceError;
-
-    fn evaluate(
-        &self,
-        coordinates: ArrayView1<'_, f64>,
-    ) -> Result<(f64, Array1<f64>), Self::Error> {
-        if !reserve_evaluation(&self.evaluations, self.maximum) {
-            self.exhausted.store(true, Ordering::Relaxed);
-            return Err(BudgetedSurfaceError::Exhausted);
-        }
-        self.inner
-            .evaluate(coordinates)
-            .map_err(|error| BudgetedSurfaceError::Surface(error.to_string()))
-    }
 }
 
 fn failed_report(work: u64, charged_evaluations: u64, failure: RideFailure) -> CatalogRideReport {
@@ -190,11 +112,9 @@ where
         ));
     }
     let descriptor = descriptor_space.describe(coordinates, Some(species))?;
-    let charged_work = producer_charged_work
-        .checked_add(surface.evaluations())
-        .ok_or(PesExplorationError::InvalidConfig(
-            "producer charged-work counter",
-        ))?;
+    let charged_work = producer_charged_work.checked_add(surface.charged()).ok_or(
+        PesExplorationError::InvalidConfig("producer charged-work counter"),
+    )?;
     let gradient_norm = euclidean_gradient_norm(gradient.as_slice().ok_or(
         PesExplorationError::InvalidEvaluation("a noncontiguous gradient"),
     )?);
@@ -333,7 +253,7 @@ where
                     serde_json::json!({
                         "kind": "pes_failure",
                         "work": work_id,
-                        "evaluations": counted.evaluations(),
+                        "evaluations": counted.charged(),
                         "error": error_message,
                         "failure": format!("{failure:?}"),
                     })
@@ -356,7 +276,7 @@ where
                     Ok(saddle) => {
                         return CatalogRideReport {
                             work: work_id,
-                            charged_evaluations: counted.evaluations(),
+                            charged_evaluations: counted.charged(),
                             outcome: CatalogRideOutcome::Unresolved(CatalogRideSaddleEvidence {
                                 saddle,
                                 failure,
@@ -366,14 +286,14 @@ where
                     Err(_) if counted.exhausted() => {
                         return failed_report(
                             work_id,
-                            counted.evaluations(),
+                            counted.charged(),
                             RideFailure::BudgetExhausted,
                         );
                     }
                     Err(_) => {}
                 }
             }
-            return failed_report(work_id, counted.evaluations(), failure);
+            return failed_report(work_id, counted.charged(), failure);
         }
     };
     if connection
@@ -381,7 +301,7 @@ where
         .iter()
         .any(|at_minimum| !at_minimum)
     {
-        return failed_report(work_id, counted.evaluations(), RideFailure::IrcNotConverged);
+        return failed_report(work_id, counted.charged(), RideFailure::IrcNotConverged);
     }
 
     let records = [
@@ -395,7 +315,7 @@ where
             .producer_event_sequence
             .checked_add(u64::try_from(offset).unwrap_or(u64::MAX))
         else {
-            return failed_report(work_id, counted.evaluations(), RideFailure::Surface);
+            return failed_report(work_id, counted.charged(), RideFailure::Surface);
         };
         match stationary_candidate(
             &counted,
@@ -412,7 +332,7 @@ where
             Err(error) => {
                 return failed_report(
                     work_id,
-                    counted.evaluations(),
+                    counted.charged(),
                     classify_failure(error, counted.exhausted()),
                 );
             }
@@ -421,7 +341,7 @@ where
     let endpoints = [candidates.remove(1), candidates.remove(1)];
     CatalogRideReport {
         work: work_id,
-        charged_evaluations: counted.evaluations(),
+        charged_evaluations: counted.charged(),
         outcome: CatalogRideOutcome::Certified(CatalogRideConnection {
             saddle: candidates.remove(0),
             endpoints,

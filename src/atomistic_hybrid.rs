@@ -806,7 +806,7 @@ where
                             .saturating_add(failure.charged_evaluations)
                             .min(config.evaluation_budget);
                         mechanism_pulls[1] = mechanism_pulls[1].saturating_add(1);
-                        let budget_exhausted = failure.error.contains("budget exhausted");
+                        let budget_exhausted = failure.budget_exhausted;
                         events.push(AtomisticHybridEvent {
                             attempt,
                             mechanism: AtomisticHybridMechanism::BasinEscape,

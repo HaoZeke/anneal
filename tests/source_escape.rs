@@ -73,4 +73,35 @@ fn generic_source_escape_never_exceeds_its_pes_budget() {
 
     assert_eq!(failure.charged_evaluations, 1);
     assert_eq!(surface.calls(), 1);
+    assert!(failure.budget_exhausted);
+}
+
+/// A surface that refuses every point with a text about a budget of its own.
+struct Refusing;
+
+impl PesSurface for Refusing {
+    type Error = &'static str;
+
+    fn evaluate(&self, _: ArrayView1<'_, f64>) -> Result<(f64, Array1<f64>), Self::Error> {
+        Err("disk quota: budget exhausted")
+    }
+}
+
+#[test]
+fn an_error_text_of_the_surface_does_not_mark_the_budget_as_spent() {
+    let config = SourceEscapeConfig {
+        maximum_evaluations: 100,
+        quench_steps: 100,
+        gradient_tolerance: 1e-9,
+        gradient_norm_tolerance: 1e-8,
+    };
+
+    let outcome = quench_source_escape(&Refusing, array![4.0].view(), &config);
+    let SourceEscapeOutcome::Failed(failure) = outcome else {
+        panic!("a surface without energies has no minimum")
+    };
+
+    assert!(failure.error.contains("disk quota"), "{}", failure.error);
+    assert!(failure.charged_evaluations > 0);
+    assert!(!failure.budget_exhausted);
 }

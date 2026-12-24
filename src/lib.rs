@@ -130,6 +130,7 @@ pub mod dos;
 pub mod env;
 /// Error variants returned by `anneal-core`.
 pub mod error;
+mod evaluation_budget;
 /// Parallel-tempering exchange operator for multi-temperature ensembles.
 pub mod exchange;
 /// featomic SOAP power-spectrum leftover hop.

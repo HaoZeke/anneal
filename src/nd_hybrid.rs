@@ -878,7 +878,7 @@ where
                     .saturating_add(failure.charged_evaluations)
                     .min(config.evaluation_budget);
                 let event_charge = failure.charged_evaluations;
-                let budget_exhausted = failure.error.contains("budget exhausted");
+                let budget_exhausted = failure.budget_exhausted;
                 let coverage = escape_coverage.evidence();
                 events.push(NdHybridEvent {
                     attempt,

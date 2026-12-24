@@ -7,8 +7,6 @@
 
 use std::fmt::Display;
 #[cfg(feature = "rgsaddle")]
-use std::fmt::Formatter;
-#[cfg(feature = "rgsaddle")]
 use std::sync::Mutex;
 
 use ndarray::{Array1, ArrayView1};
@@ -67,6 +65,8 @@ use crate::curvature::{project_rigid_with, rigid_basis};
 use crate::descriptor_space::{
     DescriptorError, DescriptorGeometry, DescriptorSpace, DescriptorVector,
 };
+#[cfg(feature = "rgsaddle")]
+use crate::evaluation_budget::BudgetedSurface;
 use crate::methods::warm_lbfgs::wolfe_lbfgs;
 
 /// Energy and Cartesian-gradient evaluator used by all exploration stages.
@@ -1730,70 +1730,6 @@ where
     }
 }
 
-#[derive(Debug)]
-#[cfg(feature = "rgsaddle")]
-enum EvaluationBudgetError {
-    Exhausted,
-    Surface(String),
-}
-
-#[cfg(feature = "rgsaddle")]
-impl Display for EvaluationBudgetError {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Exhausted => formatter.write_str("PES-call budget exhausted"),
-            Self::Surface(error) => formatter.write_str(error),
-        }
-    }
-}
-
-#[cfg(feature = "rgsaddle")]
-struct EvaluationBudgetSurface<'a, S: ?Sized> {
-    surface: &'a S,
-    maximum_evaluations: u64,
-    state: Mutex<(u64, bool)>,
-}
-
-#[cfg(feature = "rgsaddle")]
-impl<'a, S: ?Sized> EvaluationBudgetSurface<'a, S> {
-    fn new(surface: &'a S, maximum_evaluations: u64) -> Self {
-        Self {
-            surface,
-            maximum_evaluations,
-            state: Mutex::new((0, false)),
-        }
-    }
-
-    fn state(&self) -> (u64, bool) {
-        *self.state.lock().unwrap_or_else(|error| error.into_inner())
-    }
-}
-
-#[cfg(feature = "rgsaddle")]
-impl<S> PesSurface for EvaluationBudgetSurface<'_, S>
-where
-    S: PesSurface + ?Sized,
-{
-    type Error = EvaluationBudgetError;
-
-    fn evaluate(
-        &self,
-        coordinates: ArrayView1<'_, f64>,
-    ) -> Result<(f64, Array1<f64>), Self::Error> {
-        {
-            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-            if state.0 >= self.maximum_evaluations {
-                state.1 = true;
-                return Err(EvaluationBudgetError::Exhausted);
-            }
-            state.0 += 1;
-        }
-        self.surface
-            .evaluate(coordinates)
-            .map_err(|error| EvaluationBudgetError::Surface(error.to_string()))
-    }
-}
-
 #[derive(Debug, Clone)]
 struct Quenched {
     energy: f64,
@@ -3287,13 +3223,12 @@ where
     S: PesSurface + ?Sized,
     W: ExactStructureWitness + ?Sized,
 {
-    let budgeted = EvaluationBudgetSurface::new(surface, maximum_evaluations);
+    let budgeted = BudgetedSurface::new(surface, maximum_evaluations);
     let connection = discover_nd_connection(&budgeted, network, start, mode, config, witness);
-    let (charged_evaluations, budget_exhausted) = budgeted.state();
     NdConnectionAttempt {
         connection,
-        charged_evaluations,
-        budget_exhausted,
+        charged_evaluations: budgeted.charged(),
+        budget_exhausted: budgeted.exhausted(),
     }
 }
 
@@ -3402,7 +3337,7 @@ where
     S: PesSurface + ?Sized,
     W: ExactStructureWitness + ?Sized,
 {
-    let budgeted = EvaluationBudgetSurface::new(surface, maximum_evaluations);
+    let budgeted = BudgetedSurface::new(surface, maximum_evaluations);
     let connection = discover_cartesian_mode_connection(
         &budgeted,
         descriptor_space,
@@ -3415,11 +3350,10 @@ where
         config,
         witness,
     );
-    let (charged_evaluations, budget_exhausted) = budgeted.state();
     CartesianConnectionAttempt {
         connection,
-        charged_evaluations,
-        budget_exhausted,
+        charged_evaluations: budgeted.charged(),
+        budget_exhausted: budgeted.exhausted(),
     }
 }
 
@@ -3447,7 +3381,7 @@ where
     S: PesSurface + ?Sized,
     W: ExactStructureWitness + ?Sized,
 {
-    let budgeted = EvaluationBudgetSurface::new(surface, maximum_evaluations);
+    let budgeted = BudgetedSurface::new(surface, maximum_evaluations);
     let connection = match (context.masses(), context.geometry()) {
         (Some(masses), Some(geometry)) if descriptor_space.geometry() == Some(geometry) => {
             discover_mode_connection_impl(
@@ -3474,11 +3408,10 @@ where
             "atomistic context geometry must match the descriptor space",
         )),
     };
-    let (charged_evaluations, budget_exhausted) = budgeted.state();
     CartesianConnectionAttempt {
         connection,
-        charged_evaluations,
-        budget_exhausted,
+        charged_evaluations: budgeted.charged(),
+        budget_exhausted: budgeted.exhausted(),
     }
 }
 
