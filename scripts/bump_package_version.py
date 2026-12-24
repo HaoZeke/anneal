@@ -46,16 +46,18 @@ def main() -> int:
     if count != 1:
         raise SystemExit("codemeta.json version line was not found")
     codemeta.write_text(updated, encoding="utf-8")
-    # https://doc.rust-lang.org/cargo/commands/cargo-update.html
-    subprocess.run(
-        ["cargo", "update", "--workspace", "--offline"],
-        cwd=ROOT,
-        check=True,
-    )
     cog = [sys.executable, str(ROOT / "scripts" / "version_cog.py")]
     subprocess.run([*cog, "-r", "@scripts/cogfiles"], cwd=ROOT, check=True)
     subprocess.run(
         [*cog, "-d", "-o", ".zenodo.json", "packaging/zenodo.cog"],
+        cwd=ROOT,
+        check=True,
+    )
+    # crates/anneal-python requires the workspace crate by a restamped version,
+    # so cargo resolves the workspace only after the copies agree.
+    # https://doc.rust-lang.org/cargo/commands/cargo-update.html
+    subprocess.run(
+        ["cargo", "update", "--workspace", "--offline"],
         cwd=ROOT,
         check=True,
     )
