@@ -115,7 +115,25 @@ fn energy_at_the_first_stall(trace: &Trace) -> Option<f64> {
     None
 }
 
-/// The test runs seed 11030 of four-point transferable intermolecular
+/// First chain of the head-to-head runner that stalls inside `budget` calls,
+/// at a minimum less than one hopping temperature above a reference placed
+/// 0.02 kJ/mol below its lowest one. Returns its seed, its trace and that
+/// reference.
+///
+/// A trajectory depends on the last bits of the sine and cosine of the
+/// platform, so no single seed stalls everywhere.
+fn first_stalled_chain(cfg: &Config, budget: usize) -> (u64, Trace, f64) {
+    (11030..11050)
+        .find_map(|seed| {
+            let trace = search(cfg, budget, seed, None);
+            let near = f64::from_bits(trace.best) - 0.02;
+            let stalled = energy_at_the_first_stall(&trace)?;
+            (stalled - near < cfg.temperature).then_some((seed, trace, near))
+        })
+        .expect("one of twenty chains stalls near its lowest minimum")
+}
+
+/// The test runs one chain of four-point transferable intermolecular
 /// potential (TIP4P) water at n=14 until the chain has stalled. A walk could
 /// ask at a stall whether its target is near, for example within one hopping
 /// temperature. The two references lie 0.02 and 1000 kJ/mol below the lowest
@@ -126,16 +144,9 @@ fn energy_at_the_first_stall(trace: &Trace) -> Option<f64> {
 fn two_unreached_references_give_one_water_trajectory() {
     let cfg = translation_and_rotation(14);
     let budget = 150_000;
-    let free = search(&cfg, budget, 11030, None);
-    let stalled = energy_at_the_first_stall(&free).expect("a stall inside the budget");
-    let near = f64::from_bits(free.best) - 0.02;
-    assert!(
-        stalled - near < cfg.temperature,
-        "the near reference is {} kJ/mol below the stalled chain",
-        stalled - near
-    );
+    let (seed, free, near) = first_stalled_chain(&cfg, budget);
     for target in [near, near - 1_000.0] {
-        let aimed = search(&cfg, budget, 11030, Some(target));
+        let aimed = search(&cfg, budget, seed, Some(target));
         let diverged = free
             .quenches
             .iter()
