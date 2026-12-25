@@ -61,7 +61,7 @@ use crate::methods::neus_bridge::{BridgeString, EntryLists, WeightLedger};
 use crate::minimum_information::{
     MinimumInformationSearch, SearchActionCandidate, SearchMechanism,
 };
-use crate::nng_rpc::{self, NngIo};
+use crate::nng_rpc::{self, StreamPumps};
 use crate::pes_exploration::{
     ExactStructureRelation, ExactStructureWitness, PesExplorationConfig, PesSurface, RideMethod,
     StationaryIndex, StructureContext, StructureView, stationary_index_cartesian,
@@ -859,6 +859,8 @@ impl CatalogServer {
                     .build()
                     .expect("catalog RPC runtime starts");
                 let local = tokio::task::LocalSet::new();
+                let pumps = Rc::new(StreamPumps::default());
+                let connection_pumps = Rc::clone(&pumps);
                 let (incoming, mut accepted) = tokio::sync::mpsc::unbounded_channel();
                 let accept_stop = Arc::clone(&thread_stop);
                 let accept_thread = std::thread::Builder::new()
@@ -898,8 +900,9 @@ impl CatalogServer {
                         {
                             Ok(Some(pair)) => {
                                 let shared = Rc::clone(&shared);
+                                let pumps = Rc::clone(&connection_pumps);
                                 tokio::task::spawn_local(async move {
-                                    let _ = serve_connection(pair, shared).await;
+                                    let _ = serve_connection(pair, shared, &pumps).await;
                                 });
                             }
                             Ok(None) => break,
@@ -907,6 +910,9 @@ impl CatalogServer {
                         }
                     }
                 });
+                // The connections end with their tasks, their pumps after them.
+                drop(local);
+                pumps.close();
                 // The accept thread owns the nng socket. Dropping that
                 // socket closes the listen fd. CatalogServer::drop joins
                 // this coordinator thread, so joining the accept thread
@@ -1039,8 +1045,9 @@ struct SessionImpl {
 async fn serve_connection(
     pair: nng_rpc::PairSession,
     shared: Rc<RefCell<CoordinatorShared>>,
+    pumps: &StreamPumps,
 ) -> Result<(), String> {
-    let stream = NngIo::new(pair).map_err(|error| error.to_string())?;
+    let stream = pumps.open(pair).map_err(|error| error.to_string())?;
     let (reader, writer) = TokioAsyncReadCompatExt::compat(stream).split();
     let network = VatNetwork::new(
         futures::io::BufReader::new(reader),

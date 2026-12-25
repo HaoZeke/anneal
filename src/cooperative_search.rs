@@ -768,6 +768,19 @@ mod run {
         core_class: CoreClassTable,
     }
 
+    impl Drop for CooperativeRun {
+        fn drop(&mut self) {
+            // Start every close before the first wait.
+            // A silent coordinator then costs one grace period, not one for each
+            // replica.
+            for state in self.replicas.values_mut() {
+                if let Some(mailbox) = &mut state.client {
+                    mailbox.close();
+                }
+            }
+        }
+    }
+
     impl CooperativeRun {
         /// Construct a server-free run; clients can be attached per replica.
         pub fn new(
