@@ -51,7 +51,7 @@ python = ">=3.11"
 emacs  = ">=29"
 
 [feature.docs.pypi-dependencies]
-meerkat-stats              = { git = "https://github.com/TurtleTech-ehf/meerkat", tag = "v0.10.1", extras = ["site"] }
+meerkat-stats              = { git = "https://github.com/TurtleTech-ehf/meerkat.git", rev = "35ad3c2105af23c9180aa40904c38bb6c639c4ac", extras = ["site"] }
 sphinxcontrib-rust         = ">=1.0.0, <2"
 sphinx-rustdoc-postprocess = ">=0.1.0, <0.2"
 
