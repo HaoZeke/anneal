@@ -1288,6 +1288,7 @@ async fn ensure_coordinator(session: &mut ClientSession) -> Result<(), CatalogCl
     )
     .await?;
     session.coordinator = opened.coordinator;
+    session.rpc_task = opened.rpc_task;
     session.connected = true;
     session.snapshot_version = snapshot_version;
     session.attached = attached;
