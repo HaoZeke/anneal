@@ -47,8 +47,9 @@ cupy-cuda12x = ">=13,<15"
 gpu-test = { cmd = "pytest pytest/test_device.py -q -m gpu", depends-on = ["python-build"] }
 
 [feature.docs.dependencies]
-python = ">=3.11"
-emacs  = ">=29"
+python   = ">=3.11"
+emacs    = ">=29"
+graphviz = "*"
 
 [feature.docs.pypi-dependencies]
 meerkat-stats              = { git = "https://github.com/TurtleTech-ehf/meerkat.git", rev = "35ad3c2105af23c9180aa40904c38bb6c639c4ac", extras = ["site"] }

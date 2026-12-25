@@ -263,6 +263,7 @@ docs/orgmode/.changelog-body.rst
 docs/source/*.rst
 docs/source/**/*.rst
 docs/source/changelog.md
+docs/source/_figures/
 docs/source/crates/
 docs/build/
 
