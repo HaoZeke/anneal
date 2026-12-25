@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -25,7 +26,7 @@ use super::{
 use crate::Catalog_capnp::{coordinator, session, subscriber};
 use crate::cooperative_search::ledger::ChargeKind;
 use crate::coreclass::CoreVerdict;
-use crate::nng_rpc::{self, NngIo};
+use crate::nng_rpc::{self, StreamPumps};
 
 /// Connection and I/O deadlines for a catalog client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1090,6 +1091,8 @@ struct ClientSession {
     rpc_task: Option<tokio::task::JoinHandle<Result<(), capnp::Error>>>,
     /// Consecutive reconnects, for the backoff.
     reconnects: u32,
+    /// Pumps of this connection and of the ones it replaced.
+    pumps: Rc<StreamPumps>,
 }
 
 fn run_client_executor(
@@ -1105,8 +1108,11 @@ fn run_client_executor(
         .build()
         .expect("catalog client runtime starts");
     let local = tokio::task::LocalSet::new();
+    let pumps = Rc::new(StreamPumps::default());
+    let session_pumps = Rc::clone(&pumps);
     local.block_on(&runtime, async move {
-        let mut session = match open_rpc(addr, config, Arc::clone(&events)).await {
+        let opened = open_rpc(addr, config, Arc::clone(&events), Rc::clone(&session_pumps)).await;
+        let mut session = match opened {
             Ok(mut opened) => {
                 opened.snapshot_version = snapshot_version;
                 opened
@@ -1122,6 +1128,7 @@ fn run_client_executor(
                 config,
                 rpc_task: None,
                 reconnects: 0,
+                pumps: session_pumps,
             },
         };
         while let Some(job) = jobs.recv().await {
@@ -1131,6 +1138,8 @@ fn run_client_executor(
             handle_job(&mut session, job).await;
         }
     });
+    drop(local);
+    pumps.close();
 }
 
 struct UnreachableCoordinator;
@@ -1163,10 +1172,11 @@ async fn open_rpc(
     addr: SocketAddr,
     config: ClientConfig,
     events: Arc<Mutex<Vec<CoordinatorEvent>>>,
+    pumps: Rc<StreamPumps>,
 ) -> Result<ClientSession, CatalogClientError> {
     let pair = nng_rpc::dial_pair(&addr.to_string(), config.connect_timeout)
         .map_err(CatalogClientError::Transport)?;
-    let stream = NngIo::new(pair).map_err(CatalogClientError::Transport)?;
+    let stream = pumps.open(pair).map_err(CatalogClientError::Transport)?;
     let (reader, writer) = TokioAsyncReadCompatExt::compat(stream).split();
     let network = VatNetwork::new(
         futures::io::BufReader::new(reader),
@@ -1188,6 +1198,7 @@ async fn open_rpc(
         config,
         rpc_task: Some(rpc_task),
         reconnects: 0,
+        pumps,
     })
 }
 
@@ -1209,7 +1220,7 @@ async fn reconnect(session: &mut ClientSession) -> Result<(), CatalogClientError
     let base = 50u64.saturating_mul(1u64 << reconnects.min(6));
     let jitter = u64::from(addr.port()) % 37;
     tokio::time::sleep(Duration::from_millis(base.min(2_000) + jitter)).await;
-    *session = open_rpc(addr, config, events).await?;
+    *session = open_rpc(addr, config, events, Rc::clone(&session.pumps)).await?;
     session.snapshot_version = snapshot_version;
     session.attached = attached;
     session.connected = true;
@@ -1269,7 +1280,13 @@ async fn ensure_coordinator(session: &mut ClientSession) -> Result<(), CatalogCl
     }
     let snapshot_version = Arc::clone(&session.snapshot_version);
     let attached = session.attached.clone();
-    let opened = open_rpc(session.addr, session.config, Arc::clone(&session.events)).await?;
+    let opened = open_rpc(
+        session.addr,
+        session.config,
+        Arc::clone(&session.events),
+        Rc::clone(&session.pumps),
+    )
+    .await?;
     session.coordinator = opened.coordinator;
     session.connected = true;
     session.snapshot_version = snapshot_version;

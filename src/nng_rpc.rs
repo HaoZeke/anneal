@@ -11,6 +11,7 @@
 //!
 //! Census and decree already speak nng. This module does not replace them.
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{self, IoSlice, Read, Write};
 use std::net::SocketAddr;
@@ -19,6 +20,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll, Waker};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use nng::options::protocol::reqrep::ResendTime;
@@ -306,6 +308,8 @@ const FRAME_PAYLOAD: usize = 64 * 1024;
 const STREAM_WINDOW: usize = 1024 * 1024;
 const PUMP_BATCH: usize = 16;
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
+/// Time a closing endpoint gives its peers to acknowledge the last bytes.
+const CLOSE_GRACE: Duration = Duration::from_secs(2);
 const DATA: u8 = 1;
 const FIN: u8 = 2;
 const ACK: u8 = 3;
@@ -332,6 +336,10 @@ impl NngIo {
     }
 
     fn with_timeout(session: PairSession, timeout: Duration) -> io::Result<Self> {
+        Self::start(session, timeout).map(|(io, _)| io)
+    }
+
+    fn start(session: PairSession, timeout: Duration) -> io::Result<(Self, StreamPump)> {
         let (wake, notified) = std::os::unix::net::UnixStream::pair()?;
         wake.set_nonblocking(true)?;
         notified.set_nonblocking(true)?;
@@ -349,14 +357,58 @@ impl NngIo {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::downgrade(&shared);
         let pump_shared = Arc::clone(&shared);
-        std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("anneal-nng-pump".into())
             .spawn(move || {
                 if let Err(error) = pump_pair(&session, &pump_shared, notified) {
                     pump_shared.fail(error);
                 }
             })?;
-        Ok(Self { shared })
+        let pump = StreamPump {
+            shared: Arc::clone(&shared),
+            thread,
+        };
+        Ok((Self { shared }, pump))
+    }
+}
+
+/// Thread that owns the pair socket of one [`NngIo`].
+struct StreamPump {
+    shared: Arc<StreamShared>,
+    thread: JoinHandle<()>,
+}
+
+/// Pumps of the streams that one endpoint opened.
+///
+/// A dropped stream leaves its socket to a detached pump.
+/// The endpoint closes this set after its streams, so that no socket or
+/// thread outlives it.
+#[derive(Default)]
+pub(crate) struct StreamPumps(RefCell<Vec<StreamPump>>);
+
+impl StreamPumps {
+    /// Wrap a pair socket and keep its pump.
+    pub(crate) fn open(&self, session: PairSession) -> io::Result<NngIo> {
+        let (io, pump) = NngIo::start(session, OPERATION_TIMEOUT)?;
+        let mut pumps = self.0.borrow_mut();
+        pumps.retain(|pump| !pump.thread.is_finished());
+        pumps.push(pump);
+        Ok(io)
+    }
+
+    /// Close every stream and wait for its pump.
+    ///
+    /// Peers that do not acknowledge the close hold this up for at most
+    /// [`CLOSE_GRACE`] together.
+    pub(crate) fn close(&self) {
+        let pumps = self.0.take();
+        let deadline = Instant::now() + CLOSE_GRACE;
+        for pump in &pumps {
+            pump.shared.close_by(deadline);
+        }
+        for pump in pumps {
+            let _ = pump.thread.join();
+        }
     }
 }
 
@@ -433,6 +485,23 @@ impl StreamShared {
                 _ => break,
             }
         }
+    }
+
+    /// Drain accepted writes, then close, no later than `deadline`.
+    fn close_by(&self, deadline: Instant) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.dropped = true;
+        state.write_closed = true;
+        state.close_deadline = Some(
+            state
+                .close_deadline
+                .map_or(deadline, |set| set.min(deadline)),
+        );
+        drop(state);
+        self.notify();
     }
 
     fn wake_waiters(&self) {
@@ -932,14 +1001,7 @@ impl AsyncWrite for NngIo {
 
 impl Drop for NngIo {
     fn drop(&mut self) {
-        let mut state = self.shared.state.lock().unwrap();
-        state.dropped = true;
-        state.write_closed = true;
-        state
-            .close_deadline
-            .get_or_insert_with(|| Instant::now() + self.shared.timeout);
-        drop(state);
-        self.shared.notify();
+        self.shared.close_by(Instant::now() + self.shared.timeout);
     }
 }
 

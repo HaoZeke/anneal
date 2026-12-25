@@ -97,11 +97,18 @@ impl CatalogMailbox {
         };
         let _ = jobs.send(CatalogJob::Run(Box::new(work)));
     }
+
+    /// Accept no more work.
+    /// The queued jobs finish and the client closes on the I/O thread, which
+    /// the drop of this mailbox waits for.
+    pub(crate) fn close(&mut self) {
+        self.jobs.take();
+    }
 }
 
 impl Drop for CatalogMailbox {
     fn drop(&mut self) {
-        self.jobs.take();
+        self.close();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }

@@ -6,6 +6,8 @@
 //! child process that runs nothing else.
 
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,6 +21,9 @@ const CHILD: &str = "ANNEAL_TRANSPORT_SHUTDOWN_CHILD";
 const MEASURED: &str = "transport shutdown measured";
 const DIGEST: [u8; 32] = [0x5a; 32];
 const CYCLES: usize = 12;
+const SILENT_REPLICAS: u32 = 8;
+/// Above the grace period of one close, below that of eight in a row.
+const SILENT_DROP_LIMIT: Duration = Duration::from_secs(10);
 
 fn in_child(name: &str) -> bool {
     if std::env::var(CHILD).as_deref() == Ok(name) {
@@ -225,6 +230,92 @@ fn dropped_transports_release_their_descriptors_and_threads() {
             failures.push(format!("{name}: {before} descriptors grew to {after}"));
         }
     }
+    eprintln!("{MEASURED}");
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Coordinator that completes each connection and then never answers.
+struct SilentCoordinator {
+    addr: std::net::SocketAddr,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl SilentCoordinator {
+    fn start() -> Self {
+        let bound = nng_rpc::listen(nng::Protocol::Rep0, "127.0.0.1:0").unwrap();
+        let addr = bound.addr.unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        let thread = thread::spawn(move || {
+            let mut pairs = Vec::new();
+            while !stopped.load(Ordering::Acquire) {
+                match nng_rpc::try_accept_pair(&bound.socket).unwrap() {
+                    Some(pair) => pairs.push(pair),
+                    None => thread::sleep(Duration::from_millis(2)),
+                }
+            }
+        });
+        Self {
+            addr,
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for SilentCoordinator {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.thread.take().unwrap().join().unwrap();
+    }
+}
+
+#[test]
+fn a_silent_peer_does_not_outlast_the_close_grace() {
+    if !in_child("a_silent_peer_does_not_outlast_the_close_grace") {
+        return;
+    }
+    clients_close_first();
+    let mut failures = Vec::new();
+    let mut check = |name: &str, elapsed: Duration| {
+        let threads = remaining_threads();
+        eprintln!(
+            "{name}: drop took {elapsed:?}, {} threads remain",
+            threads.len()
+        );
+        if elapsed >= SILENT_DROP_LIMIT {
+            failures.push(format!("{name}: drop took {elapsed:?}"));
+        }
+        if !threads.is_empty() {
+            failures.push(format!("{name}: {threads:?} still run"));
+        }
+    };
+
+    let silent = SilentCoordinator::start();
+    let one = client(silent.addr, 0);
+    let started = Instant::now();
+    drop(one);
+    check("client of a silent server", started.elapsed());
+
+    let mut run = CooperativeRun::new(0..SILENT_REPLICAS, 400).unwrap();
+    for replica in 0..SILENT_REPLICAS {
+        run.attach_client(replica, client(silent.addr, replica))
+            .unwrap();
+    }
+    let started = Instant::now();
+    drop(run);
+    check("cooperative run of a silent server", started.elapsed());
+    drop(silent);
+
+    let server = server();
+    let _peer = nng_rpc::dial_pair(&server.addr().to_string(), Duration::from_secs(2)).unwrap();
+    // The server starts the stream of an accepted pair on its own thread.
+    thread::sleep(Duration::from_millis(300));
+    let started = Instant::now();
+    drop(server);
+    check("server of a silent client", started.elapsed());
+
     eprintln!("{MEASURED}");
     assert!(failures.is_empty(), "{failures:#?}");
 }
