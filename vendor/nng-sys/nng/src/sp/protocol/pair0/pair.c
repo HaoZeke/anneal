@@ -79,6 +79,8 @@ pair0_sock_fini(void *arg)
 {
 	pair0_sock *s = arg;
 
+	nni_pollable_fini(&s->writable);
+	nni_pollable_fini(&s->readable);
 	nni_lmq_fini(&s->rmq);
 	nni_lmq_fini(&s->wmq);
 	nni_mtx_fini(&s->mtx);
