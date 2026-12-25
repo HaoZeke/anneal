@@ -18,7 +18,7 @@ use std::net::SocketAddr;
 use std::os::unix::io::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::task::{Context, Poll, Waker};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -164,19 +164,7 @@ pub fn try_accept_pair(accept: &Socket) -> io::Result<Option<PairSession>> {
 ///
 /// It is a duplicate of the descriptor nng polls, so it stays open while it is
 /// registered, also when a handle of the socket closes it before.
-///
-/// The published nng-sys 1.4.0-rc.0 never closes the pipe behind this
-/// descriptor on a Pair0 socket.
-/// With such a build a Pair0 socket gets an [`io::ErrorKind::Unsupported`]
-/// error instead.
-/// [`NngIo`] streams a pair without this descriptor.
 pub fn recv_fd(socket: &Socket) -> io::Result<AsyncFd<PollFd>> {
-    if is_pair0(socket)? && !pair0_closes_readiness_pipes()? {
-        return Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "this nng build leaks the readiness pipe of a Pair0 socket, use NngIo",
-        ));
-    }
     let fd = socket.get_opt::<RecvFd>().map_err(nng_io)?;
     // SAFETY: nng closes this descriptor only together with the socket, which
     // has just returned it.
@@ -184,64 +172,6 @@ pub fn recv_fd(socket: &Socket) -> io::Result<AsyncFd<PollFd>> {
     // SAFETY: `PollFd` owns the duplicate and always returns the same one, so
     // it is open and unchanged until the registration ends.
     unsafe { AsyncFd::register(PollFd(duplicate)) }.map_err(io::Error::from)
-}
-
-fn is_pair0(socket: &Socket) -> io::Result<bool> {
-    const PAIR0: libc::c_int = 16;
-    let mut protocol = 0;
-    // SAFETY: the option name is a terminated string and nng writes one int.
-    let code = unsafe {
-        nng::ffi::nng_socket_get_int(
-            socket.nng_socket(),
-            nng::ffi::NNG_OPT_PROTO.as_ptr().cast(),
-            &mut protocol,
-        )
-    };
-    match std::num::NonZeroU32::new(code as u32) {
-        None => Ok(protocol == PAIR0),
-        Some(code) => Err(nng_io(code.into())),
-    }
-}
-
-/// Whether closing a Pair0 socket also closes its readiness pipe.
-///
-/// A repaired nng reports the same version as the published one.
-/// This looks for the hang-up on a scratch socket, once for the process.
-fn pair0_closes_readiness_pipes() -> io::Result<bool> {
-    static CLOSES: OnceLock<bool> = OnceLock::new();
-    if let Some(closes) = CLOSES.get() {
-        return Ok(*closes);
-    }
-    let scratch = Socket::new(Protocol::Pair0).map_err(nng_io)?;
-    let fd = scratch.get_opt::<RecvFd>().map_err(nng_io)?;
-    // SAFETY: the socket that owns this descriptor is still open.
-    let duplicate = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?;
-    drop(scratch);
-    // A process that another thread is starting can briefly hold the write
-    // end.
-    // A missing hang-up therefore counts only after a wait.
-    let deadline = Instant::now() + Duration::from_millis(200);
-    let mut readable = libc::pollfd {
-        fd: duplicate.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    let closes = loop {
-        // SAFETY: the array has one entry and the duplicate is open.
-        let ready = unsafe { libc::poll(&mut readable, 1, 10) };
-        if ready < 0 {
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(error);
-            }
-        } else if readable.revents & libc::POLLHUP != 0 {
-            break true;
-        }
-        if Instant::now() >= deadline {
-            break false;
-        }
-    };
-    Ok(*CLOSES.get_or_init(|| closes))
 }
 
 fn finish_pair(accept: &Socket, hello: nng::Message) -> io::Result<PairSession> {

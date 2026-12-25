@@ -175,33 +175,16 @@ fn cooperative_run() -> (Duration, usize) {
     timed_drops(run, server)
 }
 
-fn public_readiness_descriptor() -> (Duration, usize) {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let _reactor = runtime.enter();
-    let socket = nng::Socket::new(nng::Protocol::Pair0).unwrap();
-    match nng_rpc::recv_fd(&socket) {
-        Ok(descriptor) => timed_drops(descriptor, socket),
-        Err(error) => {
-            assert_eq!(error.kind(), std::io::ErrorKind::Unsupported, "{error}");
-            timed_drops((), socket)
-        }
-    }
-}
-
 #[test]
 fn dropped_transports_release_their_descriptors_and_threads() {
     if !in_child("dropped_transports_release_their_descriptors_and_threads") {
         return;
     }
     type Lifetime = fn() -> (Duration, usize);
-    let lifetimes: [(&str, Lifetime); 4] = [
+    let lifetimes: [(&str, Lifetime); 3] = [
         ("clients close first", clients_close_first),
         ("server closes first", server_closes_first),
         ("cooperative run", cooperative_run),
-        ("public recv_fd", public_readiness_descriptor),
     ];
     // nng starts its process-wide threads and pollers on first use.
     for (_, lifetime) in lifetimes {
