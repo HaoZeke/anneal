@@ -48,3 +48,6 @@ process ended.
 The other protocols already release theirs.
 Anneal's own streams ask for neither option, so a build against the
 published source does not depend on this repair.
+The public =nng_rpc::recv_fd= still asks for =NNG_OPT_RECVFD=.
+Against the published source, each Pair0 socket passed to it leaks that
+pipe.
