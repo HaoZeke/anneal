@@ -139,7 +139,7 @@ futures = { version = "0.3", optional = true }
 # 1.53.3 is the first version with AsyncFd::register.
 tokio = { version = "1.53.3", optional = true, features = ["macros", "net", "rt", "sync", "time", "io-util"] }
 tokio-util = { version = "0.7", optional = true, features = ["compat"] }
-nng = { version = "1.0", path = "vendor/nng", optional = true }
+nng = { version = "1.0", path = "vendor/nng", features = ["ffi-module"], optional = true }
 libc = { version = "0.2", optional = true }
 # SOAP power spectrum leftover. featomic 0.6 carries ndarray 0.16;
 # descriptor data crosses as f64 slices. metatensor-static embeds the

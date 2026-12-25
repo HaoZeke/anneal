@@ -17,14 +17,14 @@ use std::net::SocketAddr;
 use std::os::unix::io::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
 use nng::options::protocol::reqrep::ResendTime;
 use nng::options::transport::tcp::{BoundPort, NoDelay};
-use nng::options::{LocalAddr, Options, RecvFd, RecvMaxSize, RecvTimeout, SendFd, SendTimeout};
-use nng::{Listener, ListenerBuilder, PipeEvent, Protocol, Socket};
+use nng::options::{LocalAddr, Options, RecvFd, RecvMaxSize, RecvTimeout, SendTimeout};
+use nng::{Aio, AioResult, Listener, ListenerBuilder, PipeEvent, Protocol, Socket};
 use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
@@ -162,7 +162,19 @@ pub fn try_accept_pair(accept: &Socket) -> io::Result<Option<PairSession>> {
 ///
 /// It is a duplicate of the descriptor nng polls, so it stays open while it is
 /// registered, also when a handle of the socket closes it before.
+///
+/// The published nng-sys 1.4.0-rc.0 never closes the pipe behind this
+/// descriptor on a Pair0 socket.
+/// With such a build a Pair0 socket gets an [`io::ErrorKind::Unsupported`]
+/// error instead.
+/// [`NngIo`] streams a pair without this descriptor.
 pub fn recv_fd(socket: &Socket) -> io::Result<AsyncFd<PollFd>> {
+    if is_pair0(socket)? && !pair0_closes_readiness_pipes()? {
+        return Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this nng build leaks the readiness pipe of a Pair0 socket, use NngIo",
+        ));
+    }
     let fd = socket.get_opt::<RecvFd>().map_err(nng_io)?;
     // SAFETY: nng closes this descriptor only together with the socket, which
     // has just returned it.
@@ -170,6 +182,64 @@ pub fn recv_fd(socket: &Socket) -> io::Result<AsyncFd<PollFd>> {
     // SAFETY: `PollFd` owns the duplicate and always returns the same one, so
     // it is open and unchanged until the registration ends.
     unsafe { AsyncFd::register(PollFd(duplicate)) }.map_err(io::Error::from)
+}
+
+fn is_pair0(socket: &Socket) -> io::Result<bool> {
+    const PAIR0: libc::c_int = 16;
+    let mut protocol = 0;
+    // SAFETY: the option name is a terminated string and nng writes one int.
+    let code = unsafe {
+        nng::ffi::nng_socket_get_int(
+            socket.nng_socket(),
+            nng::ffi::NNG_OPT_PROTO.as_ptr().cast(),
+            &mut protocol,
+        )
+    };
+    match std::num::NonZeroU32::new(code as u32) {
+        None => Ok(protocol == PAIR0),
+        Some(code) => Err(nng_io(code.into())),
+    }
+}
+
+/// Whether closing a Pair0 socket also closes its readiness pipe.
+///
+/// A repaired nng reports the same version as the published one.
+/// This looks for the hang-up on a scratch socket, once for the process.
+fn pair0_closes_readiness_pipes() -> io::Result<bool> {
+    static CLOSES: OnceLock<bool> = OnceLock::new();
+    if let Some(closes) = CLOSES.get() {
+        return Ok(*closes);
+    }
+    let scratch = Socket::new(Protocol::Pair0).map_err(nng_io)?;
+    let fd = scratch.get_opt::<RecvFd>().map_err(nng_io)?;
+    // SAFETY: the socket that owns this descriptor is still open.
+    let duplicate = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?;
+    drop(scratch);
+    // A process that another thread is starting can briefly hold the write
+    // end.
+    // A missing hang-up therefore counts only after a wait.
+    let deadline = Instant::now() + Duration::from_millis(200);
+    let mut readable = libc::pollfd {
+        fd: duplicate.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let closes = loop {
+        // SAFETY: the array has one entry and the duplicate is open.
+        let ready = unsafe { libc::poll(&mut readable, 1, 10) };
+        if ready < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        } else if readable.revents & libc::POLLHUP != 0 {
+            break true;
+        }
+        if Instant::now() >= deadline {
+            break false;
+        }
+    };
+    Ok(*CLOSES.get_or_init(|| closes))
 }
 
 fn finish_pair(accept: &Socket, hello: nng::Message) -> io::Result<PairSession> {
@@ -262,8 +332,6 @@ impl NngIo {
     }
 
     fn with_timeout(session: PairSession, timeout: Duration) -> io::Result<Self> {
-        let recv = session.socket.get_opt::<RecvFd>().map_err(nng_io)?;
-        let send = session.socket.get_opt::<SendFd>().map_err(nng_io)?;
         let (wake, notified) = std::os::unix::net::UnixStream::pair()?;
         wake.set_nonblocking(true)?;
         notified.set_nonblocking(true)?;
@@ -284,7 +352,7 @@ impl NngIo {
         std::thread::Builder::new()
             .name("anneal-nng-pump".into())
             .spawn(move || {
-                if let Err(error) = pump_pair(&session, &pump_shared, notified, recv, send) {
+                if let Err(error) = pump_pair(&session, &pump_shared, notified) {
                     pump_shared.fail(error);
                 }
             })?;
@@ -555,17 +623,89 @@ fn frame_sent(shared: &StreamShared, kind: SentFrame) {
     shared.wake_waiters();
 }
 
+/// One nng operation at a time that wakes the pump when it completes.
+///
+/// nng opens a pipe for each readiness descriptor that it hands out, and
+/// the published pair0 never closes them.
+/// Completions reach the pump through its own wake pair instead.
+struct PumpOperation<T> {
+    aio: Aio,
+    outcome: Arc<Mutex<Option<nng::Result<T>>>>,
+}
+
+impl<T: Send + 'static> PumpOperation<T> {
+    fn new(
+        shared: &Arc<StreamShared>,
+        outcome_of: fn(AioResult) -> nng::Result<T>,
+    ) -> io::Result<Self> {
+        let outcome = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&outcome);
+        let shared = Arc::clone(shared);
+        let aio = Aio::new(move |_, result| {
+            *slot.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                Some(outcome_of(result));
+            shared.notify();
+        })
+        .map_err(nng_io)?;
+        aio.set_timeout(None).map_err(nng_io)?;
+        Ok(Self { aio, outcome })
+    }
+
+    /// Outcome of the completed operation. nng accepts the next one from here.
+    fn take(&self) -> Option<nng::Result<T>> {
+        self.outcome
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+}
+
+impl<T> PumpOperation<T> {
+    /// End an operation in progress.
+    /// Its outcome is there on return.
+    fn settle(&self) {
+        self.aio.cancel();
+        self.aio.wait();
+    }
+}
+
+impl<T> Drop for PumpOperation<T> {
+    fn drop(&mut self) {
+        // A running callback owns a handle too.
+        // If that one were the last, its release would wait inside the callback
+        // for the callback to end.
+        self.settle();
+    }
+}
+
+fn received(result: AioResult) -> nng::Result<nng::Message> {
+    match result {
+        AioResult::Recv(result) => result,
+        _ => Err(nng::Error::IncorrectState),
+    }
+}
+
+fn sent(result: AioResult) -> nng::Result<()> {
+    match result {
+        AioResult::Send(result) => result.map_err(|(_, error)| error),
+        _ => Err(nng::Error::IncorrectState),
+    }
+}
+
 fn pump_pair(
     session: &PairSession,
-    shared: &StreamShared,
+    shared: &Arc<StreamShared>,
     mut notified: std::os::unix::net::UnixStream,
-    recv_fd: RawFd,
-    send_fd: RawFd,
 ) -> io::Result<()> {
-    let mut pending: Option<Outgoing> = None;
+    let receive = PumpOperation::new(shared, received)?;
+    let send = PumpOperation::new(shared, sent)?;
+    let mut sending = false;
     let mut prefer_data = false;
     let mut wake_bytes = [0; 256];
+    session.socket.recv_async(&receive.aio).map_err(nng_io)?;
     loop {
+        // Drain the wake bytes before looking at the outcomes, so a completion
+        // after this point leaves one for the poll below.
         for _ in 0..PUMP_BATCH {
             match notified.read(&mut wake_bytes) {
                 Ok(0) => return Err(io::ErrorKind::BrokenPipe.into()),
@@ -576,53 +716,46 @@ fn pump_pair(
             }
         }
 
-        let mut received = 0;
+        // Pipe removal terminates this stream instead of replaying on reconnect.
+        // nng can still be handing over the last frame of the removed pipe, so the
+        // stream ends only when a settled receive holds no frame.
+        let disconnected = shared.lifecycle.disconnected.load(Ordering::Acquire);
         for _ in 0..PUMP_BATCH {
-            match session.socket.try_recv() {
-                Ok(message) => {
+            if disconnected {
+                receive.settle();
+            }
+            match receive.take() {
+                Some(Ok(message)) => {
                     receive_frame(shared, &message)?;
-                    received += 1;
+                    session.socket.recv_async(&receive.aio).map_err(nng_io)?;
                 }
-                Err(nng::Error::TryAgain) => break,
-                Err(error) => return Err(nng_io(error)),
+                Some(Err(_)) if disconnected => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::ConnectionAborted,
+                        "nng stream peer disconnected",
+                    ));
+                }
+                Some(Err(error)) => return Err(nng_io(error)),
+                None => break,
             }
         }
-        // A readiness descriptor is not a transport-disconnect descriptor.
-        // Pipe removal terminates this stream instead of replaying on reconnect.
-        if shared.lifecycle.disconnected.load(Ordering::Acquire) {
-            if received == PUMP_BATCH {
-                continue;
-            }
-            return Err(io::Error::new(
-                io::ErrorKind::ConnectionAborted,
-                "nng stream peer disconnected",
-            ));
+        if disconnected {
+            continue;
         }
 
-        let mut sent = 0;
-        for _ in 0..PUMP_BATCH {
-            if shared.lifecycle.disconnected.load(Ordering::Acquire) {
-                break;
-            }
-            let outgoing = match pending
-                .take()
-                .or_else(|| next_frame(shared, &mut prefer_data))
-            {
-                Some(outgoing) => outgoing,
-                None => break,
-            };
-            let Outgoing { message, kind } = outgoing;
-            match session.socket.try_send(message) {
-                Ok(()) => {
-                    frame_sent(shared, kind);
-                    sent += 1;
-                }
-                Err((message, nng::Error::TryAgain)) => {
-                    pending = Some(Outgoing { message, kind });
-                    break;
-                }
-                Err((_, error)) => return Err(nng_io(error)),
-            }
+        if sending && let Some(outcome) = send.take() {
+            outcome.map_err(nng_io)?;
+            sending = false;
+        }
+        if !sending && let Some(Outgoing { message, kind }) = next_frame(shared, &mut prefer_data) {
+            // The peer can acknowledge a frame before nng completes its send, so the
+            // frame counts as sent from the moment nng gets it.
+            frame_sent(shared, kind);
+            session
+                .socket
+                .send_async(&send.aio, message)
+                .map_err(|(_, error)| nng_io(error))?;
+            sending = true;
         }
 
         let state = shared.state.lock().unwrap();
@@ -632,7 +765,7 @@ fn pump_pair(
             && state.fin_acked
             && state.receipt_sent
             && (!state.read_fin || state.fin_receipted)
-            && pending.is_none()
+            && !sending
             && !state.ack_dirty
         {
             return Ok(());
@@ -654,39 +787,20 @@ fn pump_pair(
         } else {
             -1
         };
-        if received == PUMP_BATCH || sent == PUMP_BATCH {
-            continue;
-        }
-        let mut fds = [
-            libc::pollfd {
-                fd: notified.as_raw_fd(),
-                events: libc::POLLIN,
-                revents: 0,
-            },
-            libc::pollfd {
-                fd: recv_fd,
-                events: libc::POLLIN,
-                revents: 0,
-            },
-            libc::pollfd {
-                // Both nng readiness descriptors signal with readability.
-                fd: if pending.is_some() { send_fd } else { -1 },
-                events: libc::POLLIN,
-                revents: 0,
-            },
-        ];
-        // The descriptors remain owned by the live session and wake pair.
-        let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, timeout) };
+        let mut wake = libc::pollfd {
+            fd: notified.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: this function owns the descriptor and passes one entry.
+        let ready = unsafe { libc::poll(&mut wake, 1, timeout) };
         if ready < 0 {
             let error = io::Error::last_os_error();
             if error.kind() != io::ErrorKind::Interrupted {
                 return Err(error);
             }
         }
-        if fds
-            .iter()
-            .any(|fd| fd.revents & (libc::POLLERR | libc::POLLNVAL) != 0)
-        {
+        if wake.revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
             return Err(io::Error::other("nng stream poll descriptor failed"));
         }
     }
