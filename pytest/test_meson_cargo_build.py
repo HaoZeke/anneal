@@ -227,14 +227,27 @@ def _build(
         monkeypatch.delenv("ANNEAL_REPRODUCIBLE_ARCHIVE", raising=False)
     code = MODULE.main(
         [
-            "meson_cargo_build.py",
+            "--cargo",
             cargo,
+            "--src-root",
             str(root),
+            "--target-dir",
             str(target),
+            "--profile",
+            "release",
+            "--locked",
+            "always",
+            "--static-name",
             LIB_NAME,
+            "--out-static",
             str(out),
-            "",
+            "--reproducible-env",
+            "ANNEAL_REPRODUCIBLE_ARCHIVE",
+            "--localize-prefix",
+            "anneal_",
+            "--objcopy",
             "/usr/bin/objcopy",
+            "--nm",
             "/usr/bin/nm",
         ]
     )
@@ -245,13 +258,25 @@ def _build(
 def test_reproducible_env_is_opt_in() -> None:
     root = Path("/work/source")
     target = Path("/work/build/target")
-    disabled = MODULE.reproducible_env({"RUSTFLAGS": "-C opt-level=1"}, root, target)
+    disabled = MODULE.reproducible_env(
+        {"RUSTFLAGS": "-C opt-level=1"},
+        root,
+        target,
+        env_var="ANNEAL_REPRODUCIBLE_ARCHIVE",
+    )
     assert disabled == {"RUSTFLAGS": "-C opt-level=1"}
-    enabled = MODULE.reproducible_env({}, root, target)
+    enabled = MODULE.reproducible_env(
+        {}, root, target, env_var="ANNEAL_REPRODUCIBLE_ARCHIVE"
+    )
     assert enabled == {}
     for value in ("0", "", "true", "yes", " 1"):
         off = {"ANNEAL_REPRODUCIBLE_ARCHIVE": value, "RUSTFLAGS": "-Copt-level=1"}
-        assert MODULE.reproducible_env(off, root, target) == off
+        assert (
+            MODULE.reproducible_env(
+                off, root, target, env_var="ANNEAL_REPRODUCIBLE_ARCHIVE"
+            )
+            == off
+        )
 
 
 def test_reproducible_env_does_not_mutate_its_input() -> None:
@@ -261,7 +286,12 @@ def test_reproducible_env_does_not_mutate_its_input() -> None:
         "CARGO_HOME": "/opt/cargo",
     }
     snapshot = dict(caller)
-    env = MODULE.reproducible_env(caller, Path("/work/source"), Path("/work/build"))
+    env = MODULE.reproducible_env(
+        caller,
+        Path("/work/source"),
+        Path("/work/build"),
+        env_var="ANNEAL_REPRODUCIBLE_ARCHIVE",
+    )
     assert caller == snapshot
     assert env is not caller
     assert "RUSTFLAGS" not in env
@@ -284,6 +314,7 @@ def test_encoded_rustflags_with_spaces_are_merged_not_dropped() -> None:
         },
         root,
         target,
+        env_var="ANNEAL_REPRODUCIBLE_ARCHIVE",
     )
     flags = env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
     assert _SPACED_FLAG in flags
@@ -310,6 +341,7 @@ def test_encoded_rustflags_with_spaces_are_merged_not_dropped() -> None:
         },
         root,
         Path("/work/build"),
+        env_var="ANNEAL_REPRODUCIBLE_ARCHIVE",
     )
     parsed = spaced_only["CARGO_ENCODED_RUSTFLAGS"].split("\x1f")
     assert parsed[:4] == ["-C", "debuginfo=2", "-C", "link-dead-code"]
@@ -340,6 +372,7 @@ def test_nested_target_prefix_is_emitted_last_and_rustc_maps_it_to_build(
         {"ANNEAL_REPRODUCIBLE_ARCHIVE": "1", "CARGO_HOME": str(tmp_path / "home")},
         root,
         target,
+        env_var="ANNEAL_REPRODUCIBLE_ARCHIVE",
     )
     remaps = _remap_flags(env["CARGO_ENCODED_RUSTFLAGS"].split("\x1f"))
     source = f"--remap-path-prefix={root.resolve()}=/source"
@@ -521,15 +554,24 @@ def test_early_return_does_not_call_ar_and_keeps_the_default(
             monkeypatch.delenv("ANNEAL_REPRODUCIBLE_ARCHIVE", raising=False)
         return MODULE.main(
             [
-                "meson_cargo_build.py",
+                "--cargo",
                 str(cargo),
+                "--src-root",
                 str(src),
+                "--target-dir",
                 str(tmp_path / out.name / "target"),
+                "--profile",
+                "release",
+                "--locked",
+                "always",
+                "--static-name",
                 lib_name,
+                "--out-static",
                 str(out),
-                "",
-                "",
-                "",
+                "--reproducible-env",
+                "ANNEAL_REPRODUCIBLE_ARCHIVE",
+                "--localize-prefix",
+                "anneal_",
             ]
         )
 
