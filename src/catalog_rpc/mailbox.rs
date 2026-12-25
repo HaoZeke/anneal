@@ -99,8 +99,8 @@ impl CatalogMailbox {
     }
 
     /// Accept no more work.
-    /// The queued jobs finish and the client closes on the I/O thread, which
-    /// the drop of this mailbox waits for.
+    /// The queued jobs finish and the client closes on the I/O thread.
+    /// The drop of this mailbox waits for that thread.
     pub(crate) fn close(&mut self) {
         self.jobs.take();
     }
