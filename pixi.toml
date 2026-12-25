@@ -168,7 +168,7 @@ cxx-compiler = "*"
 default = { solve-group = "default" }
 python  = { features = ["python"], solve-group = "default" }
 gpu     = { features = ["python", "gpu"], solve-group = "default" }
-docs    = { features = ["docs"],   solve-group = "default" }
+docs    = { features = ["docs"],   solve-group = "docs" }
 verify  = { features = ["python", "verify"], solve-group = "default" }
 chem    = { features = ["chem"], solve-group = "chem" }
 cluster = { features = ["cluster"], solve-group = "default" }
