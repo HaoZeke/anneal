@@ -48,7 +48,11 @@ def split_features(*values: str) -> list[str]:
 
 def cargo_net_offline(environment: Mapping[str, str]) -> bool:
     """Return True when Cargo's offline switch is enabled in the environment."""
-    return environment.get("CARGO_NET_OFFLINE", "").strip().lower() in {"1", "true", "yes"}
+    return environment.get("CARGO_NET_OFFLINE", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
 
 
 def has_vendored_sources(src_root: Path) -> bool:
@@ -130,7 +134,9 @@ def should_use_locked(
 def toolchain_subdir(environment: Mapping[str, str], var_names: Sequence[str]) -> str:
     """Return a stable 16-hex key hashing the named toolchain environment variables."""
     snapshot = {name: environment.get(name, "") for name in var_names}
-    return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()[:16]
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()[
+        :16
+    ]
 
 
 def artifact_dir(target_dir: str | Path, profile: str, cargo_target: str) -> Path:
@@ -168,9 +174,7 @@ def default_artifact_aliases(name: str, kind: str) -> tuple[str, ...]:
     )
 
 
-def copy_artifact(
-    built: Path, wanted: str, dest: Path, aliases: Sequence[str]
-) -> None:
+def copy_artifact(built: Path, wanted: str, dest: Path, aliases: Sequence[str]) -> None:
     """Copy a Cargo library output (checking aliases and deps/) to ``dest``."""
     candidates: list[Path] = [built / wanted]
     for alias in aliases:
@@ -343,7 +347,9 @@ def shared_link_args(
     if style == "elf":
         return [f"-Clink-arg=-Wl,-soname,{shared_name}"]
     if style == "macho":
-        ident = install_name if install_name not in ("", "-") else f"@rpath/{shared_name}"
+        ident = (
+            install_name if install_name not in ("", "-") else f"@rpath/{shared_name}"
+        )
         return [f"-Clink-arg=-Wl,-install_name,{ident}"]
     return []
 
@@ -488,7 +494,9 @@ def normalize_archive(path: Path) -> bool:
     return True
 
 
-def pack_deterministic_archive(ar: str, out: str | Path, members: Sequence[str]) -> None:
+def pack_deterministic_archive(
+    ar: str, out: str | Path, members: Sequence[str]
+) -> None:
     """Create ``out`` and normalize all ar member headers."""
     out_path = Path(out)
     flags = "crsD" if archiver_supports_deterministic(ar) else "crs"
@@ -509,10 +517,14 @@ def localize_static_archive(
     ld = shutil.which("ld")
     ar = resolve_archiver(environment) if deterministic else shutil.which("ar")
     if ld is None or ar is None:
-        raise RuntimeError("ld and ar are required to localize symbols in a static archive")
+        raise RuntimeError(
+            "ld and ar are required to localize symbols in a static archive"
+        )
     combined = archive.with_suffix(".o")
     try:
-        subprocess.check_call([ld, "-r", "-o", str(combined), "--whole-archive", str(archive)])
+        subprocess.check_call(
+            [ld, "-r", "-o", str(combined), "--whole-archive", str(archive)]
+        )
         listing = subprocess.run(
             [nm, "-g", "--defined-only", str(combined)],
             check=True,
@@ -529,7 +541,11 @@ def localize_static_archive(
         )
         if exported:
             subprocess.check_call(
-                [objcopy, *(f"--keep-global-symbol={sym}" for sym in exported), str(combined)]
+                [
+                    objcopy,
+                    *(f"--keep-global-symbol={sym}" for sym in exported),
+                    str(combined),
+                ]
             )
         archive.unlink()
         if deterministic:
@@ -562,8 +578,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Comma-separated env vars hashed into a target-dir subdirectory.",
     )
     parser.add_argument("--profile", choices=["debug", "release"], default="release")
-    parser.add_argument("--features", default="", help="Comma- or space-separated features.")
-    parser.add_argument("--extra-features", default="", help="Additional features to append.")
+    parser.add_argument(
+        "--features", default="", help="Comma- or space-separated features."
+    )
+    parser.add_argument(
+        "--extra-features", default="", help="Additional features to append."
+    )
     parser.add_argument("--no-default-features", action="store_true")
     parser.add_argument(
         "--locked",
@@ -580,16 +600,26 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["auto", "always", "never"],
         default="auto",
     )
-    parser.add_argument("--shared-name", default="", help="Built shared library filename.")
-    parser.add_argument("--out-shared", default="", help="Destination path for shared library.")
-    parser.add_argument("--static-name", default="", help="Built static library filename.")
-    parser.add_argument("--out-static", default="", help="Destination path for static library.")
+    parser.add_argument(
+        "--shared-name", default="", help="Built shared library filename."
+    )
+    parser.add_argument(
+        "--out-shared", default="", help="Destination path for shared library."
+    )
+    parser.add_argument(
+        "--static-name", default="", help="Built static library filename."
+    )
+    parser.add_argument(
+        "--out-static", default="", help="Destination path for static library."
+    )
     parser.add_argument(
         "--separate-crate-types",
         action="store_true",
         help="Invoke cargo rustc once per crate-type (safer on MSVC and split-feature builds).",
     )
-    parser.add_argument("--cdylib-features", default="", help="Extra features for cdylib only.")
+    parser.add_argument(
+        "--cdylib-features", default="", help="Extra features for cdylib only."
+    )
     parser.add_argument(
         "--staticlib-features", default="", help="Extra features for staticlib only."
     )
@@ -603,8 +633,12 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["auto", "elf", "macho", "none"],
         default="auto",
     )
-    parser.add_argument("--install-name", default="", help="Explicit Mach-O install_name.")
-    parser.add_argument("--linker-env", default="", help="CARGO_TARGET_*_LINKER env key.")
+    parser.add_argument(
+        "--install-name", default="", help="Explicit Mach-O install_name."
+    )
+    parser.add_argument(
+        "--linker-env", default="", help="CARGO_TARGET_*_LINKER env key."
+    )
     parser.add_argument("--linker", default="", help="Linker value for --linker-env.")
     parser.add_argument(
         "--meson-cc-file-env",
@@ -631,7 +665,9 @@ def build_parser() -> argparse.ArgumentParser:
         default="",
         help="Comma-separated symbol prefixes to keep global on Linux staticlib builds.",
     )
-    parser.add_argument("--objcopy", default="", help="Path to objcopy for symbol localization.")
+    parser.add_argument(
+        "--objcopy", default="", help="Path to objcopy for symbol localization."
+    )
     parser.add_argument("--nm", default="", help="Path to nm for symbol localization.")
     return parser
 
@@ -690,7 +726,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             if meson_cc:
                 host = _rustc_host(env)
                 triple = env.get("CARGO_BUILD_TARGET", "").strip() or host
-                assigned = cargo_cc_env(meson_cc, triple, host, target_path / "meson-cargo-cc")
+                assigned = cargo_cc_env(
+                    meson_cc, triple, host, target_path / "meson-cargo-cc"
+                )
                 env.update(assigned)
                 program = assigned.get("CC", "") or next(
                     (val for key, val in assigned.items() if key.startswith("CC_")),
@@ -698,7 +736,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
                 print(f"cargo cc: {program}", file=sys.stderr)
 
-    deterministic = bool(args.reproducible_env and env.get(args.reproducible_env) == "1")
+    deterministic = bool(
+        args.reproducible_env and env.get(args.reproducible_env) == "1"
+    )
     if deterministic:
         env = reproducible_env(env, src_root, target_path)
 
@@ -740,7 +780,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if should_use_locked(src_root, args.locked, env, args.locked_env):
         base_cmd.append("--locked")
     use_offline = args.offline == "always" or (
-        args.offline == "auto" and (cargo_net_offline(env) or has_vendored_sources(src_root))
+        args.offline == "auto"
+        and (cargo_net_offline(env) or has_vendored_sources(src_root))
     )
     if use_offline:
         base_cmd.append("--offline")
@@ -807,7 +848,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         cmd = list(base_cmd)
         if base_features:
             cmd.extend(["--features", ",".join(base_features)])
-        cmd.extend(["--", "--crate-type=cdylib", "--crate-type=staticlib", *rustc_extra])
+        cmd.extend(
+            ["--", "--crate-type=cdylib", "--crate-type=staticlib", *rustc_extra]
+        )
         subprocess.check_call(cmd, cwd=src_root, env=env)
         assert out_shared is not None and out_static is not None
         copy_artifact(
