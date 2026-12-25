@@ -1,10 +1,6 @@
 [workspace]
 name      = "anneal"
-# [[[cog
-# cog.outl('version   = "%s"' % anneal_version.package_version())
-# ]]]
 version   = "0.15.0"
-# [[[end]]]
 description = "Simulated annealing components on the eindir typed primitives."
 channels  = ["conda-forge"]
 platforms = ["linux-64", "osx-arm64", "osx-64"]
@@ -51,29 +47,20 @@ cupy-cuda12x = ">=13,<15"
 gpu-test = { cmd = "pytest pytest/test_device.py -q -m gpu", depends-on = ["python-build"] }
 
 [feature.docs.dependencies]
-python = ">=3.10"
-emacs  = "*"
-sphinx = ">=7,<9"
-pandoc = ">=3.1,<4"
+python = ">=3.11"
+emacs  = ">=29"
 
 [feature.docs.pypi-dependencies]
-shibuya                    = ">=2026.1.9, <2027"
+meerkat-stats              = { git = "https://github.com/TurtleTech-ehf/meerkat", tag = "v0.10.1", extras = ["site"] }
 sphinxcontrib-rust         = ">=1.0.0, <2"
 sphinx-rustdoc-postprocess = ">=0.1.0, <0.2"
-myst-parser                = ">=4.0.0, <5"
-sphinx-sitemap             = ">=2.7.0, <3"
 
 [feature.docs.tasks]
 # Keep the rustdoc generator inside the checked-out Pixi docs prefix.
 setup-rustdocgen = "sh docs/scripts/install_rustdocgen.sh"
-orgbld           = "emacs --batch -l docs/export.el"
-docbld           = { cmd = "python -m sphinx docs/source docs/build -b html", depends-on = ["orgbld", "setup-rustdocgen"] }
-
-# rgpycrumbs/rsx-rs aligned named tasks for docs (Task 1 infra).
-# These are the entry points used by the plan verify commands and CI.
-docs-export = "emacs --batch -l docs/export.el"
-docs-build = { cmd = "cd docs && python -m sphinx -b html source build -E -q", depends-on = ["docs-export", "setup-rustdocgen"] }
-docs-clean = "rm -rf docs/build docs/source/*.rst docs/source/*/*.rst"
+docbld           = { cmd = "python -m sphinx docs/source docs/build -b html", depends-on = ["setup-rustdocgen"] }
+docs-build       = { cmd = "python -m sphinx docs/source docs/build -b html -E -q", depends-on = ["setup-rustdocgen"] }
+docs-clean       = "rm -rf docs/build docs/source/*.rst docs/source/*/*.rst docs/source/changelog.md"
 
 # verify profile
 #

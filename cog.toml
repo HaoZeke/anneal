@@ -9,11 +9,10 @@ skip_ci = "[skip ci]"
 skip_untracked = false
 # https://docs.cocogitto.io/
 pre_bump_hooks = [
-    "python3 scripts/bump_package_version.py {{version}}",
+    "uv run -q https://raw.githubusercontent.com/stackhands/.github/d926215bb3f54cb2bbeff4be1f9719d326a2812d/tools/release/prepare.py {{version}}",
 ]
 post_bump_hooks = [
-    "python3 scripts/version_cog.py --check @scripts/cogfiles",
-    "python3 scripts/check_version_sot.py",
+    "uv run -q https://raw.githubusercontent.com/stackhands/.github/d926215bb3f54cb2bbeff4be1f9719d326a2812d/tools/release/prepare.py --check",
 ]
 pre_package_bump_hooks = []
 post_package_bump_hooks = []

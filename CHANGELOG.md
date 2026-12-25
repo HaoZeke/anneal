@@ -462,7 +462,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
   axis and order instead of once per rotated point. Deviations, detected
   operations and symmetrised structures are unchanged bit for bit.
 - The full public API diff from 0.12.0 is in
-  [docs/source/api-diff-0.13.0](docs/source/api-diff-0.13.0.rst).
+  [docs/source/api-diff-0.13.0](https://anneal.rgoswami.me/api-diff-0.13.0.html).
   Rust items are listed for the default features and for the buildable
   feature set, and the Python lines are the ``anneal._core`` surface.
 - The release workflow publishes ``anneal-core`` to crates.io only after the

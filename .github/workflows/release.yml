@@ -32,8 +32,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install cogapp
-        run: python -m pip install 'cogapp==3.6.0'
+      - uses: stackhands/.github/.github/actions/scripts@d926215bb3f54cb2bbeff4be1f9719d326a2812d # main
+        with:
+          repository: stackhands/.github
+          commit: d926215bb3f54cb2bbeff4be1f9719d326a2812d
 
       - name: Validate release metadata
         shell: bash
@@ -48,13 +50,8 @@ jobs:
             test "${GITHUB_REF_NAME#v}" = "$cargo_version"
           fi
 
-      # cog.toml is the cocogitto config, so the bare cog binary is not cogapp.
-      # scripts/version_cog.py passes one shared prologue. https://nedbatchelder.com/code/cog/
-      - name: cog --check
-        run: python scripts/version_cog.py --check @scripts/cogfiles
-
-      - name: Compare version strings
-        run: python3 scripts/check_version_sot.py
+      - name: Check version consistency
+        run: pipx run "$RUNNER_TEMP/shared/tools/release/prepare.py" --check
 
   native-libs:
     name: Native libs (${{ matrix.os }}, ${{ matrix.target }})
@@ -272,6 +269,12 @@ jobs:
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          skip-existing: true
+
+      - uses: stackhands/.github/.github/actions/verify-pypi@d926215bb3f54cb2bbeff4be1f9719d326a2812d # main
+        with:
+          path: dist
 
   publish-crate:
     name: Publish anneal-core to crates.io
@@ -303,19 +306,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: stackhands/.github/.github/actions/release@d926215bb3f54cb2bbeff4be1f9719d326a2812d # main
         with:
-          path: artifacts/
-          merge-multiple: true
-
-      - name: Create release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
-          generate_release_notes: true
-          files: artifacts/*.tar.gz
+          artifacts: "{anneal-core-*,sdist,wheels-*}"

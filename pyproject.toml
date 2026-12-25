@@ -17,11 +17,7 @@ maintainers = [
     { name = "Ruhila S",       email = "ruhila@ieee.org" },
     { name = "Amrita Goswami", email = "amrita@hi.is" },
 ]
-# [[[cog
-# cog.outl('version = "%s"' % anneal_version.package_version())
-# ]]]
 version = "0.15.0"
-# [[[end]]]
 requires-python = ">=3.10"
 license = "MIT"
 readme = "README.md"

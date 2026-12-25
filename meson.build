@@ -10,11 +10,7 @@
 project(
     'anneal-core',
     ['rust', 'c'],
-    # [[[cog
-    # cog.outl("    version: '%s'," % anneal_version.package_version())
-    # ]]]
     version: '0.15.0',
-    # [[[end]]]
     meson_version: '>=1.8.0',
     default_options: [
         'buildtype=debugoptimized',
