@@ -78,12 +78,16 @@ impl PyPairPotential {
         if let Some(r) = rho
             && (!r.is_finite() || r <= 0.0)
         {
-            return Err(crate::python::errors::invalid_argument("rho must be finite and positive"));
+            return Err(crate::python::errors::invalid_argument(
+                "rho must be finite and positive",
+            ));
         }
         if let Some(ext) = extent
             && (!ext.is_finite() || ext <= 0.0)
         {
-            return Err(crate::python::errors::invalid_argument("extent must be finite and positive"));
+            return Err(crate::python::errors::invalid_argument(
+                "extent must be finite and positive",
+            ));
         }
         let inner = match (rho, extent) {
             (None, None) => PairPotential::lennard_jones(n_points),
@@ -809,7 +813,9 @@ impl PyGminTip4p {
     #[new]
     fn new(n_molecules: usize) -> PyResult<Self> {
         if n_molecules < 1 {
-            return Err(crate::python::errors::invalid_argument("TIP4P needs at least one molecule"));
+            return Err(crate::python::errors::invalid_argument(
+                "TIP4P needs at least one molecule",
+            ));
         }
         Ok(Self {
             inner: GminTip4p::new(n_molecules),

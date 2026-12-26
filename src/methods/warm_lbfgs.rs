@@ -72,6 +72,7 @@ use rgmin::{Control, GradNorm, Lbfgs, LineSearch, Method, PathSettings, SolverId
 /// the gradient is below `gtol`.
 pub(crate) fn wolfe_lbfgs(gtol: f64, norm: GradNorm) -> Lbfgs {
     Lbfgs::builder().tolerance(gtol).norm(norm).wolfe().build()
+}
 
 /// Stands between the caller's objective and the solver.
 struct Refusals<F> {
@@ -559,7 +560,6 @@ fn alpha_until_reach(v: [f64; 3], w: [f64; 3], limit: f64) -> f64 {
     }
     lo
 }
-
 
 fn finite_pair(f: f64, g: ArrayView1<f64>) -> bool {
     f.is_finite() && g.iter().all(|v| v.is_finite())

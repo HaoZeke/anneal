@@ -123,5 +123,8 @@ fn recommended_lj98_seed_2000_with_the_probe_at_hop_zero_keeps_its_trajectory() 
     anneal_core::install_rgpot_kernels!();
     let hash = trajectory_hash(Some(0));
     let deferred = trajectory_hash(None);
-    assert_ne!(hash, deferred, "the hop-0 packing probe left the walk unchanged");
+    assert_ne!(
+        hash, deferred,
+        "the hop-0 packing probe left the walk unchanged"
+    );
 }

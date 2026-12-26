@@ -108,7 +108,9 @@ fn config(
 fn on_pool<T: Send>(threads: Option<usize>, work: impl FnOnce() -> T + Send) -> PyResult<T> {
     match threads {
         None => Ok(work()),
-        Some(0) => Err(crate::python::errors::invalid_argument("threads must be at least 1")),
+        Some(0) => Err(crate::python::errors::invalid_argument(
+            "threads must be at least 1",
+        )),
         Some(t) => rayon::ThreadPoolBuilder::new()
             .num_threads(t)
             .build()

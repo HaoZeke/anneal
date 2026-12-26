@@ -21,7 +21,9 @@ use crate::symmetrise::ShellCore;
 
 fn check_n_at_least_two(n: usize) -> PyResult<()> {
     if n < 2 {
-        return Err(crate::python::errors::invalid_argument("n must be at least 2"));
+        return Err(crate::python::errors::invalid_argument(
+            "n must be at least 2",
+        ));
     }
     let len = crate::memory::state_len(n, 6).map_err(|_| {
         crate::python::errors::invalid_argument(format!(
@@ -56,28 +58,36 @@ fn check_nonneg_finite(name: &str, v: f64) -> PyResult<()> {
 
 fn check_unit_closed(name: &str, v: f64) -> PyResult<()> {
     if !v.is_finite() || !(0.0..=1.0).contains(&v) {
-        return Err(crate::python::errors::invalid_argument(format!("{name} must lie in [0, 1]")));
+        return Err(crate::python::errors::invalid_argument(format!(
+            "{name} must lie in [0, 1]"
+        )));
     }
     Ok(())
 }
 
 fn check_unit_half_open_pos(name: &str, v: f64) -> PyResult<()> {
     if !v.is_finite() || v <= 0.0 || v > 1.0 {
-        return Err(crate::python::errors::invalid_argument(format!("{name} must lie in (0, 1]")));
+        return Err(crate::python::errors::invalid_argument(format!(
+            "{name} must lie in (0, 1]"
+        )));
     }
     Ok(())
 }
 
 fn check_unit_open(name: &str, v: f64) -> PyResult<()> {
     if !v.is_finite() || v <= 0.0 || v >= 1.0 {
-        return Err(crate::python::errors::invalid_argument(format!("{name} must lie in (0, 1)")));
+        return Err(crate::python::errors::invalid_argument(format!(
+            "{name} must lie in (0, 1)"
+        )));
     }
     Ok(())
 }
 
 fn check_usize_ge_one(name: &str, v: usize) -> PyResult<()> {
     if v < 1 {
-        return Err(crate::python::errors::invalid_argument(format!("{name} must be at least 1")));
+        return Err(crate::python::errors::invalid_argument(format!(
+            "{name} must be at least 1"
+        )));
     }
     Ok(())
 }
@@ -88,7 +98,9 @@ fn parse_molecular_inputs(
     energy_scale: f64,
 ) -> PyResult<()> {
     if species.is_empty() {
-        return Err(crate::python::errors::invalid_argument("species must not be empty"));
+        return Err(crate::python::errors::invalid_argument(
+            "species must not be empty",
+        ));
     }
     check_pos_finite("energy_scale", energy_scale)?;
     let max_r = species
@@ -377,7 +389,9 @@ fn parse_continuous_symmetry(value: &Bound<'_, PyAny>) -> PyResult<ContinuousSym
 fn parse_sites_vec(sites_any: &Bound<'_, PyAny>) -> PyResult<Vec<[f64; 3]>> {
     if let Ok(rows) = sites_any.extract::<Vec<[f64; 3]>>() {
         if rows.is_empty() {
-            return Err(crate::python::errors::invalid_argument("sites must not be empty"));
+            return Err(crate::python::errors::invalid_argument(
+                "sites must not be empty",
+            ));
         }
         return Ok(rows);
     }
@@ -477,7 +491,9 @@ fn parse_two_phase(value: &Bound<'_, PyAny>) -> PyResult<TwoPhase> {
             }
         }
         let Some(cutoff_any) = dict.get_item("cutoff")? else {
-            return Err(crate::python::errors::invalid_argument("two_phase dict requires \"cutoff\""));
+            return Err(crate::python::errors::invalid_argument(
+                "two_phase dict requires \"cutoff\"",
+            ));
         };
         let cutoff = if let Some(kind_any) = dict.get_item("kind")? {
             let kind: String = kind_any.extract()?;
@@ -512,7 +528,9 @@ fn parse_two_phase(value: &Bound<'_, PyAny>) -> PyResult<TwoPhase> {
             ));
         };
         let Some(beta_any) = dict.get_item("beta")? else {
-            return Err(crate::python::errors::invalid_argument("two_phase dict requires \"beta\""));
+            return Err(crate::python::errors::invalid_argument(
+                "two_phase dict requires \"beta\"",
+            ));
         };
         let beta: f64 = beta_any.extract()?;
         check_nonneg_finite("two_phase beta", beta)?;
@@ -717,7 +735,9 @@ fn parse_hmc(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<HopConfig> 
                     | "drift_period"
                     | "trajectory_temperature"
             ) {
-                return Err(crate::python::errors::invalid_argument(format!("unknown hmc key {key:?}")));
+                return Err(crate::python::errors::invalid_argument(format!(
+                    "unknown hmc key {key:?}"
+                )));
             }
         }
         let n_points: usize = match dict.get_item("n_points")? {
@@ -744,7 +764,9 @@ fn parse_hmc(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<HopConfig> 
         if let Some(v) = dict.get_item("max_depth")? {
             let depth: u32 = v.extract()?;
             if depth < 1 {
-                return Err(crate::python::errors::invalid_argument("hmc max_depth must be at least 1"));
+                return Err(crate::python::errors::invalid_argument(
+                    "hmc max_depth must be at least 1",
+                ));
             }
             cfg.max_depth = depth;
         }
@@ -847,7 +869,9 @@ impl PyClusterConfig {
                 PairKind::Morse { rho: r }
             }
             ("morse", None) => {
-                return Err(crate::python::errors::invalid_argument("kind=\"morse\" requires rho"));
+                return Err(crate::python::errors::invalid_argument(
+                    "kind=\"morse\" requires rho",
+                ));
             }
             (other, _) => {
                 return Err(crate::python::errors::invalid_argument(format!(
@@ -1017,7 +1041,9 @@ impl PyClusterConfig {
                 )));
             }
             if !s.iter().all(|v| v.is_finite() && *v > 0.0) {
-                return Err(crate::python::errors::invalid_argument("sigmas must be finite and positive"));
+                return Err(crate::python::errors::invalid_argument(
+                    "sigmas must be finite and positive",
+                ));
             }
         }
         Ok(Self {
@@ -1050,7 +1076,9 @@ impl PyClusterConfig {
                 .into_iter()
                 .map(|pair| {
                     if pair.len() != 2 {
-                        return Err(crate::python::errors::invalid_argument("a bond is two site indices"));
+                        return Err(crate::python::errors::invalid_argument(
+                            "a bond is two site indices",
+                        ));
                     }
                     Ok([pair[0], pair[1]])
                 })
@@ -1171,7 +1199,8 @@ impl PyClusterConfig {
     /// Reject removed environment-variable toggles in the current process environment.
     #[staticmethod]
     fn check_removed_env() -> PyResult<()> {
-        Config::check_removed_env().map_err(|err| crate::python::errors::invalid_argument(err.to_string()))
+        Config::check_removed_env()
+            .map_err(|err| crate::python::errors::invalid_argument(err.to_string()))
     }
 
     /// Parse a `H2H_PRIORS` specification, rejecting removed prior names.
@@ -1603,7 +1632,9 @@ impl PyClusterConfig {
     #[setter]
     fn set_theta(&mut self, value: f64) -> PyResult<()> {
         if !value.is_finite() || value <= 0.0 || value >= 2.0 {
-            return Err(crate::python::errors::invalid_argument("theta must lie in (0, 2)"));
+            return Err(crate::python::errors::invalid_argument(
+                "theta must lie in (0, 2)",
+            ));
         }
         self.inner.theta = value;
         Ok(())
@@ -2412,7 +2443,9 @@ impl PyClusterConfig {
         if let Some(v) = value
             && !v.is_finite()
         {
-            return Err(crate::python::errors::invalid_argument("target_energy must be finite"));
+            return Err(crate::python::errors::invalid_argument(
+                "target_energy must be finite",
+            ));
         }
         self.inner.target_energy = value;
         Ok(())

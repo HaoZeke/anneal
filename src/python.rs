@@ -32,8 +32,8 @@ use crate::history::History;
 use crate::variant::{boltzmann_in_box, fast_in_box, gsa_in_box};
 
 mod cluster_config;
-mod errors;
 mod device;
+mod errors;
 mod landfold;
 mod portfolio_peers;
 mod potentials;
@@ -161,7 +161,9 @@ fn py_view1<'py>(py: Python<'py>, x: ArrayView1<f64>) -> Bound<'py, PyArray1<f64
 
 fn require_positive_budget(budget: usize) -> PyResult<()> {
     if budget == 0 {
-        Err(crate::python::errors::invalid_argument("budget must be positive"))
+        Err(crate::python::errors::invalid_argument(
+            "budget must be positive",
+        ))
     } else {
         Ok(())
     }
@@ -225,7 +227,9 @@ fn parse_box_search(
 ) -> PyResult<ParsedBoxSearch> {
     require_positive_budget(budget)?;
     if replicas == 0 {
-        return Err(crate::python::errors::invalid_argument("replicas must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "replicas must be positive",
+        ));
     }
     let (bounds, dim, x0) = parse_box_domain(low, high, x0, true)?;
     let history = match history {
@@ -303,7 +307,9 @@ fn read_x0(
     }
     for (i, &v) in values.iter().enumerate() {
         if !v.is_finite() {
-            return Err(crate::python::errors::invalid_argument(format!("x0[{i}] is not finite")));
+            return Err(crate::python::errors::invalid_argument(format!(
+                "x0[{i}] is not finite"
+            )));
         }
         if v < low[i] || v > high[i] {
             return Err(crate::python::errors::invalid_argument(format!(
@@ -334,7 +340,9 @@ fn read_x0_clipped(
     }
     for (i, v) in values.iter_mut().enumerate() {
         if !v.is_finite() {
-            return Err(crate::python::errors::invalid_argument(format!("x0[{i}] is not finite")));
+            return Err(crate::python::errors::invalid_argument(format!(
+                "x0[{i}] is not finite"
+            )));
         }
         if low[i] <= high[i] {
             *v = v.clamp(low[i], high[i]);
@@ -1123,13 +1131,19 @@ fn polish(
         ));
     }
     if max_fevals < 1 {
-        return Err(crate::python::errors::invalid_argument("max_fevals must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "max_fevals must be positive",
+        ));
     }
     if !step0.is_finite() || step0 <= 0.0 {
-        return Err(crate::python::errors::invalid_argument("step0 must be finite and positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "step0 must be finite and positive",
+        ));
     }
     if !grad_tol.is_finite() || grad_tol < 0.0 {
-        return Err(crate::python::errors::invalid_argument("grad_tol must be finite and non-negative"));
+        return Err(crate::python::errors::invalid_argument(
+            "grad_tol must be finite and non-negative",
+        ));
     }
 
     let dim = low_vec.len();
@@ -1186,7 +1200,9 @@ fn qmc_polish(
         ));
     }
     if n_starts < 1 {
-        return Err(crate::python::errors::invalid_argument("n_starts must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "n_starts must be positive",
+        ));
     }
     if max_fevals_per_start < 1 {
         return Err(crate::python::errors::invalid_argument(
@@ -1194,10 +1210,14 @@ fn qmc_polish(
         ));
     }
     if !step0.is_finite() || step0 <= 0.0 {
-        return Err(crate::python::errors::invalid_argument("step0 must be finite and positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "step0 must be finite and positive",
+        ));
     }
     if !grad_tol.is_finite() || grad_tol < 0.0 {
-        return Err(crate::python::errors::invalid_argument("grad_tol must be finite and non-negative"));
+        return Err(crate::python::errors::invalid_argument(
+            "grad_tol must be finite and non-negative",
+        ));
     }
 
     let dim = low_vec.len();
@@ -1268,7 +1288,9 @@ fn qmc_polish_objective(
     top_k: usize,
 ) -> PyResult<Py<PyDict>> {
     if n_starts < 1 {
-        return Err(crate::python::errors::invalid_argument("n_starts must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "n_starts must be positive",
+        ));
     }
     if max_fevals_per_start < 1 {
         return Err(crate::python::errors::invalid_argument(
@@ -1276,10 +1298,14 @@ fn qmc_polish_objective(
         ));
     }
     if !step0.is_finite() || step0 <= 0.0 {
-        return Err(crate::python::errors::invalid_argument("step0 must be finite and positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "step0 must be finite and positive",
+        ));
     }
     if !grad_tol.is_finite() || grad_tol < 0.0 {
-        return Err(crate::python::errors::invalid_argument("grad_tol must be finite and non-negative"));
+        return Err(crate::python::errors::invalid_argument(
+            "grad_tol must be finite and non-negative",
+        ));
     }
 
     let result = crate::qmc_projected_gradient_polish(
@@ -1323,10 +1349,14 @@ fn qmc_best1bin_scout(
         ));
     }
     if max_evals < 1 {
-        return Err(crate::python::errors::invalid_argument("max_evals must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "max_evals must be positive",
+        ));
     }
     if population_size < 4 {
-        return Err(crate::python::errors::invalid_argument("population_size must be at least 4"));
+        return Err(crate::python::errors::invalid_argument(
+            "population_size must be at least 4",
+        ));
     }
     if max_evals < population_size {
         return Err(crate::python::errors::invalid_argument(
@@ -1344,7 +1374,9 @@ fn qmc_best1bin_scout(
         ));
     }
     if !crossover_rate.is_finite() || !(0.0..=1.0).contains(&crossover_rate) {
-        return Err(crate::python::errors::invalid_argument("crossover_rate must be in [0, 1]"));
+        return Err(crate::python::errors::invalid_argument(
+            "crossover_rate must be in [0, 1]",
+        ));
     }
 
     let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
@@ -1378,10 +1410,14 @@ fn qmc_best1bin_scout_objective(
     crossover_rate: f64,
 ) -> PyResult<Py<PyDict>> {
     if max_evals < 1 {
-        return Err(crate::python::errors::invalid_argument("max_evals must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "max_evals must be positive",
+        ));
     }
     if population_size < 4 {
-        return Err(crate::python::errors::invalid_argument("population_size must be at least 4"));
+        return Err(crate::python::errors::invalid_argument(
+            "population_size must be at least 4",
+        ));
     }
     if max_evals < population_size {
         return Err(crate::python::errors::invalid_argument(
@@ -1399,7 +1435,9 @@ fn qmc_best1bin_scout_objective(
         ));
     }
     if !crossover_rate.is_finite() || !(0.0..=1.0).contains(&crossover_rate) {
-        return Err(crate::python::errors::invalid_argument("crossover_rate must be in [0, 1]"));
+        return Err(crate::python::errors::invalid_argument(
+            "crossover_rate must be in [0, 1]",
+        ));
     }
 
     let result = crate::qmc_best1bin_scout(
@@ -1422,19 +1460,29 @@ fn validate_qmc_gsa_global_search_args(
     q_a: f64,
 ) -> PyResult<()> {
     if max_evals < 1 {
-        return Err(crate::python::errors::invalid_argument("max_evals must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "max_evals must be positive",
+        ));
     }
     if n_chains < 1 {
-        return Err(crate::python::errors::invalid_argument("n_chains must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "n_chains must be positive",
+        ));
     }
     if !t_init.is_finite() || t_init <= 0.0 {
-        return Err(crate::python::errors::invalid_argument("t_init must be finite and positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "t_init must be finite and positive",
+        ));
     }
     if !(q_v > 1.0 && q_v < 3.0) {
-        return Err(crate::python::errors::invalid_argument("q_v must lie in (1, 3)"));
+        return Err(crate::python::errors::invalid_argument(
+            "q_v must lie in (1, 3)",
+        ));
     }
     if !q_a.is_finite() {
-        return Err(crate::python::errors::invalid_argument("q_a must be finite"));
+        return Err(crate::python::errors::invalid_argument(
+            "q_a must be finite",
+        ));
     }
     Ok(())
 }
@@ -1560,7 +1608,9 @@ fn qmc_trust_region_poll(
         ));
     }
     if max_evals < 1 {
-        return Err(crate::python::errors::invalid_argument("max_evals must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "max_evals must be positive",
+        ));
     }
     if !radius_fraction.is_finite() || radius_fraction < 0.0 {
         return Err(crate::python::errors::invalid_argument(
@@ -1568,7 +1618,9 @@ fn qmc_trust_region_poll(
         ));
     }
     if n_levels < 1 {
-        return Err(crate::python::errors::invalid_argument("n_levels must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "n_levels must be positive",
+        ));
     }
 
     let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
@@ -1608,7 +1660,9 @@ fn qmc_trust_region_poll_objective(
         ));
     }
     if max_evals < 1 {
-        return Err(crate::python::errors::invalid_argument("max_evals must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "max_evals must be positive",
+        ));
     }
     if !radius_fraction.is_finite() || radius_fraction < 0.0 {
         return Err(crate::python::errors::invalid_argument(
@@ -1616,7 +1670,9 @@ fn qmc_trust_region_poll_objective(
         ));
     }
     if n_levels < 1 {
-        return Err(crate::python::errors::invalid_argument("n_levels must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "n_levels must be positive",
+        ));
     }
 
     let result = crate::qmc_trust_region_poll(
@@ -1656,7 +1712,9 @@ fn shifted_qmc_polish(
         ));
     }
     if n_starts < 1 {
-        return Err(crate::python::errors::invalid_argument("n_starts must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "n_starts must be positive",
+        ));
     }
     if max_fevals_per_start < 1 {
         return Err(crate::python::errors::invalid_argument(
@@ -1664,13 +1722,19 @@ fn shifted_qmc_polish(
         ));
     }
     if n_replicates < 1 {
-        return Err(crate::python::errors::invalid_argument("n_replicates must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "n_replicates must be positive",
+        ));
     }
     if !step0.is_finite() || step0 <= 0.0 {
-        return Err(crate::python::errors::invalid_argument("step0 must be finite and positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "step0 must be finite and positive",
+        ));
     }
     if !grad_tol.is_finite() || grad_tol < 0.0 {
-        return Err(crate::python::errors::invalid_argument("grad_tol must be finite and non-negative"));
+        return Err(crate::python::errors::invalid_argument(
+            "grad_tol must be finite and non-negative",
+        ));
     }
 
     let dim = low_vec.len();
@@ -1737,10 +1801,14 @@ fn additive_independence(
         ));
     }
     if max_fevals < 1 {
-        return Err(crate::python::errors::invalid_argument("max_fevals must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "max_fevals must be positive",
+        ));
     }
     if degree < 1 {
-        return Err(crate::python::errors::invalid_argument("degree must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "degree must be positive",
+        ));
     }
     // The backfitting fit reuses every pilot point across all coordinates, so
     // the pilot scales with the per-coordinate degree, not the dimension. A
@@ -1807,17 +1875,23 @@ fn gle_langevin_x0(
         ));
     }
     if values.iter().any(|value| !value.is_finite()) {
-        return Err(crate::python::errors::invalid_argument("x0 must contain only finite values"));
+        return Err(crate::python::errors::invalid_argument(
+            "x0 must contain only finite values",
+        ));
     }
     Ok(Some(Array1::from_vec(values)))
 }
 
 fn validate_gle_args(max_fevals: usize, omega0: Option<f64>) -> PyResult<()> {
     if max_fevals < 1 {
-        return Err(crate::python::errors::invalid_argument("max_fevals must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "max_fevals must be positive",
+        ));
     }
     if omega0.is_some_and(|omega| !omega.is_finite() || omega <= 0.0) {
-        return Err(crate::python::errors::invalid_argument("omega0 must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "omega0 must be positive",
+        ));
     }
     Ok(())
 }
@@ -2117,7 +2191,9 @@ fn dmc_population_optimize(
     if let Some(n) = target_n
         && n < 2
     {
-        return Err(crate::python::errors::invalid_argument("target_n must be at least 2"));
+        return Err(crate::python::errors::invalid_argument(
+            "target_n must be at least 2",
+        ));
     }
     if steps_per_control < 1 {
         return Err(crate::python::errors::invalid_argument(
@@ -2125,7 +2201,9 @@ fn dmc_population_optimize(
         ));
     }
     if !beta0.is_finite() || beta0 <= 0.0 {
-        return Err(crate::python::errors::invalid_argument("beta0 must be finite and positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "beta0 must be finite and positive",
+        ));
     }
     let (bounds, dim, seed_arr) = parse_box(low, high, x0)?;
     let resolved_target_n =
@@ -2388,7 +2466,9 @@ fn build_box_hop_configs(
             let defaults = GleEscapeConfig::default();
             let steps = langevin_steps.unwrap_or(defaults.steps);
             if steps == 0 {
-                return Err(crate::python::errors::invalid_argument("langevin_steps must be positive"));
+                return Err(crate::python::errors::invalid_argument(
+                    "langevin_steps must be positive",
+                ));
             }
             let omega0 = langevin_omega0.unwrap_or(defaults.omega0);
             if !omega0.is_finite() || omega0 <= 0.0 {
@@ -3080,7 +3160,9 @@ fn global_optimize(
     let high_vec = high.as_slice()?.to_vec();
     validate_box_bounds(&low_vec, &high_vec)?;
     if budget == 0 {
-        return Err(crate::python::errors::invalid_argument("budget must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "budget must be positive",
+        ));
     }
     let start = read_x0_clipped(x0, &low_vec, &high_vec)?;
     let dim = low_vec.len();
@@ -3105,7 +3187,9 @@ fn global_optimize(
         }
     };
     if replicas == 0 {
-        return Err(crate::python::errors::invalid_argument("replicas must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "replicas must be positive",
+        ));
     }
     if !coverage_radius.is_finite() || coverage_radius <= 0.0 {
         return Err(crate::python::errors::invalid_argument(
@@ -3203,7 +3287,9 @@ fn global_optimize_objective(
     policy: &str,
 ) -> PyResult<Py<PyDict>> {
     if budget == 0 {
-        return Err(crate::python::errors::invalid_argument("budget must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "budget must be positive",
+        ));
     }
     if let Some(sigma) = noise_sigma
         && (sigma <= 0.0 || !sigma.is_finite())
@@ -3306,7 +3392,9 @@ impl Preset {
                 )));
             }
             if !p.q_a.is_finite() {
-                return Err(crate::python::errors::invalid_argument("q_a must be finite"));
+                return Err(crate::python::errors::invalid_argument(
+                    "q_a must be finite",
+                ));
             }
         }
         Ok(())
@@ -3412,7 +3500,9 @@ fn decaf_atom_classes<'py>(
         rcut_nn: rcut,
     };
     if spec.n_max == 0 {
-        return Err(crate::python::errors::invalid_argument("n_max must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "n_max must be positive",
+        ));
     }
     let result = py
         .detach(|| crate::decaf::atom_classes(&frames, species.as_deref(), spec, radius))
@@ -3587,10 +3677,14 @@ fn osa_acceptance_rate(
     seed: u64,
 ) -> PyResult<(f64, f64)> {
     if temp.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
-        return Err(crate::python::errors::invalid_argument("temp must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "temp must be positive",
+        ));
     }
     if sigma.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
-        return Err(crate::python::errors::invalid_argument("sigma must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "sigma must be positive",
+        ));
     }
     let osa = crate::noise_accept::OsaAccept::with_params(c_star, 100_000);
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
@@ -4654,10 +4748,14 @@ fn cluster_search(
 
     if let Some(ref user_cfg) = config {
         if n < 2 {
-            return Err(crate::python::errors::invalid_argument("n must be at least 2"));
+            return Err(crate::python::errors::invalid_argument(
+                "n must be at least 2",
+            ));
         }
         if budget < 1 {
-            return Err(crate::python::errors::invalid_argument("budget must be positive"));
+            return Err(crate::python::errors::invalid_argument(
+                "budget must be positive",
+            ));
         }
         if user_cfg.inner.n_points != n {
             return Err(crate::python::errors::invalid_argument(format!(
@@ -4687,7 +4785,9 @@ fn cluster_search(
             ));
         }
         if layout != "block" && layout != "interleaved" {
-            return Err(crate::python::errors::invalid_argument("layout must be block or interleaved"));
+            return Err(crate::python::errors::invalid_argument(
+                "layout must be block or interleaved",
+            ));
         }
         let cfg_rigid = user_cfg.inner.rigid_body_geometry.is_some()
             || user_cfg.inner.move_library.is_rigid_body();
@@ -4701,7 +4801,9 @@ fn cluster_search(
                 || user_cfg.inner.species.is_some()
                 || user_cfg.inner.move_library.is_molecular())
         {
-            return Err(crate::python::errors::invalid_argument("ras is the cartesian archive search"));
+            return Err(crate::python::errors::invalid_argument(
+                "ras is the cartesian archive search",
+            ));
         }
     }
 
@@ -4723,17 +4825,25 @@ fn cluster_search(
     };
 
     if ring_moves.is_some() && groups.is_none() {
-        return Err(crate::python::errors::invalid_argument("ring_moves needs groups"));
+        return Err(crate::python::errors::invalid_argument(
+            "ring_moves needs groups",
+        ));
     }
     if hold_stereocentres.is_some() && groups.is_none() {
-        return Err(crate::python::errors::invalid_argument("hold_stereocentres needs groups"));
+        return Err(crate::python::errors::invalid_argument(
+            "hold_stereocentres needs groups",
+        ));
     }
     if measured_energy_scale.is_some() && groups.is_none() {
-        return Err(crate::python::errors::invalid_argument("measured_energy_scale needs groups"));
+        return Err(crate::python::errors::invalid_argument(
+            "measured_energy_scale needs groups",
+        ));
     }
     if let Some(groups) = groups.as_ref() {
         if groups.is_empty() || groups.iter().any(|group| group.is_empty()) {
-            return Err(crate::python::errors::invalid_argument("groups must name at least one atom"));
+            return Err(crate::python::errors::invalid_argument(
+                "groups must name at least one atom",
+            ));
         }
         if ras || derived || communicating || length_scale.is_some() {
             return Err(crate::python::errors::invalid_argument(
@@ -4756,17 +4866,25 @@ fn cluster_search(
             ));
         }
         if start.is_none() {
-            return Err(crate::python::errors::invalid_argument("groups needs a start"));
+            return Err(crate::python::errors::invalid_argument(
+                "groups needs a start",
+            ));
         }
         if groups.iter().flatten().any(|&atom| atom >= n) {
-            return Err(crate::python::errors::invalid_argument("a group names an atom past n"));
+            return Err(crate::python::errors::invalid_argument(
+                "a group names an atom past n",
+            ));
         }
     }
     if n < 2 {
-        return Err(crate::python::errors::invalid_argument("n must be at least 2"));
+        return Err(crate::python::errors::invalid_argument(
+            "n must be at least 2",
+        ));
     }
     if budget < 1 {
-        return Err(crate::python::errors::invalid_argument("budget must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "budget must be positive",
+        ));
     }
     if let Some(scale) = length_scale
         && (!scale.is_finite() || scale <= 0.0)
@@ -4783,7 +4901,9 @@ fn cluster_search(
         ));
     }
     if bonds.is_some() && water_sites.is_none() {
-        return Err(crate::python::errors::invalid_argument("bonds needs water_sites"));
+        return Err(crate::python::errors::invalid_argument(
+            "bonds needs water_sites",
+        ));
     }
     if rigid && species.is_some() {
         return Err(crate::python::errors::invalid_argument(
@@ -4791,7 +4911,9 @@ fn cluster_search(
         ));
     }
     if sigmas.is_some() && species.is_none() {
-        return Err(crate::python::errors::invalid_argument("sigmas require species"));
+        return Err(crate::python::errors::invalid_argument(
+            "sigmas require species",
+        ));
     }
     if let Some(labels) = species.as_ref()
         && labels.len() != n
@@ -4809,11 +4931,15 @@ fn cluster_search(
             )));
         }
         if vals.iter().any(|v| !v.is_finite() || *v <= 0.0) {
-            return Err(crate::python::errors::invalid_argument("sigmas must be finite and positive"));
+            return Err(crate::python::errors::invalid_argument(
+                "sigmas must be finite and positive",
+            ));
         }
     }
     if layout != "block" && layout != "interleaved" {
-        return Err(crate::python::errors::invalid_argument("layout must be block or interleaved"));
+        return Err(crate::python::errors::invalid_argument(
+            "layout must be block or interleaved",
+        ));
     }
     let user_rigid = config.as_ref().is_some_and(|c| {
         c.inner.rigid_body_geometry.is_some() || c.inner.move_library.is_rigid_body()
@@ -4833,7 +4959,9 @@ fn cluster_search(
         )
     });
     if ras && (rigid || has_species || molecular_config) {
-        return Err(crate::python::errors::invalid_argument("ras is the cartesian archive search"));
+        return Err(crate::python::errors::invalid_argument(
+            "ras is the cartesian archive search",
+        ));
     }
     let water = match water_sites {
         None => None,
@@ -4856,7 +4984,9 @@ fn cluster_search(
                 ));
             }
             if start.is_none() {
-                return Err(crate::python::errors::invalid_argument("water_sites needs a start"));
+                return Err(crate::python::errors::invalid_argument(
+                    "water_sites needs a start",
+                ));
             }
             let sites = sl.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
             let declared = match bonds {
@@ -4865,7 +4995,9 @@ fn cluster_search(
                     .into_iter()
                     .map(|pair| {
                         if pair.len() != 2 {
-                            return Err(crate::python::errors::invalid_argument("a bond is two site indices"));
+                            return Err(crate::python::errors::invalid_argument(
+                                "a bond is two site indices",
+                            ));
                         }
                         Ok([pair[0], pair[1]])
                     })
@@ -4904,7 +5036,9 @@ fn cluster_search(
             .as_ref()
             .is_some_and(|c| c.inner.move_library.is_molecular());
     if molecular && config.is_some() && start.is_none() {
-        return Err(crate::python::errors::invalid_argument("molecular config needs a start"));
+        return Err(crate::python::errors::invalid_argument(
+            "molecular config needs a start",
+        ));
     }
     let stock = (species.is_some() || rigid) && !molecular && config.is_none();
     let has_water = water.is_some();
@@ -4975,7 +5109,9 @@ fn cluster_search(
         crate::methods::cluster_hopping::Ledger::with_stop(budget, errors.abort_flag());
     if let Some(limit) = target {
         if !limit.is_finite() {
-            return Err(crate::python::errors::invalid_argument("target must be finite"));
+            return Err(crate::python::errors::invalid_argument(
+                "target must be finite",
+            ));
         }
         ledger.stop_below(limit);
     }
@@ -5317,7 +5453,9 @@ fn quench(
     species: Option<Vec<u32>>,
 ) -> PyResult<Py<PyDict>> {
     if !gtol.is_finite() || gtol <= 0.0 {
-        return Err(crate::python::errors::invalid_argument("gtol must be finite and positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "gtol must be finite and positive",
+        ));
     }
     let start = Array1::from_vec(x0.as_slice()?.to_vec());
     let dim = start.len();

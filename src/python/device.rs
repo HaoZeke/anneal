@@ -288,7 +288,9 @@ fn run_native<'py>(
         .checked_mul(steps_per_epoch)
         .and_then(|n| n.checked_add(1))
         .and_then(|n| n.checked_mul(chains))
-        .ok_or_else(|| crate::python::errors::invalid_argument("evaluation count overflows usize"))?;
+        .ok_or_else(|| {
+            crate::python::errors::invalid_argument("evaluation count overflows usize")
+        })?;
     let policy = DevicePolicy::new(preset)?;
     let arrays = DeviceArrays::new(py, low)?;
     let low = arrays.array(low)?;
@@ -347,7 +349,9 @@ fn run_native<'py>(
                 .unary("all", &arrays.unary("isfinite", &start)?)?
                 .is_truthy()?
             {
-                return Err(crate::python::errors::invalid_argument("start coordinates must be finite"));
+                return Err(crate::python::errors::invalid_argument(
+                    "start coordinates must be finite",
+                ));
             }
             start
         }

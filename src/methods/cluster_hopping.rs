@@ -7269,7 +7269,8 @@ where
         relax_off_call_floor(cfg, &mut *relax, led, x, steps)
     };
     let relax: Relax<'_> = &mut floored;
-    cfg.validate().map_err(|err| SearchError::InvalidConfig(err.0))?;
+    cfg.validate()
+        .map_err(|err| SearchError::InvalidConfig(err.0))?;
     if let Some(floor) = cfg.call_floor {
         assert!(
             floor.is_finite() && floor > 0.0,
@@ -8008,7 +8009,8 @@ where
                 x0.view(),
                 &mut unconverged_records,
             );
-            let (chain_e, chain_x, chain_g, pending_initial) = if quench_is_sane(cfg, e0, x0.view()) {
+            let (chain_e, chain_x, chain_g, pending_initial) = if quench_is_sane(cfg, e0, x0.view())
+            {
                 (e0, x0, gradient, true)
             } else {
                 (e, x.clone(), current_validation_gradient.clone(), false)
@@ -12823,17 +12825,17 @@ where
                     longest_quiet = 0;
                     restarts += 1;
                     finish_arm(&mut arm_counts, "stall-restart", true, ef < stalled_from);
-                adopt_minimum!(
-                    ef,
-                    xf,
-                    restart_gradient,
-                    None,
-                    AdoptionHistory::Fresh,
-                    None,
-                    Some("stall-restart"),
-                    hops
-                );
-                stall_outcome = Some(stalled_from - e);
+                    adopt_minimum!(
+                        ef,
+                        xf,
+                        restart_gradient,
+                        None,
+                        AdoptionHistory::Fresh,
+                        None,
+                        Some("stall-restart"),
+                        hops
+                    );
+                    stall_outcome = Some(stalled_from - e);
                 }
             } else {
                 finish_arm(&mut arm_counts, "stall-restart", false, false);
@@ -12879,26 +12881,26 @@ where
                     tabu_hits += 1;
                     finish_arm(&mut arm_counts, "stall-trail", false, false);
                 } else {
-                stall_escapes += 1;
-                trail_escapes += 1;
-                if ee < e {
-                    stall_escape_gain += e - ee;
-                }
+                    stall_escapes += 1;
+                    trail_escapes += 1;
+                    if ee < e {
+                        stall_escape_gain += e - ee;
+                    }
                     finish_arm(&mut arm_counts, "stall-trail", true, ee < stalled_from);
                     // Taken whatever its energy, exactly as a climb that lands
                     // somewhere else: the chain has shown it cannot improve
                     // from where it stands.
-                adopt_minimum!(
-                    ee,
-                    xe,
-                    trail_gradient,
-                    None,
-                    AdoptionHistory::Fresh,
-                    None,
-                    Some("stall-trail"),
-                    hops
-                );
-                stall_outcome = Some(stalled_from - e);
+                    adopt_minimum!(
+                        ee,
+                        xe,
+                        trail_gradient,
+                        None,
+                        AdoptionHistory::Fresh,
+                        None,
+                        Some("stall-trail"),
+                        hops
+                    );
+                    stall_outcome = Some(stalled_from - e);
                 }
             } else {
                 finish_arm(&mut arm_counts, "stall-trail", false, false);
@@ -12922,25 +12924,25 @@ where
                     tabu_hits += 1;
                     finish_arm(&mut arm_counts, "cap", false, false);
                 } else {
-                stall_escapes += 1;
-                cap_escapes += 1;
-                if ec < e {
-                    stall_escape_gain += e - ec;
-                }
-                finish_arm(&mut arm_counts, "cap", true, ec < stalled_from);
-                // Taken whatever its energy, as the trail is: the turned cap
-                // is a different stacking, and its value is that it is one.
-                adopt_minimum!(
-                    ec,
-                    xc,
-                    cap_gradient,
-                    None,
-                    AdoptionHistory::Fresh,
-                    None,
-                    Some("stall-cap"),
-                    hops
-                );
-                stall_outcome = Some(stalled_from - e);
+                    stall_escapes += 1;
+                    cap_escapes += 1;
+                    if ec < e {
+                        stall_escape_gain += e - ec;
+                    }
+                    finish_arm(&mut arm_counts, "cap", true, ec < stalled_from);
+                    // Taken whatever its energy, as the trail is: the turned cap
+                    // is a different stacking, and its value is that it is one.
+                    adopt_minimum!(
+                        ec,
+                        xc,
+                        cap_gradient,
+                        None,
+                        AdoptionHistory::Fresh,
+                        None,
+                        Some("stall-cap"),
+                        hops
+                    );
+                    stall_outcome = Some(stalled_from - e);
                 }
             } else {
                 finish_arm(&mut arm_counts, "cap", false, false);
@@ -13137,7 +13139,8 @@ where
                         // requenched landing. Keeping the pre-climb coordinates
                         // leaves the walk off the funnel the climb returned to.
                         let climb_home = stall_landing_on_shelf(cfg, &shelf, &bias, xe.view(), ee);
-                        if !finish_stall_leave("climb", climb_home, &mut quiet, &mut longest_quiet) {
+                        if !finish_stall_leave("climb", climb_home, &mut quiet, &mut longest_quiet)
+                        {
                             tabu_hits += 1;
                             climb_on_shelf = true;
                             finish_arm(&mut arm_counts, "stall-climb", false, false);
@@ -13152,36 +13155,36 @@ where
                                 hops
                             );
                         } else {
-                        stall_escapes += 1;
-                        if ee < e {
-                            stall_escape_gain += e - ee;
-                        }
-                        finish_arm(&mut arm_counts, "stall-climb", true, ee < stalled_from);
-                        // Taken whatever its energy. The chain has already shown it
-                        // cannot improve from where it is, so the value of the new
-                        // structure is that it is somewhere else.
-                        let local_feedback = if cfg.minima_hopping {
-                            let from = if directed_source.is_some() {
-                                identity.basin_of(source.view())
+                            stall_escapes += 1;
+                            if ee < e {
+                                stall_escape_gain += e - ee;
+                            }
+                            finish_arm(&mut arm_counts, "stall-climb", true, ee < stalled_from);
+                            // Taken whatever its energy. The chain has already shown it
+                            // cannot improve from where it is, so the value of the new
+                            // structure is that it is somewhere else.
+                            let local_feedback = if cfg.minima_hopping {
+                                let from = if directed_source.is_some() {
+                                    identity.basin_of(source.view())
+                                } else {
+                                    here.unwrap_or_else(|| identity.basin_of(x.view()))
+                                };
+                                let reached = identity.basin_of(xe.view());
+                                Some((Some(from), reached))
                             } else {
-                                here.unwrap_or_else(|| identity.basin_of(x.view()))
+                                None
                             };
-                            let reached = identity.basin_of(xe.view());
-                            Some((Some(from), reached))
-                        } else {
-                            None
-                        };
-                        adopt_minimum!(
-                            ee,
-                            xe,
-                            escape_gradient,
-                            local_feedback.map(|(_, reached)| reached),
-                            AdoptionHistory::Fresh,
-                            local_feedback,
-                            Some("stall-climb"),
-                            hops
-                        );
-                        stall_outcome = Some(stalled_from - e);
+                            adopt_minimum!(
+                                ee,
+                                xe,
+                                escape_gradient,
+                                local_feedback.map(|(_, reached)| reached),
+                                AdoptionHistory::Fresh,
+                                local_feedback,
+                                Some("stall-climb"),
+                                hops
+                            );
+                            stall_outcome = Some(stalled_from - e);
                         }
                     } else {
                         climb_quench_rejected = true;
@@ -14863,7 +14866,9 @@ mod tests {
             }
         });
         assert_eq!(allocated, 0, "an open Thompson draw built a vector");
+    }
 
+    #[test]
     fn a_reserved_fork_tail_is_released_when_the_start_fails() {
         let mut cfg = Config::for_cluster(1);
         cfg.adaptive_search = true;
