@@ -43,6 +43,7 @@ dependencies = [
  "capnp",
  "capnp-rpc",
  "cc",
+ "cmake",
  "criterion",
  "dlpk",
  "eindir-core",

@@ -107,113 +107,46 @@ fn main() {
 fn link_shipped_nng() {
     // `dep:nng` does not create a feature named nng.
     // bank-rpc and history-nng are what turn the dependency on.
-    if std::env::var_os("CARGO_FEATURE_BANK_RPC").is_none()
-        && std::env::var_os("CARGO_FEATURE_HISTORY_NNG").is_none()
+    #[cfg(any(feature = "bank-rpc", feature = "history-nng"))]
     {
-        return;
+        link_shipped_nng_sources();
     }
+}
+
+#[cfg(any(feature = "bank-rpc", feature = "history-nng"))]
+fn link_shipped_nng_sources() {
     let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let src = manifest.join("third_party/nng");
     println!("cargo:rerun-if-changed={}", src.display());
-    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let build = out.join("nng-build");
-    let prefix = out.join("nng-prefix");
-    let jobs = std::thread::available_parallelism()
-        .map(|n| n.get().min(4))
-        .unwrap_or(1);
-    cmake_ok(
-        "configure",
-        std::process::Command::new("cmake")
-            .arg("-S")
-            .arg(&src)
-            .arg("-B")
-            .arg(&build)
-            .arg(format!("-DCMAKE_INSTALL_PREFIX={}", prefix.display()))
-            .arg("-DCMAKE_BUILD_TYPE=Release")
-            .arg("-DCMAKE_POSITION_INDEPENDENT_CODE=ON")
-            .arg("-DBUILD_SHARED_LIBS=OFF")
-            .arg("-DNNG_TESTS=OFF")
-            .arg("-DNNG_TOOLS=OFF")
-            .arg("-DNNG_ENABLE_TLS=OFF")
-            .arg("-DNNG_ENABLE_STATS=OFF"),
-    );
-    cmake_ok(
-        "build",
-        std::process::Command::new("cmake")
-            .arg("--build")
-            .arg(&build)
-            .arg("--parallel")
-            .arg(jobs.to_string()),
-    );
-    cmake_ok(
-        "install",
-        std::process::Command::new("cmake")
-            .arg("--install")
-            .arg(&build),
-    );
-    let archive = find_libnng(&prefix);
-    let lib_dir = out.join("nng-lib");
-    std::fs::create_dir_all(&lib_dir)
-        .unwrap_or_else(|err| panic!("could not create {}: {err}", lib_dir.display()));
-    let dest = lib_dir.join("libnng.a");
-    std::fs::copy(&archive, &dest).unwrap_or_else(|err| {
-        panic!(
-            "could not copy {} to {}: {err}",
-            archive.display(),
-            dest.display()
-        )
-    });
-    // nng-sys without build-nng asks for a shared nng. The whole-archive
-    // static copy already defines the symbols. An empty shared object
-    // satisfies that request, and --as-needed then drops it.
-    let stub = lib_dir.join("nng_stub.c");
-    std::fs::write(&stub, "void anneal_nng_link_stub(void) {}\n")
-        .unwrap_or_else(|err| panic!("could not write {}: {err}", stub.display()));
-    let shared_name = if cfg!(target_os = "macos") {
-        "libnng.dylib"
-    } else {
-        "libnng.so"
-    };
-    let shared = lib_dir.join(shared_name);
-    let cc_status = std::process::Command::new("cc")
-        .arg("-shared")
-        .arg("-fPIC")
-        .arg(&stub)
-        .arg("-o")
-        .arg(&shared)
-        .status()
-        .unwrap_or_else(|err| panic!("cc failed to start while building {shared_name}: {err}"));
-    if !cc_status.success() {
-        panic!("cc could not build the {shared_name} link stub");
-    }
-    println!("cargo:rustc-link-search=native={}", lib_dir.display());
-}
-
-fn cmake_ok(step: &str, cmd: &mut std::process::Command) {
-    let output = cmd.output().unwrap_or_else(|err| {
-        panic!("cmake {step} failed to start. The shipped nng needs cmake on PATH: {err}")
-    });
-    if output.status.success() {
-        return;
-    }
-    panic!(
-        "cmake {step} of third_party/nng exited {}\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn find_libnng(prefix: &std::path::Path) -> std::path::PathBuf {
+    // The cmake crate selects the target compiler and passes its flags
+    // through, including a cross compile. A shared stub is not built.
+    // rustc asks for a shared nng when build-nng is off, and the linker
+    // accepts this static archive for that request on ELF, ld64, and
+    // MSVC. A shared library would record a build-directory install name
+    // on macOS, and a DLL import on Windows.
+    let dst = cmake::Config::new(&src)
+        .define("BUILD_SHARED_LIBS", "OFF")
+        .define("CMAKE_POSITION_INDEPENDENT_CODE", "ON")
+        .define("NNG_TESTS", "OFF")
+        .define("NNG_TOOLS", "OFF")
+        .define("NNG_ENABLE_TLS", "OFF")
+        .define("NNG_ENABLE_STATS", "OFF")
+        .pic(true)
+        .build();
+    let mut found = false;
     for dir in ["lib", "lib64"] {
-        let candidate = prefix.join(dir).join("libnng.a");
-        if candidate.is_file() {
-            return candidate;
+        let lib = dst.join(dir);
+        println!("cargo:rustc-link-search=native={}", lib.display());
+        if lib.join("libnng.a").is_file() || lib.join("nng.lib").is_file() {
+            found = true;
         }
     }
-    panic!(
-        "cmake install did not write libnng.a under {}",
-        prefix.display()
-    );
+    if !found {
+        panic!(
+            "cmake install did not write libnng.a or nng.lib under {}",
+            dst.display()
+        );
+    }
 }
 
 fn link_libpython_for_test_binaries() {

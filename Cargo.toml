@@ -89,9 +89,10 @@ conf = ["dep:rgconf"]
 # Neighbour construction through the vesin cell lists.
 vesin-nl = []
 # Cap'n Proto shared bank. Chains are separate processes.
-bank-rpc = ["dep:capnp", "dep:capnp-rpc", "dep:futures", "dep:nng", "dep:tokio", "dep:tokio-util", "dep:libc", "rgsaddle"]
+# The cmake build dependency is on only for this feature and history-nng.
+bank-rpc = ["dep:capnp", "dep:capnp-rpc", "dep:futures", "dep:nng", "dep:tokio", "dep:tokio-util", "dep:libc", "dep:cmake", "rgsaddle"]
 # REQ/REP transport for MinimumHistory. Independent of catalog/census.
-history-nng = ["dep:nng"]
+history-nng = ["dep:nng", "dep:cmake"]
 # Minimum-saddle-minimum sessions, stationary-index checks, the
 # constant-energy (NVE) minima-hopping escape, and the dense symmetric
 # eigensolve used by a connected spectral split. Off by default. `python`
@@ -183,6 +184,8 @@ serde_yaml_ng = "0.10"
 
 [build-dependencies]
 cc = "1"
+# Linked into the build script only when bank-rpc or history-nng is on.
+cmake = { version = "0.1", optional = true }
 
 [package.metadata.capi]
 min_version = "0.10.17"
