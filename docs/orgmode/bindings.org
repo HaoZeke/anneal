@@ -63,6 +63,13 @@ plus =screens=, =same_floor=, =artn=, and =best_at= under ~ras=True~).
 =box_ensemble_optimize= and =ensemble_optimize= report
 =history_attempts= alongside =charged=.
 
+Rejected Python input raises a typed exception.
+=anneal.AnnealError= derives from =ValueError=.
+Its subclasses are =InvalidArgumentError=, =BoundsError=, =ConfigError=, =RemovedConfigKeyError=, =NoFiniteStartError= and =FeatureUnavailableError=.
+A working set the allocator refuses raises the builtin =MemoryError=.
+=anneal.Bounds= checks its arrays and slack before it builds the =eindir-core= box.
+=Config.field_names()= and =Config.to_dict()= read the resolved settings, and =Ledger.quench_boundaries= lists the recorded relaxation boundaries.
+
 * C and C++ (cargo-c)
 
 The Rust crate produces a =cdylib=, =staticlib=, generated header =anneal-core.h=, and pkg-config metadata =anneal-core.pc= via cargo-c.
@@ -75,11 +82,15 @@ pkg-config --cflags --libs anneal-core
 =cargo cinstall= turns on the =capi= feature, which compiles the C ABI in =src/ffi.rs=.
 A plain =cargo build= needs =--features capi= before those symbols exist.
 
-The four exports are =anneal_box_config_default=, =anneal_box_minimize=, =anneal_last_error= and =anneal_core_version=.
-=anneal_box_config_default= writes four replicas, a budget of 400 work units, the default coverage field and Gaussian escapes, and returns =ANNEAL_SUCCESS=.
+The exports are =anneal_box_config_default=, =anneal_box_minimize=, =anneal_box_options_default=, =anneal_box_minimize_ex=, =anneal_last_error= and =anneal_core_version=.
+=anneal_box_config_default= writes the Rust =BoxEnsembleConfig= defaults: four replicas, a budget of 8000 work units, the default coverage field and Gaussian escapes, and returns =ANNEAL_SUCCESS=.
 A null output pointer returns =ANNEAL_INVALID_PARAMETER= and writes nothing.
 Set =seed=, =budget=, =replicas=, the coverage fields and =escape= (=ANNEAL_BOX_ESCAPE_GAUSSIAN= or =ANNEAL_BOX_ESCAPE_LANGEVIN=) before =anneal_box_minimize=.
 =anneal_last_error= returns the message of the last failed call on this thread, and =anneal_core_version= the package version.
+
+=anneal_box_options_t= reaches every box ensemble setting, and =anneal_box_minimize_ex= runs it and fills an optional =anneal_box_stats_t=.
+Both structures begin with =struct_size=, so a later header can append fields.
+An unknown enum value or an out-of-range setting returns =ANNEAL_INVALID_PARAMETER= before any callback runs.
 
 A hand-written companion header =anneal-core.hpp= wraps the C declarations in =namespace anneal= for ergonomic C++ usage.
 

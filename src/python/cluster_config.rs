@@ -1,7 +1,7 @@
 //! PyO3 wrapper around [`crate::methods::cluster_hopping::Config`].
 
 use numpy::{PyArray1, PyReadonlyArray1};
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyTuple};
 
@@ -21,14 +21,24 @@ use crate::symmetrise::ShellCore;
 
 fn check_n_at_least_two(n: usize) -> PyResult<()> {
     if n < 2 {
-        return Err(PyValueError::new_err("n must be at least 2"));
+        return Err(crate::python::errors::invalid_argument("n must be at least 2"));
     }
+    let len = crate::memory::state_len(n, 6).map_err(|_| {
+        crate::python::errors::invalid_argument(format!(
+            "n = {n} is too large: 6*n does not fit in a machine word"
+        ))
+    })?;
+    crate::memory::reserve_vectors(len, 2).map_err(|err| {
+        pyo3::exceptions::PyMemoryError::new_err(format!(
+            "n = {n} needs two vectors of {len} numbers: {err}"
+        ))
+    })?;
     Ok(())
 }
 
 fn check_pos_finite(name: &str, v: f64) -> PyResult<()> {
     if !v.is_finite() || v <= 0.0 {
-        return Err(PyValueError::new_err(format!(
+        return Err(crate::python::errors::invalid_argument(format!(
             "{name} must be finite and positive"
         )));
     }
@@ -37,7 +47,7 @@ fn check_pos_finite(name: &str, v: f64) -> PyResult<()> {
 
 fn check_nonneg_finite(name: &str, v: f64) -> PyResult<()> {
     if !v.is_finite() || v < 0.0 {
-        return Err(PyValueError::new_err(format!(
+        return Err(crate::python::errors::invalid_argument(format!(
             "{name} must be finite and non-negative"
         )));
     }
@@ -46,28 +56,28 @@ fn check_nonneg_finite(name: &str, v: f64) -> PyResult<()> {
 
 fn check_unit_closed(name: &str, v: f64) -> PyResult<()> {
     if !v.is_finite() || !(0.0..=1.0).contains(&v) {
-        return Err(PyValueError::new_err(format!("{name} must lie in [0, 1]")));
+        return Err(crate::python::errors::invalid_argument(format!("{name} must lie in [0, 1]")));
     }
     Ok(())
 }
 
 fn check_unit_half_open_pos(name: &str, v: f64) -> PyResult<()> {
     if !v.is_finite() || v <= 0.0 || v > 1.0 {
-        return Err(PyValueError::new_err(format!("{name} must lie in (0, 1]")));
+        return Err(crate::python::errors::invalid_argument(format!("{name} must lie in (0, 1]")));
     }
     Ok(())
 }
 
 fn check_unit_open(name: &str, v: f64) -> PyResult<()> {
     if !v.is_finite() || v <= 0.0 || v >= 1.0 {
-        return Err(PyValueError::new_err(format!("{name} must lie in (0, 1)")));
+        return Err(crate::python::errors::invalid_argument(format!("{name} must lie in (0, 1)")));
     }
     Ok(())
 }
 
 fn check_usize_ge_one(name: &str, v: usize) -> PyResult<()> {
     if v < 1 {
-        return Err(PyValueError::new_err(format!("{name} must be at least 1")));
+        return Err(crate::python::errors::invalid_argument(format!("{name} must be at least 1")));
     }
     Ok(())
 }
@@ -78,7 +88,7 @@ fn parse_molecular_inputs(
     energy_scale: f64,
 ) -> PyResult<()> {
     if species.is_empty() {
-        return Err(PyValueError::new_err("species must not be empty"));
+        return Err(crate::python::errors::invalid_argument("species must not be empty"));
     }
     check_pos_finite("energy_scale", energy_scale)?;
     let max_r = species
@@ -87,13 +97,13 @@ fn parse_molecular_inputs(
         .map(covalent_radius)
         .fold(0.0_f64, f64::max);
     if max_r <= 0.0 {
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "species must have known covalent radii",
         ));
     }
     let n = species.len();
     if groups.iter().flatten().any(|&atom| atom >= n) {
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "a group names an atom past len(species)",
         ));
     }
@@ -129,7 +139,7 @@ fn parse_keying(s: &str) -> PyResult<Keying> {
         "q4q6" => Ok(Keying::Q4Q6),
         "soap" => Ok(Keying::Soap),
         "coordination" => Ok(Keying::Coordination),
-        other => Err(PyValueError::new_err(format!(
+        other => Err(crate::python::errors::invalid_argument(format!(
             "unknown keying {other:?}; expected distances, core, shape, sites, canonical, \
              soap_packing, triplet, q4, q4q6, soap, or coordination"
         ))),
@@ -153,7 +163,7 @@ fn parse_ladder_mode(s: &str) -> PyResult<LadderMode> {
         "independent" => Ok(LadderMode::Independent),
         "reversible" => Ok(LadderMode::Reversible),
         "non_reversible" => Ok(LadderMode::NonReversible),
-        other => Err(PyValueError::new_err(format!(
+        other => Err(crate::python::errors::invalid_argument(format!(
             "unknown ladder_mode {other:?}; expected shipped, cyclic, independent, \
              reversible, or non_reversible"
         ))),
@@ -173,7 +183,7 @@ fn parse_soap_mode(s: &str) -> PyResult<SoapProposalMode> {
         "flexible" => Ok(SoapProposalMode::Flexible),
         "rigid" => Ok(SoapProposalMode::Rigid),
         "off" => Ok(SoapProposalMode::Off),
-        other => Err(PyValueError::new_err(format!(
+        other => Err(crate::python::errors::invalid_argument(format!(
             "unknown soap_mode {other:?}; expected flexible, rigid, or off"
         ))),
     }
@@ -190,7 +200,7 @@ fn parse_arm_selection(s: &str) -> PyResult<ArmSelection> {
     match s {
         "posterior" => Ok(ArmSelection::Posterior),
         "uniform" => Ok(ArmSelection::Uniform),
-        other => Err(PyValueError::new_err(format!(
+        other => Err(crate::python::errors::invalid_argument(format!(
             "unknown arm_selection {other:?}; expected posterior or uniform"
         ))),
     }
@@ -209,7 +219,7 @@ fn parse_local_step(s: &str) -> PyResult<LocalStep> {
         "lbfgs" => Ok(LocalStep::Lbfgs),
         "tric" => Ok(LocalStep::Tric),
         "auto" => Ok(LocalStep::Auto),
-        other => Err(PyValueError::new_err(format!(
+        other => Err(crate::python::errors::invalid_argument(format!(
             "local_step must be \"lbfgs\", \"tric\" or \"auto\", got {other:?}"
         ))),
     }
@@ -226,7 +236,7 @@ fn parse_shared_visit_policy(s: &str) -> PyResult<SharedVisitPolicy> {
     match s {
         "tabu" => Ok(SharedVisitPolicy::Tabu),
         "recognition" => Ok(SharedVisitPolicy::Recognition),
-        other => Err(PyValueError::new_err(format!(
+        other => Err(crate::python::errors::invalid_argument(format!(
             "shared_visit_policy must be \"tabu\" or \"recognition\", got {other:?}"
         ))),
     }
@@ -273,11 +283,11 @@ fn parse_atomic_move_library(s: &str) -> PyResult<MoveLibrary> {
         "learned_reseed" => Ok(MoveLibrary::LearnedReseed),
         "reseed" => Ok(MoveLibrary::Reseed),
         "growth_and_twin" => Ok(MoveLibrary::GrowthAndTwin),
-        "molecular" | "rigid_body" => Err(PyValueError::new_err(
+        "molecular" | "rigid_body" => Err(crate::python::errors::invalid_argument(
             "molecular and rigid_body move libraries are built via Config.for_molecular, \
              Config.recommended_molecular, or Config.for_tip4p",
         )),
-        other => Err(PyValueError::new_err(format!(
+        other => Err(crate::python::errors::invalid_argument(format!(
             "unknown move_library {other:?}"
         ))),
     }
@@ -287,7 +297,7 @@ fn parse_continuous_symmetry(value: &Bound<'_, PyAny>) -> PyResult<ContinuousSym
     if let Ok(s) = value.extract::<&str>() {
         return match s {
             "off" => Ok(ContinuousSymmetry::Off),
-            _ => Err(PyValueError::new_err(format!(
+            _ => Err(crate::python::errors::invalid_argument(format!(
                 "string continuous_symmetry must be \"off\", got {s:?}; \
                  pass (\"inversion\", interval), (\"measure\", interval), or a dict"
             ))),
@@ -301,12 +311,12 @@ fn parse_continuous_symmetry(value: &Bound<'_, PyAny>) -> PyResult<ContinuousSym
             return match group.as_str() {
                 "inversion" => Ok(ContinuousSymmetry::Inversion { interval }),
                 "measure" => Ok(ContinuousSymmetry::Measure { interval }),
-                other => Err(PyValueError::new_err(format!(
+                other => Err(crate::python::errors::invalid_argument(format!(
                     "unknown continuous_symmetry group {other:?}; expected off, inversion, or measure"
                 ))),
             };
         }
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "continuous_symmetry tuple must be (group, interval)",
         ));
     }
@@ -314,19 +324,19 @@ fn parse_continuous_symmetry(value: &Bound<'_, PyAny>) -> PyResult<ContinuousSym
         for (k, _) in dict.iter() {
             let key_str: String = k.extract()?;
             if REMOVED_PRIOR_KEYS.contains(&key_str.as_str()) {
-                return Err(PyValueError::new_err(format!(
+                return Err(crate::python::errors::invalid_argument(format!(
                     "config key `{key_str}` was removed (inert since 1c1b1238); \
                      ContinuousSymmetry::Measure takes only `interval`"
                 )));
             }
             if key_str != "group" && key_str != "interval" {
-                return Err(PyValueError::new_err(format!(
+                return Err(crate::python::errors::invalid_argument(format!(
                     "unknown continuous_symmetry key {key_str:?}"
                 )));
             }
         }
         let Some(group_any) = dict.get_item("group")? else {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "continuous_symmetry dict requires a \"group\" key",
             ));
         };
@@ -334,7 +344,7 @@ fn parse_continuous_symmetry(value: &Bound<'_, PyAny>) -> PyResult<ContinuousSym
         return match group.as_str() {
             "off" => {
                 if dict.contains("interval")? {
-                    return Err(PyValueError::new_err(
+                    return Err(crate::python::errors::invalid_argument(
                         "continuous_symmetry \"off\" does not take an interval",
                     ));
                 }
@@ -342,7 +352,7 @@ fn parse_continuous_symmetry(value: &Bound<'_, PyAny>) -> PyResult<ContinuousSym
             }
             "inversion" | "measure" => {
                 let Some(iv_any) = dict.get_item("interval")? else {
-                    return Err(PyValueError::new_err(format!(
+                    return Err(crate::python::errors::invalid_argument(format!(
                         "continuous_symmetry {group:?} requires \"interval\""
                     )));
                 };
@@ -354,7 +364,7 @@ fn parse_continuous_symmetry(value: &Bound<'_, PyAny>) -> PyResult<ContinuousSym
                     Ok(ContinuousSymmetry::Measure { interval })
                 }
             }
-            other => Err(PyValueError::new_err(format!(
+            other => Err(crate::python::errors::invalid_argument(format!(
                 "unknown continuous_symmetry group {other:?}; expected off, inversion, or measure"
             ))),
         };
@@ -367,13 +377,13 @@ fn parse_continuous_symmetry(value: &Bound<'_, PyAny>) -> PyResult<ContinuousSym
 fn parse_sites_vec(sites_any: &Bound<'_, PyAny>) -> PyResult<Vec<[f64; 3]>> {
     if let Ok(rows) = sites_any.extract::<Vec<[f64; 3]>>() {
         if rows.is_empty() {
-            return Err(PyValueError::new_err("sites must not be empty"));
+            return Err(crate::python::errors::invalid_argument("sites must not be empty"));
         }
         return Ok(rows);
     }
     if let Ok(flat) = sites_any.extract::<Vec<f64>>() {
         if flat.is_empty() || !flat.len().is_multiple_of(3) {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "flat sites must have non-zero length divisible by 3",
             ));
         }
@@ -399,7 +409,7 @@ fn parse_cutoff_kind_val(kind: &str, val: f64) -> PyResult<Cutoff> {
     match kind {
         "fixed" | "Fixed" => Ok(Cutoff::Fixed(val)),
         "relative" | "Relative" => Ok(Cutoff::Relative(val)),
-        other => Err(PyValueError::new_err(format!(
+        other => Err(crate::python::errors::invalid_argument(format!(
             "unknown two_phase cutoff kind {other:?}; expected \"fixed\" or \"relative\""
         ))),
     }
@@ -449,7 +459,7 @@ fn parse_two_phase(value: &Bound<'_, PyAny>) -> PyResult<TwoPhase> {
                     anisotropic,
                 })
             }
-            _ => Err(PyValueError::new_err(
+            _ => Err(crate::python::errors::invalid_argument(
                 "two_phase tuple must be (kind, cutoff, beta) or (kind, cutoff, beta, mu, anisotropic)",
             )),
         };
@@ -461,13 +471,13 @@ fn parse_two_phase(value: &Bound<'_, PyAny>) -> PyResult<TwoPhase> {
                 key.as_str(),
                 "kind" | "cutoff" | "beta" | "mu" | "anisotropic"
             ) {
-                return Err(PyValueError::new_err(format!(
+                return Err(crate::python::errors::invalid_argument(format!(
                     "unknown two_phase key {key:?}"
                 )));
             }
         }
         let Some(cutoff_any) = dict.get_item("cutoff")? else {
-            return Err(PyValueError::new_err("two_phase dict requires \"cutoff\""));
+            return Err(crate::python::errors::invalid_argument("two_phase dict requires \"cutoff\""));
         };
         let cutoff = if let Some(kind_any) = dict.get_item("kind")? {
             let kind: String = kind_any.extract()?;
@@ -475,7 +485,7 @@ fn parse_two_phase(value: &Bound<'_, PyAny>) -> PyResult<TwoPhase> {
             parse_cutoff_kind_val(&kind, val)?
         } else if let Ok(tup) = cutoff_any.cast::<PyTuple>() {
             if tup.len() != 2 {
-                return Err(PyValueError::new_err(
+                return Err(crate::python::errors::invalid_argument(
                     "two_phase cutoff tuple must be (kind, value)",
                 ));
             }
@@ -484,12 +494,12 @@ fn parse_two_phase(value: &Bound<'_, PyAny>) -> PyResult<TwoPhase> {
             parse_cutoff_kind_val(&kind, val)?
         } else if let Ok(sub) = cutoff_any.cast::<PyDict>() {
             if sub.len() != 1 {
-                return Err(PyValueError::new_err(
+                return Err(crate::python::errors::invalid_argument(
                     "two_phase cutoff dict must have a single \"fixed\" or \"relative\" entry",
                 ));
             }
             let Some((k, v)) = sub.iter().next() else {
-                return Err(PyValueError::new_err(
+                return Err(crate::python::errors::invalid_argument(
                     "two_phase cutoff dict must have a single \"fixed\" or \"relative\" entry",
                 ));
             };
@@ -497,12 +507,12 @@ fn parse_two_phase(value: &Bound<'_, PyAny>) -> PyResult<TwoPhase> {
             let val: f64 = v.extract()?;
             parse_cutoff_kind_val(&kind, val)?
         } else {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "two_phase dict without \"kind\" requires cutoff=(kind, value)",
             ));
         };
         let Some(beta_any) = dict.get_item("beta")? else {
-            return Err(PyValueError::new_err("two_phase dict requires \"beta\""));
+            return Err(crate::python::errors::invalid_argument("two_phase dict requires \"beta\""));
         };
         let beta: f64 = beta_any.extract()?;
         check_nonneg_finite("two_phase beta", beta)?;
@@ -531,7 +541,7 @@ fn parse_pair_kind_spec(value: &Bound<'_, PyAny>) -> PyResult<PairKind> {
     if let Ok(s) = value.extract::<&str>() {
         return match s {
             "lennard_jones" | "lj" => Ok(PairKind::LennardJones),
-            other => Err(PyValueError::new_err(format!(
+            other => Err(crate::python::errors::invalid_argument(format!(
                 "unknown reoccupy pair kind {other:?}; expected \"lennard_jones\" or (\"morse\", rho)"
             ))),
         };
@@ -541,14 +551,14 @@ fn parse_pair_kind_spec(value: &Bound<'_, PyAny>) -> PyResult<PairKind> {
             let name: String = tup.get_item(0)?.extract()?;
             let rho: f64 = tup.get_item(1)?.extract()?;
             if name != "morse" {
-                return Err(PyValueError::new_err(format!(
+                return Err(crate::python::errors::invalid_argument(format!(
                     "reoccupy tuple kind must be (\"morse\", rho), got {name:?}"
                 )));
             }
             check_pos_finite("morse rho", rho)?;
             return Ok(PairKind::Morse { rho });
         }
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "reoccupy kind tuple must be (\"morse\", rho)",
         ));
     }
@@ -560,7 +570,7 @@ fn parse_pair_kind_spec(value: &Bound<'_, PyAny>) -> PyResult<PairKind> {
             check_pos_finite("morse rho", rho)?;
             return Ok(PairKind::Morse { rho });
         }
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "reoccupy kind dict must be {\"morse\": rho}",
         ));
     }
@@ -604,7 +614,7 @@ fn parse_reoccupy(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<Lattic
                     | "max_moves"
                     | "min_separation"
             ) {
-                return Err(PyValueError::new_err(format!(
+                return Err(crate::python::errors::invalid_argument(format!(
                     "unknown reoccupy key {key:?}"
                 )));
             }
@@ -615,7 +625,7 @@ fn parse_reoccupy(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<Lattic
         };
         check_n_at_least_two(n_points)?;
         if n_points != default_n {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "reoccupy n_points {n_points} must match parent Config n_points {default_n}"
             )));
         }
@@ -668,7 +678,7 @@ fn parse_metric_kind(s: &str) -> PyResult<MetricKind> {
         "identity" => Ok(MetricKind::Identity),
         "diagonal" => Ok(MetricKind::Diagonal),
         "model_hessian" | "modelhess" => Ok(MetricKind::ModelHessian),
-        other => Err(PyValueError::new_err(format!(
+        other => Err(crate::python::errors::invalid_argument(format!(
             "unknown hmc metric {other:?}; expected \"identity\", \"diagonal\", or \"model_hessian\""
         ))),
     }
@@ -707,7 +717,7 @@ fn parse_hmc(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<HopConfig> 
                     | "drift_period"
                     | "trajectory_temperature"
             ) {
-                return Err(PyValueError::new_err(format!("unknown hmc key {key:?}")));
+                return Err(crate::python::errors::invalid_argument(format!("unknown hmc key {key:?}")));
             }
         }
         let n_points: usize = match dict.get_item("n_points")? {
@@ -716,7 +726,7 @@ fn parse_hmc(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<HopConfig> 
         };
         check_n_at_least_two(n_points)?;
         if n_points != default_n {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "hmc n_points {n_points} must match parent Config n_points {default_n}"
             )));
         }
@@ -734,7 +744,7 @@ fn parse_hmc(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<HopConfig> 
         if let Some(v) = dict.get_item("max_depth")? {
             let depth: u32 = v.extract()?;
             if depth < 1 {
-                return Err(PyValueError::new_err("hmc max_depth must be at least 1"));
+                return Err(crate::python::errors::invalid_argument("hmc max_depth must be at least 1"));
             }
             cfg.max_depth = depth;
         }
@@ -818,7 +828,7 @@ impl PyClusterConfig {
         let pair_kind = match (kind, rho) {
             ("lj" | "lennard_jones" | "lennard-jones", None) => PairKind::LennardJones,
             ("lj" | "lennard_jones" | "lennard-jones", Some(_)) => {
-                return Err(PyValueError::new_err(
+                return Err(crate::python::errors::invalid_argument(
                     "rho must be None when kind is \"lj\"",
                 ));
             }
@@ -827,10 +837,10 @@ impl PyClusterConfig {
                 PairKind::Morse { rho: r }
             }
             ("morse", None) => {
-                return Err(PyValueError::new_err("kind=\"morse\" requires rho"));
+                return Err(crate::python::errors::invalid_argument("kind=\"morse\" requires rho"));
             }
             (other, _) => {
-                return Err(PyValueError::new_err(format!(
+                return Err(crate::python::errors::invalid_argument(format!(
                     "kind must be \"lj\" or \"morse\", got {other:?}"
                 )));
             }
@@ -982,7 +992,7 @@ impl PyClusterConfig {
     #[pyo3(signature = (species, sigmas=None))]
     fn with_species(&self, species: Vec<u32>, sigmas: Option<Vec<f64>>) -> PyResult<Self> {
         if species.len() != self.inner.n_points {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "species length {} must match n_points = {}",
                 species.len(),
                 self.inner.n_points
@@ -990,14 +1000,14 @@ impl PyClusterConfig {
         }
         if let Some(ref s) = sigmas {
             if s.len() != self.inner.n_points {
-                return Err(PyValueError::new_err(format!(
+                return Err(crate::python::errors::invalid_argument(format!(
                     "sigmas length {} must match n_points = {}",
                     s.len(),
                     self.inner.n_points
                 )));
             }
             if !s.iter().all(|v| v.is_finite() && *v > 0.0) {
-                return Err(PyValueError::new_err("sigmas must be finite and positive"));
+                return Err(crate::python::errors::invalid_argument("sigmas must be finite and positive"));
             }
         }
         Ok(Self {
@@ -1030,14 +1040,14 @@ impl PyClusterConfig {
                 .into_iter()
                 .map(|pair| {
                     if pair.len() != 2 {
-                        return Err(PyValueError::new_err("a bond is two site indices"));
+                        return Err(crate::python::errors::invalid_argument("a bond is two site indices"));
                     }
                     Ok([pair[0], pair[1]])
                 })
                 .collect::<PyResult<Vec<[usize; 2]>>>()?,
         };
         let geometry = RigidBodyGeometry::new_bonded(parsed_sites, species, declared)
-            .map_err(PyValueError::new_err)?;
+            .map_err(crate::python::errors::invalid_argument)?;
         Ok(Self {
             inner: self.inner.clone().with_rigid_bodies(geometry),
             recommended: self.recommended,
@@ -1093,43 +1103,72 @@ impl PyClusterConfig {
         )
     }
 
+    /// Names of the settings that `to_dict` reports, in resolved order.
+    #[staticmethod]
+    fn field_names(py: Python<'_>) -> PyResult<Vec<String>> {
+        let sample = Self {
+            inner: Config::recommended(2),
+            recommended: true,
+        };
+        let dict = sample.to_dict(py)?;
+        dict.bind(py)
+            .keys()
+            .iter()
+            .map(|key| key.extract::<String>())
+            .collect()
+    }
+
+    /// The resolved settings as a dict of plain Python data.
+    ///
+    /// The keys are those of `resolved_json()` without its `schema` entry.
+    fn to_dict(&self, py: Python<'_>) -> PyResult<Py<PyDict>> {
+        let text = self
+            .inner
+            .resolved_json()
+            .map_err(|err| crate::python::errors::invalid_argument(err.to_string()))?;
+        let loaded = py.import("json")?.call_method1("loads", (text,))?;
+        let dict = loaded.cast_into::<PyDict>()?;
+        dict.del_item("schema")?;
+        Ok(dict.unbind())
+    }
+
     /// Canonical, versioned JSON for the resolved configuration.
     fn resolved_json(&self) -> PyResult<String> {
         self.inner
             .resolved_json()
-            .map_err(|err| PyValueError::new_err(err.to_string()))
+            .map_err(|err| crate::python::errors::invalid_argument(err.to_string()))
     }
 
     /// Lowercase hexadecimal SHA-256 of `resolved_json()`.
     fn resolved_sha256(&self) -> PyResult<String> {
         self.inner
             .resolved_sha256()
-            .map_err(|err| PyValueError::new_err(err.to_string()))
+            .map_err(|err| crate::python::errors::invalid_argument(err.to_string()))
     }
 
     /// Reject JSON configurations that set removed structure-prior keys.
     #[staticmethod]
     fn validate_json(text: &str) -> PyResult<()> {
-        Config::validate_json_keys(text).map_err(|err| PyValueError::new_err(err.to_string()))
+        Config::validate_json_keys(text).map_err(|err| crate::python::errors::config_error(&err))
     }
 
     /// Reject TOML configurations that set removed structure-prior keys.
     #[staticmethod]
     fn validate_toml(text: &str) -> PyResult<()> {
-        Config::validate_toml_keys(text).map_err(|err| PyValueError::new_err(err.to_string()))
+        Config::validate_toml_keys(text).map_err(|err| crate::python::errors::config_error(&err))
     }
 
     /// Reject removed environment-variable toggles in the current process environment.
     #[staticmethod]
     fn check_removed_env() -> PyResult<()> {
-        Config::check_removed_env().map_err(|err| PyValueError::new_err(err.to_string()))
+        Config::check_removed_env().map_err(|err| crate::python::errors::invalid_argument(err.to_string()))
     }
 
     /// Parse a `H2H_PRIORS` specification, rejecting removed prior names.
     #[staticmethod]
     fn parse_prior_switches(py: Python<'_>, spec: &str) -> PyResult<Py<PyDict>> {
         let switches = Config::parse_prior_switches(spec)
-            .map_err(|err| PyValueError::new_err(err.to_string()))?;
+            .map_err(|err| crate::python::errors::invalid_argument(err.to_string()))?;
         let d = PyDict::new(py);
         d.set_item("soap", switches.soap)?;
         d.set_item("all_off", switches.all_off)?;
@@ -1156,7 +1195,7 @@ impl PyClusterConfig {
     #[setter]
     fn set_burst_moves(&mut self, value: bool) -> PyResult<()> {
         if self.inner.move_library.is_molecular() || self.inner.move_library.is_rigid_body() {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "burst_moves cannot be toggled on a molecular or rigid_body move library",
             ));
         }
@@ -1176,7 +1215,7 @@ impl PyClusterConfig {
     #[setter]
     fn set_move_library(&mut self, value: &str) -> PyResult<()> {
         if self.inner.move_library.is_molecular() || self.inner.move_library.is_rigid_body() {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "cannot replace a molecular or rigid_body move library in place",
             ));
         }
@@ -1271,7 +1310,7 @@ impl PyClusterConfig {
                 check_pos_finite("pair_range reach", reach)?;
                 check_pos_finite("pair_range bond", bond)?;
                 if reach < bond {
-                    return Err(PyValueError::new_err(
+                    return Err(crate::python::errors::invalid_argument(
                         "pair_range reach must be at least bond",
                     ));
                 }
@@ -1305,7 +1344,7 @@ impl PyClusterConfig {
         if let Some(ref elems) = value
             && elems.len() != self.inner.n_points
         {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "call_floor_elements length {} must match n_points = {}",
                 elems.len(),
                 self.inner.n_points
@@ -1361,7 +1400,7 @@ impl PyClusterConfig {
         if let Some(ref sp) = value
             && sp.len() != self.inner.n_points
         {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "species length {} must match n_points = {}",
                 sp.len(),
                 self.inner.n_points
@@ -1380,14 +1419,14 @@ impl PyClusterConfig {
     fn set_species_sigma(&mut self, value: Option<Vec<f64>>) -> PyResult<()> {
         if let Some(ref sig) = value {
             if sig.len() != self.inner.n_points {
-                return Err(PyValueError::new_err(format!(
+                return Err(crate::python::errors::invalid_argument(format!(
                     "species_sigma length {} must match n_points = {}",
                     sig.len(),
                     self.inner.n_points
                 )));
             }
             if !sig.iter().all(|v| v.is_finite() && *v > 0.0) {
-                return Err(PyValueError::new_err(
+                return Err(crate::python::errors::invalid_argument(
                     "species_sigma must be finite and positive",
                 ));
             }
@@ -1406,7 +1445,7 @@ impl PyClusterConfig {
         if let Some(ref fr) = value
             && fr.len() != self.inner.n_points
         {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "frozen length {} must match n_points = {}",
                 fr.len(),
                 self.inner.n_points
@@ -1426,7 +1465,7 @@ impl PyClusterConfig {
         if let Some((ref seeds, _)) = value
             && seeds.iter().any(|&idx| idx >= self.inner.n_points)
         {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "active_region seed index out of range for n_points = {}",
                 self.inner.n_points
             )));
@@ -1469,7 +1508,7 @@ impl PyClusterConfig {
     #[setter]
     fn set_bias_gamma(&mut self, value: f64) -> PyResult<()> {
         if !value.is_finite() || value <= 1.0 {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "bias_gamma must be finite and strictly greater than 1",
             ));
         }
@@ -1554,7 +1593,7 @@ impl PyClusterConfig {
     #[setter]
     fn set_theta(&mut self, value: f64) -> PyResult<()> {
         if !value.is_finite() || value <= 0.0 || value >= 2.0 {
-            return Err(PyValueError::new_err("theta must lie in (0, 2)"));
+            return Err(crate::python::errors::invalid_argument("theta must lie in (0, 2)"));
         }
         self.inner.theta = value;
         Ok(())
@@ -2363,7 +2402,7 @@ impl PyClusterConfig {
         if let Some(v) = value
             && !v.is_finite()
         {
-            return Err(PyValueError::new_err("target_energy must be finite"));
+            return Err(crate::python::errors::invalid_argument("target_energy must be finite"));
         }
         self.inner.target_energy = value;
         Ok(())
@@ -2848,7 +2887,7 @@ impl PyClusterConfig {
             "shells" => OrbitCore::Shells(ShellCore::scaled(scale)),
             "both" => OrbitCore::Both(ShellCore::scaled(scale)),
             other => {
-                return Err(PyValueError::new_err(format!(
+                return Err(crate::python::errors::invalid_argument(format!(
                     "orbit_core must be \"fraction\", \"shells\", or \"both\", got {other:?}"
                 )));
             }
@@ -2935,7 +2974,7 @@ impl PyClusterConfig {
     #[setter]
     fn set_ladder_top(&mut self, value: f64) -> PyResult<()> {
         if !value.is_finite() || value < 1.0 {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "ladder_top must be finite and at least 1.0",
             ));
         }

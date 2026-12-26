@@ -35,6 +35,7 @@ Exception is scored as the worst value.
 """
 
 import json
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -42,7 +43,14 @@ from anneal._core import (
     BasinBias,
     BinaryLennardJones,
     Boltzmann,
-    Bounds,
+    AnnealError,
+    Bounds as _CoreBounds,
+    BoundsError,
+    ConfigError,
+    FeatureUnavailableError,
+    InvalidArgumentError,
+    NoFiniteStartError,
+    RemovedConfigKeyError,
     COPPER_Z,
     Config,
     DEFAULT_BETA0,
@@ -67,6 +75,7 @@ from anneal._core import (
     __version__,
     block_from_interleaved_gmin as _core_block_from_interleaved_gmin,
     cluster_search as _core_cluster_search,
+    make_bounds as _make_bounds,
     energy_hits,
     energy_ohh as _core_energy_ohh,
     gmin_tip4p_sites,
@@ -106,6 +115,36 @@ from anneal._core import (
     run_hmc as _core_run_hmc,
     run_qmc as _core_run_qmc,
 )
+
+
+if TYPE_CHECKING:
+    from anneal._core import Bounds as Bounds
+else:
+
+    class _BoundsMeta(type):
+        """Build the box through ``make_bounds`` and stay the class it returns."""
+
+        def __call__(cls, low, high, slack=1e-6):
+            return _make_bounds(low, high, slack)
+
+        def __instancecheck__(cls, instance):
+            return isinstance(instance, _CoreBounds)
+
+        def __subclasscheck__(cls, subclass):
+            return issubclass(subclass, _CoreBounds)
+
+    class Bounds(metaclass=_BoundsMeta):
+        """A box ``low <= x <= high`` with a ``slack`` on its faces.
+
+        A pair of different lengths, an inverted pair, a coordinate that is
+        not a number or a negative or NaN ``slack`` raises ``BoundsError``.
+        The value is the ``Bounds`` of the ``eindir-core`` crate, so it is
+        what ``PyObjective`` takes.
+        """
+
+        __slots__ = ()
+
+
 from anneal._landfold import LandfoldMap, landfold, landfold_book
 from anneal.device import DeviceHistory, EnsembleHistory, run_device, run_ensemble
 from anneal.tvm_ffi import (
@@ -1974,7 +2013,14 @@ __all__ = [
     "BasinBias",
     "BinaryLennardJones",
     "Boltzmann",
+    "AnnealError",
     "Bounds",
+    "BoundsError",
+    "ConfigError",
+    "FeatureUnavailableError",
+    "InvalidArgumentError",
+    "NoFiniteStartError",
+    "RemovedConfigKeyError",
     "COPPER_Z",
     "Config",
     "DEFAULT_BETA0",

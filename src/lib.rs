@@ -187,6 +187,7 @@ pub mod md_engine;
 /// Annealing-method extensions built on the typed algebra:
 /// MCMC-style multi-chain SA with Gelman-Rubin termination, Bayesian
 /// pilot adaptation, parallel tempering, etc.
+pub mod memory;
 pub mod methods;
 /// Durable readcon-db corpus of quenched minima.
 #[cfg(feature = "catalog")]

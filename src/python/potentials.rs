@@ -8,7 +8,7 @@ use eindir_core::gradient::{DifferentiableObjective, Gradient};
 use eindir_core::py_objective::{PyBounds as EindirPyBounds, PyObjective};
 use ndarray::{Array1, ArrayView1};
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
-use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 
 use crate::potentials::{
@@ -41,7 +41,7 @@ fn to_py_objective(
 
 fn check_len(slice: &[f64], expected: usize, label: &str) -> PyResult<()> {
     if slice.len() != expected {
-        return Err(PyValueError::new_err(format!(
+        return Err(crate::python::errors::invalid_argument(format!(
             "{label} requires a vector of length {expected}, got {}",
             slice.len()
         )));
@@ -71,19 +71,19 @@ impl PyPairPotential {
     #[pyo3(signature = (n_points, rho = None, extent = None))]
     fn new(n_points: usize, rho: Option<f64>, extent: Option<f64>) -> PyResult<Self> {
         if n_points < 2 {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "a pair potential needs at least two points",
             ));
         }
         if let Some(r) = rho
             && (!r.is_finite() || r <= 0.0)
         {
-            return Err(PyValueError::new_err("rho must be finite and positive"));
+            return Err(crate::python::errors::invalid_argument("rho must be finite and positive"));
         }
         if let Some(ext) = extent
             && (!ext.is_finite() || ext <= 0.0)
         {
-            return Err(PyValueError::new_err("extent must be finite and positive"));
+            return Err(crate::python::errors::invalid_argument("extent must be finite and positive"));
         }
         let inner = match (rho, extent) {
             (None, None) => PairPotential::lennard_jones(n_points),
@@ -249,7 +249,7 @@ impl PyBinaryLennardJones {
         sigma_bb: f64,
     ) -> PyResult<Self> {
         if n_a + n_b < 2 {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "a binary cluster needs at least two atoms",
             ));
         }
@@ -259,7 +259,7 @@ impl PyBinaryLennardJones {
         .iter()
         .all(|v| v.is_finite() && *v > 0.0)
         {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "Lennard-Jones parameters must be finite and positive",
             ));
         }
@@ -282,7 +282,7 @@ impl PyBinaryLennardJones {
     #[staticmethod]
     fn doye_meyer(n_a: usize, n_b: usize, sigma_bb: f64) -> PyResult<Self> {
         if !sigma_bb.is_finite() || sigma_bb <= 0.0 {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "sigma_bb must be finite and positive",
             ));
         }
@@ -410,12 +410,12 @@ impl PySuttonChen {
     #[new]
     fn new(n_points: usize, family: &str) -> PyResult<Self> {
         if n_points < 2 {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "a Sutton-Chen cluster needs at least two points",
             ));
         }
         let Some(fam) = SuttonChenFamily::parse(family) else {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "family must be \"12-6\", \"9-6\", or \"10-8\", got {family:?}"
             )));
         };
@@ -537,7 +537,7 @@ impl PyGupta {
     #[staticmethod]
     fn zinc(n_points: usize) -> PyResult<Self> {
         if n_points < 2 {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "a Gupta cluster needs at least two atoms",
             ));
         }
@@ -549,7 +549,7 @@ impl PyGupta {
     #[staticmethod]
     fn platinum(n_points: usize) -> PyResult<Self> {
         if n_points < 2 {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "a Gupta cluster needs at least two atoms",
             ));
         }
@@ -561,7 +561,7 @@ impl PyGupta {
     #[staticmethod]
     fn copper_gold(n_copper: usize, n_gold: usize) -> PyResult<Self> {
         if n_copper + n_gold < 2 {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "a Gupta cluster needs at least two atoms",
             ));
         }
@@ -573,7 +573,7 @@ impl PyGupta {
     #[staticmethod]
     fn platinum_copper(n_platinum: usize, n_copper: usize) -> PyResult<Self> {
         if n_platinum + n_copper < 2 {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "a Gupta cluster needs at least two atoms",
             ));
         }
@@ -585,12 +585,12 @@ impl PyGupta {
     #[staticmethod]
     fn elements(labels: Vec<u32>) -> PyResult<Self> {
         if labels.len() < 2 {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "a Gupta cluster needs at least two atoms",
             ));
         }
         if !labels.iter().all(|&z| z == COPPER_Z || z == GOLD_Z) {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "Gupta.elements labels must be COPPER_Z (29) or GOLD_Z (79)",
             ));
         }
@@ -692,7 +692,7 @@ impl PyTip4pCluster {
     #[new]
     fn new(n_molecules: usize) -> PyResult<Self> {
         if n_molecules < 2 {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "a TIP4P cluster needs at least two molecules",
             ));
         }
@@ -732,7 +732,7 @@ impl PyTip4pCluster {
         let slice = x.as_slice()?;
         check_len(slice, 6 * self.inner.n_molecules, "Tip4pCluster")?;
         if index >= self.inner.n_molecules {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "molecule index {index} out of range for {} molecules",
                 self.inner.n_molecules
             )));
@@ -809,7 +809,7 @@ impl PyGminTip4p {
     #[new]
     fn new(n_molecules: usize) -> PyResult<Self> {
         if n_molecules < 1 {
-            return Err(PyValueError::new_err("TIP4P needs at least one molecule"));
+            return Err(crate::python::errors::invalid_argument("TIP4P needs at least one molecule"));
         }
         Ok(Self {
             inner: GminTip4p::new(n_molecules),
@@ -881,7 +881,7 @@ fn py_rigid_from_ohh<'py>(
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let slice = cartesian.as_slice()?;
     if slice.is_empty() || !slice.len().is_multiple_of(9) {
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "OHH coordinates must have non-zero length divisible by 9",
         ));
     }
@@ -894,7 +894,7 @@ fn py_rigid_from_ohh<'py>(
 fn py_energy_ohh(cartesian: PyReadonlyArray1<'_, f64>) -> PyResult<f64> {
     let slice = cartesian.as_slice()?;
     if slice.is_empty() || !slice.len().is_multiple_of(9) {
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "OHH coordinates must have non-zero length divisible by 9",
         ));
     }
@@ -909,7 +909,7 @@ fn py_block_from_interleaved_gmin<'py>(
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let slice = interleaved.as_slice()?;
     if !slice.len().is_multiple_of(6) {
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "interleaved TIP4P state must have length divisible by 6",
         ));
     }
@@ -924,7 +924,7 @@ fn py_interleaved_gmin_from_block<'py>(
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let slice = block.as_slice()?;
     if !slice.len().is_multiple_of(6) {
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "block TIP4P state must have length divisible by 6",
         ));
     }

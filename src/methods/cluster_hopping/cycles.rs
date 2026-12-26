@@ -182,7 +182,11 @@ fn reverse_directed_cycle<R: Rng + ?Sized>(
         let Some(bonded) = direction(sub(sites[body][donor], anchor)) else {
             return false;
         };
-        let Some(target) = direction(sub(sites[previous][definition.anchor], anchor)) else {
+        let gap = sub(sites[previous][definition.anchor], anchor);
+        if !(norm(gap) >= MIN_SEPARATION) {
+            return false;
+        }
+        let Some(target) = direction(gap) else {
             return false;
         };
         let other = definition
@@ -222,6 +226,9 @@ fn reverse_directed_cycle<R: Rng + ?Sized>(
 }
 
 /// Unit vector along `a`, or `None` when `a` has no finite direction.
+/// Smallest oxygen-oxygen separation, in angstroms, that names a direction.
+const MIN_SEPARATION: f64 = 1e-3;
+
 fn direction(a: [f64; 3]) -> Option<[f64; 3]> {
     let length = norm(a);
     if !(length > 0.0 && length.is_finite()) {
@@ -430,10 +437,15 @@ pub(crate) fn reverse_cycle_cartesian<R: rand::Rng + ?Sized>(
         let oxygen = sites[k][0];
         let h_donating = sites[k][1 + which];
         let h_other = sites[k][1 + (1 - which)];
-        let bonded = unit(sub(h_donating, oxygen));
-        let other = unit(sub(h_other, oxygen));
-        let target = unit(sub(sites[prev][0], oxygen));
-        if !spans(target, other) {
+        let gap = sub(sites[prev][0], oxygen);
+        let (Some(bonded), Some(other), Some(target)) = (
+            direction(sub(h_donating, oxygen)),
+            direction(sub(h_other, oxygen)),
+            direction(gap),
+        ) else {
+            return false;
+        };
+        if !(norm(gap) >= MIN_SEPARATION) || !spans(bonded, other) || !spans(target, other) {
             return false;
         }
         turns.push((k, oxygen, frame_rotation((bonded, other), (target, other))));
@@ -876,7 +888,11 @@ pub(crate) mod tests {
             let Some(other) = direction(sub(sites[body][h[1 - which]], anchor)) else {
                 return false;
             };
-            let Some(target) = direction(sub(sites[previous][o], anchor)) else {
+            let gap = sub(sites[previous][o], anchor);
+            if !(norm(gap) >= MIN_SEPARATION) {
+                return false;
+            }
+            let Some(target) = direction(gap) else {
                 return false;
             };
             if !spans(bonded, other) || !spans(target, other) {
@@ -917,6 +933,45 @@ pub(crate) mod tests {
         assert_eq!(directed_after, backward);
     }
 
+    /// Molecules on top of one another have no oxygen direction to turn
+    /// toward. A minimiser on a quadratic objective drives every centre to
+    /// the origin and every rotation to zero, which is this state.
+    #[test]
+    fn molecules_on_top_of_one_another_have_no_cycle_to_reverse() {
+        for n in [2usize, 3, 5] {
+            for noise in [0.0, 1.0e-16, 1.0e-9] {
+                for seed in 0..24 {
+                    let mut x = Array1::zeros(6 * n);
+                    for i in 0..3 * n {
+                        x[i] = noise * ((i % 3) as f64 - 1.0);
+                    }
+                    let before = x.clone();
+                    let mut rng = StdRng::seed_from_u64(seed);
+                    let turned = reverse_cycle(&geometry(), n, &mut x, &mut rng);
+                    assert!(
+                        x.iter().all(|v| v.is_finite()),
+                        "n={n} noise={noise} seed={seed} turned={turned}: {x:?}"
+                    );
+                    assert!(!turned, "n={n} noise={noise} seed={seed}");
+                    assert_eq!(x, before);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn coincident_cartesian_waters_have_no_cycle_to_reverse() {
+        let groups = vec![vec![0, 1, 2], vec![3, 4, 5], vec![6, 7, 8]];
+        for seed in 0..24 {
+            let mut x = Array1::zeros(27);
+            let before = x.clone();
+            let mut rng = StdRng::seed_from_u64(seed);
+            assert!(!reverse_cycle_cartesian(&groups, &mut x, &mut rng));
+            assert_eq!(x, before);
+        }
+    }
+
+    #[test]
     #[test]
     fn a_cluster_without_a_cycle_is_left_alone() {
         // Two waters far apart donate nothing.
