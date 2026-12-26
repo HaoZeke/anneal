@@ -307,6 +307,9 @@ These stay off there, and off on every stock preset.
   The result ledger reports the number run as =branch_draws= and their
   charged evaluations as =branch_spent=.
   Off, the chain is unchanged and both counters are zero.
+- =align_directed_stall_source= :: starts a call-clock leave from the
+  recorded best instead of the live walker.
+  Off, the leave starts from the live state.
 - =call_floor= :: a pair at or below this distance is opened before a
   relaxation, and a zero-step read inside it is refused uncharged.
   Unset on every stock preset.

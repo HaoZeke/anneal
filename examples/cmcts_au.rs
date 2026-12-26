@@ -11,7 +11,7 @@
 //!
 //! The potential is the in-tree reduced row: `n = 10`, `m = 8`,
 //! `c = 34.408`, `ε = 1`, `a = 1`. A search stops once the best energy
-//! is within `1e-3` of the Cambridge global minimum, or when the
+//! is at or below the Cambridge global minimum plus `1e-3`, or when the
 //! energy-and-gradient budget is spent. `pot_s` is time inside that
 //! evaluation. The budget argument is overridden by `H2H_BUDGET` when
 //! that variable is set.
@@ -21,7 +21,6 @@ use anneal_core::methods::cluster_hopping::{
 };
 use anneal_core::methods::warm_lbfgs::WarmLbfgs;
 use anneal_core::potentials::{SuttonChen, SuttonChenFamily};
-use anneal_core::{DEFAULT_HIT_TOL, energy_hits};
 use ndarray::{Array1, ArrayView1};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -29,6 +28,7 @@ use std::io::{self, BufRead, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
+const HIT_TOL: f64 = anneal_core::DEFAULT_HIT_TOL;
 const FAMILY: SuttonChenFamily = SuttonChenFamily::Sc10_8;
 /// Lennard-Jones temperature that `Config::with_scales` multiplies by the energy scale.
 const LJ_TEMPERATURE: f64 = 0.8;
@@ -72,7 +72,7 @@ fn reference(n: usize) -> Option<f64> {
 }
 
 fn without_template_priors(mut cfg: Config) -> Config {
-    // No motif/template priors in this panel: keep both anneal arms on
+    // No SOAP template prior in this panel: keep both anneal arms on
     // pure stochastic starts and proposal dynamics.
     cfg.prior_soap = false;
     cfg
@@ -220,11 +220,11 @@ fn write_search_row(row: &SearchRow<'_>) {
         wall,
         pot_s,
     } = *row;
-    let hit = energy_hits(outcome.best, reference_energy, DEFAULT_HIT_TOL);
+    let hit = anneal_core::energy_hits(outcome.best, reference_energy, HIT_TOL);
     let at_hit = outcome
         .improvements
         .iter()
-        .find(|(_, _, _, energy)| energy_hits(*energy, reference_energy, DEFAULT_HIT_TOL))
+        .find(|(_, _, _, energy)| anneal_core::energy_hits(*energy, reference_energy, HIT_TOL))
         .map(|(_, spent, _, _)| *spent);
     let evals = if hit {
         at_hit.unwrap_or(budget)
@@ -263,7 +263,7 @@ fn cmd_search(args: &[String]) -> i32 {
         eprintln!("search needs a positive budget");
         return 2;
     };
-    let (outcome, wall, pot_s) = search(&cfg, n, seed, budget, reference_energy + DEFAULT_HIT_TOL);
+    let (outcome, wall, pot_s) = search(&cfg, n, seed, budget, reference_energy + HIT_TOL);
     write_search_row(&SearchRow {
         preset: name,
         n,

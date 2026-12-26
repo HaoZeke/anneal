@@ -467,10 +467,18 @@ fn packaged_and_checked(package: &Value) -> (BTreeSet<String>, BTreeSet<String>)
             copied.insert(entry);
         }
     }
-    let prefix = r#"tar tzf ${{matrix.artifact}}.tar.gz | grep -Fq ""#;
+    // The listing is written to a file so grep -q cannot close a pipe
+    // early and fail tar with SIGPIPE under pipefail.
+    let listed = r#"tar tzf ${{matrix.artifact}}.tar.gz > "$listing""#;
+    assert!(
+        lines.iter().any(|line| line == listed),
+        "archive listing is not saved"
+    );
+    let prefix = r#"grep -Fq ""#;
+    let suffix = r#"" "$listing""#;
     let checked = lines
         .iter()
-        .filter_map(|line| line.strip_prefix(prefix)?.strip_suffix('"'))
+        .filter_map(|line| line.strip_prefix(prefix)?.strip_suffix(suffix))
         .map(str::to_owned)
         .collect();
     (copied, checked)

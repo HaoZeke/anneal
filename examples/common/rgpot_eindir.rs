@@ -758,6 +758,7 @@ unsafe extern "C" fn xtb_callback(
         };
     out.energy = energy;
     out.variance = var;
+    // rgpot_xtb_force already writes the force, -∂E/∂x. Publish it unchanged.
     out.forces = unsafe { rgpot_tensor_owned_cpu_f64_2d(kernel.scratch.as_ptr(), n as i64, 3) };
     rgpot_status_t::RGPOT_SUCCESS
 }

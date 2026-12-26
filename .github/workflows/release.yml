@@ -113,12 +113,15 @@ jobs:
           cp target/${{ matrix.target }}/release/${{ matrix.static_lib }} staging/lib/
           cp target/${{ matrix.target }}/release/${{ matrix.shared_lib }} staging/lib/
           tar czf ${{ matrix.artifact }}.tar.gz -C staging .
-          tar tzf ${{ matrix.artifact }}.tar.gz | grep -Fq "./include/anneal-core.h"
-          tar tzf ${{ matrix.artifact }}.tar.gz | grep -Fq "./include/anneal-version.h"
-          tar tzf ${{ matrix.artifact }}.tar.gz | grep -Fq "./include/anneal-core.hpp"
-          tar tzf ${{ matrix.artifact }}.tar.gz | grep -Fq "./include/dlpack/dlpack.h"
-          tar tzf ${{ matrix.artifact }}.tar.gz | grep -Fq "./lib/${{ matrix.static_lib }}"
-          tar tzf ${{ matrix.artifact }}.tar.gz | grep -Fq "./lib/${{ matrix.shared_lib }}"
+          listing=$(mktemp)
+          tar tzf ${{ matrix.artifact }}.tar.gz > "$listing"
+          grep -Fq "./include/anneal-core.h" "$listing"
+          grep -Fq "./include/anneal-version.h" "$listing"
+          grep -Fq "./include/anneal-core.hpp" "$listing"
+          grep -Fq "./include/dlpack/dlpack.h" "$listing"
+          grep -Fq "./lib/${{ matrix.static_lib }}" "$listing"
+          grep -Fq "./lib/${{ matrix.shared_lib }}" "$listing"
+          rm -f "$listing"
 
       # A consumer sees only what the archive holds. The header must parse
       # on every target. Where the runner can run the target's code, a
