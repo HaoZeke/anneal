@@ -4,3 +4,4 @@ this crate.
 descriptors.
 ``nng_rpc::recv_fd`` followed by a socket close no longer leaves that
 pipe open.
+On Windows that build also links ws2_32, mswsock and advapi32.

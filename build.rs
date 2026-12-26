@@ -147,6 +147,26 @@ fn link_shipped_nng_sources() {
             dst.display()
         );
     }
+    // nng's CMake links ws2_32, mswsock and advapi32.
+    // The path is src/platform/windows/CMakeLists.txt.
+    // The static archive needs that list on the Rust link.
+    // Rust std supplies ws2_32.
+    // The whole-archived IPC listener also imports advapi32.
+    // link-lib is emitted before later rlibs.
+    // On MinGW, GNU ld uses a library for earlier objects.
+    // The cdylib passes the same list again with link-arg.
+    let target_os = std::env::var("CARGO_CFG_TARGET_OS");
+    let target_env = std::env::var("CARGO_CFG_TARGET_ENV");
+    if target_os.as_deref() == Ok("windows") {
+        for lib in ["ws2_32", "mswsock", "advapi32"] {
+            println!("cargo:rustc-link-lib=dylib={lib}");
+        }
+        if target_env.as_deref() == Ok("gnu") {
+            for lib in ["ws2_32", "mswsock", "advapi32"] {
+                println!("cargo:rustc-link-arg=-l{lib}");
+            }
+        }
+    }
 }
 
 fn link_libpython_for_test_binaries() {
