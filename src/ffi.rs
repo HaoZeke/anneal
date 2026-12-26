@@ -887,7 +887,7 @@ fn default_options() -> anneal_box_options_t {
 }
 
 fn options_size_is_field_boundary(size: usize) -> bool {
-    size > std::mem::size_of!(anneal_box_options_t)
+    size > std::mem::size_of::<anneal_box_options_t>()
         || [
             std::mem::offset_of!(anneal_box_options_t, history),
             std::mem::offset_of!(anneal_box_options_t, membership),
@@ -905,13 +905,13 @@ fn options_size_is_field_boundary(size: usize) -> bool {
             std::mem::offset_of!(anneal_box_options_t, coverage_well_tempering),
             std::mem::offset_of!(anneal_box_options_t, coverage_peer_weight),
             std::mem::offset_of!(anneal_box_options_t, coverage_neighbors),
-            std::mem::size_of!(anneal_box_options_t),
+            std::mem::size_of::<anneal_box_options_t>(),
         ]
         .contains(&size)
 }
 
 fn stats_size_is_field_boundary(size: usize) -> bool {
-    size > std::mem::size_of!(anneal_box_stats_t)
+    size > std::mem::size_of::<anneal_box_stats_t>()
         || [
             std::mem::offset_of!(anneal_box_stats_t, n_evals),
             std::mem::offset_of!(anneal_box_stats_t, n_grads),
@@ -942,7 +942,7 @@ fn stats_size_is_field_boundary(size: usize) -> bool {
             std::mem::offset_of!(anneal_box_stats_t, coverage_regions_largest),
             std::mem::offset_of!(anneal_box_stats_t, coverage_regions_smallest),
             std::mem::offset_of!(anneal_box_stats_t, coverage_decisions),
-            std::mem::size_of!(anneal_box_stats_t),
+            std::mem::size_of::<anneal_box_stats_t>(),
         ]
         .contains(&size)
 }

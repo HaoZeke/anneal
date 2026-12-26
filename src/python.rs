@@ -3874,16 +3874,6 @@ impl PyLedger {
         self.inner.charge()
     }
 
-    /// Charge `n` evaluations at once, returning `False` if short of room.
-    fn charge_many(&mut self, n: usize) -> bool {
-        self.inner.charge_many(n)
-    }
-
-    /// Charge a fractional evaluation, settling whole units as debt crosses 1.
-    fn charge_frac(&mut self, frac: f64) -> bool {
-        self.inner.charge_frac(frac)
-    }
-
     /// Record `(value, state)` when `value` is finite and improves `best`.
     fn record(&mut self, value: f64, state: PyReadonlyArray1<'_, f64>) -> PyResult<()> {
         let slice = state.as_slice()?;

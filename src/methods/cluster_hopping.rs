@@ -549,6 +549,9 @@ pub enum SearchError {
         /// Unnamed units present when the search refused them.
         count: usize,
     },
+    /// The configuration cannot be searched as given.
+    #[error("{0}")]
+    InvalidConfig(String),
 }
 
 /// Why a search returned an [`Outcome`].
@@ -1156,10 +1159,10 @@ impl Ledger {
     }
 
     fn side_probe(&self, room: usize) -> (Self, usize) {
-        let mut child = Self::new(self.budget);
+        let mut child = Self::new(self.budget());
         child.stop = self.stop.clone();
         child.target = self.target;
-        let offset = self.budget.saturating_sub(room.min(self.remaining()));
+        let offset = self.budget().saturating_sub(room.min(self.remaining()));
         child.spent = offset;
         // The offset is opening spend, not a new evaluation. It has to sit
         // in the counters or the next charge fails the split check. Settle
@@ -1374,7 +1377,7 @@ impl Ledger {
             .saturating_add(child.settled_beyond_cap);
         self.priced = self.priced.saturating_add(child.priced);
         let open_room = self.remaining();
-        let owed_room = self.budget.saturating_sub(self.spent);
+        let owed_room = self.budget().saturating_sub(self.spent);
         let paid = calls.min(owed_room);
         self.spent += paid;
         self.settled_beyond_cap = self.settled_beyond_cap.saturating_add(calls - paid);
@@ -14987,6 +14990,7 @@ mod tests {
                 Some(1),
                 &mut checkpoint,
                 &mut rng,
+                None,
             )
             .expect("finite streams");
             (history.observations, checkpoints, bias.n_basins())
@@ -15032,6 +15036,7 @@ mod tests {
                 None,
                 &mut checkpoint,
                 &mut rng,
+                None,
             )
             .expect("finite HMC streams");
             energy_gradient_calls
@@ -15076,6 +15081,7 @@ mod tests {
                 None,
                 &mut checkpoint,
                 &mut rng,
+                None,
             )
             .expect("finite staged streams");
             settle_calls

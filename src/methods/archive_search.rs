@@ -241,7 +241,7 @@ fn residual_start<R: Rng + ?Sized>(
 
 /// One charged hop. The slice is settled onto `ledger` before an error
 /// returns, so a refused start still carries the evaluations it spent.
-fn paid_hop<'g, R: Rng + ?Sized>(
+fn paid_hop<'g, R: Rng + Clone>(
     cfg: &Config,
     start: ArrayView1<f64>,
     ledger: &mut Ledger,
@@ -258,7 +258,7 @@ fn paid_hop<'g, R: Rng + ?Sized>(
     Ok((hop, used))
 }
 
-fn hops_from_start<'g, R: Rng + ?Sized>(
+fn hops_from_start<'g, R: Rng + Clone>(
     cfg: &Config,
     start: ArrayView1<f64>,
     ledger: &mut Ledger,
@@ -485,7 +485,7 @@ fn fold_hop(
 /// Large-budget: skip-return explore, then residual hops on unsaturated
 /// local keys. The caller's recommended defaults are not written.
 /// A non-finite opening quench is [`SearchError::NoFiniteStart`].
-pub fn archive_search<'g, R: Rng + ?Sized>(
+pub fn archive_search<'g, R: Rng + Clone>(
     cfg: &Config,
     start: ArrayView1<f64>,
     ledger: &mut Ledger,
