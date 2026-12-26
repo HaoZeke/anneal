@@ -1775,6 +1775,7 @@ impl PesNetwork {
         &self.failed_searches
     }
 
+    #[cfg(any(feature = "catalog", test))]
     pub(crate) fn from_records(
         minima: Vec<MinimumRecord>,
         saddles: Vec<SaddleConnection>,

@@ -131,8 +131,24 @@ def test_stub_function_signatures_match_runtime(mod, stub_path: Path):
         )
 
 
+# Exception classes stay open so callers can subclass them.
+CORE_EXCEPTIONS = {
+    "AnnealError",
+    "InvalidArgumentError",
+    "BoundsError",
+    "ConfigError",
+    "RemovedConfigKeyError",
+    "NoFiniteStartError",
+    "FeatureUnavailableError",
+}
+
+
 def test_core_pyo3_classes_marked_final_and_constructor_signatures_match():
     _, _, core_classes = _stub_top_level(PKG_DIR / "_core.pyi")
+    assert CORE_EXCEPTIONS <= set(core_classes)
+    core_classes = {
+        name: node for name, node in core_classes.items() if name not in CORE_EXCEPTIONS
+    }
     assert len(core_classes) == 17
     for cls_name, cls_node in sorted(core_classes.items()):
         decorator_names = {

@@ -1355,7 +1355,7 @@ impl Ledger {
     /// does not fit or a stop is already raised.
     ///
     /// `offset` is the spend the child started with, as returned by
-    /// [`Ledger::side_probe`], and zero for a [`Ledger::slice`]. The child's
+    /// `Ledger::side_probe`, and zero for a [`Ledger::slice`]. The child's
     /// own overrun is settled with its spend, so a call that passed a
     /// sub-ledger's cap is still counted here and reaches [`Ledger::charged`]
     /// at the top of the run.
@@ -4106,6 +4106,7 @@ where
     None
 }
 
+#[cfg(test)]
 fn select_stall_arm<R: Rng + ?Sized>(
     arms: &[&str],
     allocator: &crate::allocate::DepthAllocator,

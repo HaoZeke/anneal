@@ -791,7 +791,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn fused_rotation_and_jacobian_are_bit_identical() {
         for w in [
             [0.0, 0.0, 0.0],

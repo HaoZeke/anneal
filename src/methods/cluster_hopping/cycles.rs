@@ -972,7 +972,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    #[test]
     fn a_cluster_without_a_cycle_is_left_alone() {
         // Two waters far apart donate nothing.
         let n = 2;

@@ -2926,7 +2926,7 @@ impl Config {
     ///
     /// Covers the combinations the search used to assert on: delayed
     /// acceptance over a replica ladder, molecular groups that
-    /// [`check_molecular_groups`] refuses for `n_points` atoms, a call
+    /// `check_molecular_groups` refuses for `n_points` atoms, a call
     /// floor that is not a positive distance or whose elements do not name
     /// every point, a continuous-symmetry projection it cannot apply, and
     /// shape keying without the `ira` feature. The search entry points

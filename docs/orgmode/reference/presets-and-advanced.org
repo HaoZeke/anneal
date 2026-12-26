@@ -375,6 +375,7 @@ A name that is not exported is not listed.
 
 - =Boltzmann=, =Fast=, =Gsa= :: logarithmic, reciprocal, and Tsallis presets.
 - =Bounds= :: lower and upper box bounds.
+- =make_bounds= :: checked box builder behind =Bounds=.
 - =History=, =EpochLine= :: classical-run trace and one epoch row.
 - =DeviceHistory=, =EnsembleHistory= :: histories from =run_device= and =run_ensemble=.
 - =run=, =run_qmc=, =run_hmc= :: classical, quasi-Monte Carlo, and Hamiltonian Monte Carlo drivers.
@@ -394,6 +395,16 @@ A name that is not exported is not listed.
 - =Config=, =Ledger= :: cluster-search configuration and charged-call ledger.
 - =PotentialCalculator= :: ASE calculator over a built-in potential or objective.
 - =Anneal= :: ASE optimizer for a local quench or a cluster search.
+
+** Exceptions
+
+- =AnnealError= :: base class of every error raised for a rejected input or a failed search.
+- =InvalidArgumentError= :: an argument has a value, length or combination the call cannot use.
+- =BoundsError= :: the box is empty, uneven or not finite.
+- =ConfigError= :: a configuration payload could not be read.
+- =RemovedConfigKeyError= :: a configuration sets a key that a past release removed.
+- =NoFiniteStartError= :: no initial quench was finite.
+- =FeatureUnavailableError= :: the call needs a Cargo feature this build does not include.
 
 ** Cluster geometry
 

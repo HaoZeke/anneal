@@ -8,12 +8,12 @@ import datetime
 import hashlib
 import re
 import shlex
-import socket
 import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from machine_provenance import host_label  # noqa: E402
 from target_tol import DEFAULT_HIT_TOL, energy_hits  # noqa: E402
 
 HARTREE_EV = 27.211386245988
@@ -98,7 +98,7 @@ def main() -> None:
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--revision")
-    parser.add_argument("--host", default=socket.gethostname())
+    parser.add_argument("--host")
     args = parser.parse_args()
 
     revision = args.revision or subprocess.run(
@@ -129,7 +129,7 @@ def main() -> None:
             "max_iterations": MAX_ITERATIONS,
             "xtb_sha256": xtb_hash,
             "code_revision": revision,
-            "host": args.host,
+            "host": host_label(args.host),
             "date": datetime.date.today().isoformat(),
             "note": "",
         }

@@ -4064,10 +4064,7 @@ fn reconcile_python_charges(
 /// `NoFiniteStart` is a value the search cannot use. `UnnamedCharge` is a
 /// broken ledger, the same class of failure at the search return and here.
 fn search_failure(err: crate::methods::cluster_hopping::SearchError) -> PyErr {
-    use crate::methods::cluster_hopping::SearchError;
-    match err {
-        _ => crate::python::errors::search_error(&err),
-    }
+    crate::python::errors::search_error(&err)
 }
 
 fn cluster_gradient_scale(

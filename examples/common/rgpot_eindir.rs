@@ -218,7 +218,7 @@ mod tests {
     }
 
     fn pair_call(force: XtbForce) -> (Result<(f64, f64), rgpot_status_t>, usize, Vec<f64>) {
-        let mut worker = XtbWorker::spawn(force, reset_noop, std::ptr::null_mut());
+        let mut worker = XtbWorker::spawn(force, reset_noop, std::ptr::null_mut(), None);
         let mut forces = vec![0.0; 6];
         let mut counted = 0;
         let evaluation = worker.evaluate(
@@ -260,6 +260,7 @@ mod tests {
             scc_failure_with_stale_answer,
             reset_noop,
             reset_noop,
+            None,
         );
         let coordinates = ndarray::Array1::from(vec![0.0, 0.0, 0.0, 2.3, 0.0, 0.0]);
         let (energy, gradient) = objective.wrapper().value_and_gradient(coordinates.view());
@@ -335,8 +336,6 @@ mod tests {
         }
         0
     }
-
-    unsafe extern "C" fn reset_noop(_pot: *mut std::ffi::c_void) {}
 
     unsafe extern "C" fn flags_rescued(_pot: *const std::ffi::c_void) -> u64 {
         RGPOT_XTB_EVAL_SCC_RESCUED
@@ -615,7 +614,7 @@ mod tests {
 
     #[test]
     fn worker_rejects_a_reported_scc_failure() {
-        let mut worker = XtbWorker::spawn(scc_failure, reset_noop, std::ptr::null_mut());
+        let mut worker = XtbWorker::spawn(scc_failure, reset_noop, std::ptr::null_mut(), None);
         let mut gradient = [0.0; 6];
         let result = worker.evaluate(
             2,
@@ -1235,7 +1234,7 @@ impl Drop for RgpotObjective {
 }
 
 impl RgpotObjective {
-    /// How many xtb calls on this objective failed to return a finite SCC result.
+    /// SCC failures on this handle, including a rescued success.
     pub(crate) fn scc_rejected_count(&self) -> usize {
         if self.xtb.is_null() {
             return 0;
@@ -1454,15 +1453,6 @@ impl RgpotObjective {
             let pot = kernel.worker.pot;
             kernel.worker.shutdown();
             kernel.worker = XtbWorker::spawn(force, reset, pot, flags);
-        }
-    }
-
-    /// SCC failures on this handle, including a rescued success.
-    pub(crate) fn scc_rejected_count(&self) -> usize {
-        if self.xtb.is_null() {
-            0
-        } else {
-            unsafe { (*self.xtb).scc_rejected }
         }
     }
 

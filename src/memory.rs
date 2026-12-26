@@ -120,7 +120,7 @@ impl FirstHop {
     ///
     /// The curvature memory is the `max_pairs` of the quench the search
     /// builds, two vectors a pair. The pair-distance table has
-    /// [`crate::bias::PAIR_SLOTS`] slots and at most [`DESCRIBED`] of them
+    /// `PAIR_SLOTS` slots and at most `DESCRIBED` of them
     /// are filled by the first hop, each owning the unsorted and the sorted
     /// distances and the bits of the state.
     pub fn counted() -> Self {
