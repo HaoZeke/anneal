@@ -1006,6 +1006,10 @@ pub struct Config {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub species_sigma: Option<Vec<f64>>,
     /// Bond-matrix tolerance on the covalent radii sum.
+    ///
+    /// On a non-reactive covalent library the cluster quench also holds each
+    /// L-BFGS trial inside this factor, so an empty memory does not open with
+    /// a one-unit step that stretches a declared bond past the check.
     pub bond_tolerance: f64,
     /// Frozen mask, one flag per point. A frozen point is environment: groups
     /// made entirely of frozen points never enter the move library, and the
