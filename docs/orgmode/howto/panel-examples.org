@@ -41,7 +41,7 @@ cargo run --release --example ase_nonlj -- run <system> <budget> <seed> [for_clu
 cargo run --release --example ase_nonlj -- eval <system> <seed>
 #+end_src
 
-=system= is =m38r6=, =m38r14=, =m55r6= or =m55r14=: the size, then the range =rho=.
+=system= is one of =m38r3=, =m38r6=, =m38r10=, =m38r14=, =m55r3=, =m55r6=, =m55r10=, =m55r14=, =m75r6=, =m75r14=, =m80r6= and =m80r14=: the size, then the range =rho=.
 Both presets scale lengths by =PairKind::length_scale=, so the steps, the neighbour cutoffs and the starting sphere match the Morse pair minimum at 1.
 =run= prints the same line as =ase_panel=.
 =eval= prints the energy, coordinates and gradient of the seed's start and exits.
