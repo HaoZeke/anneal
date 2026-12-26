@@ -78,7 +78,7 @@ def cargo(root: Path, args: list[str], capture: bool) -> subprocess.CompletedPro
 
 
 def pin_msrv(root: Path, reference: Path | None) -> int:
-    """Keep transitive crates on versions the reference lock already built."""
+    """Keep transitive crates on versions the reference lock built."""
     if reference is None or not reference.is_file():
         return 0
     pins = lock_versions(reference)
