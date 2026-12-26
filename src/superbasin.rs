@@ -511,16 +511,13 @@ impl JumpChain {
             }
         };
         push(&mut frontier, &inside, local);
-        while chosen.len() < max_states && !frontier.is_empty() {
-            let next = *frontier
+        while chosen.len() < max_states {
+            let Some(&next) = frontier
                 .iter()
-                .max_by(|a, b| {
-                    self.time[**a]
-                        .partial_cmp(&self.time[**b])
-                        .expect("residences are finite")
-                        .then(b.cmp(a))
-                })
-                .expect("frontier is non-empty");
+                .max_by(|a, b| self.time[**a].total_cmp(&self.time[**b]).then(b.cmp(a)))
+            else {
+                break;
+            };
             frontier.remove(&next);
             inside.insert(next);
             chosen.push(next);
@@ -586,10 +583,11 @@ impl JumpChain {
             stack.push(root);
             on[root] = true;
             work.push((root, 0));
-            while !work.is_empty() {
-                let (v, pos) = *work.last().expect("work is non-empty");
+            while let Some(&(v, pos)) = work.last() {
                 if pos < succ[v].len() {
-                    work.last_mut().expect("work is non-empty").1 += 1;
+                    if let Some(top) = work.last_mut() {
+                        top.1 += 1;
+                    }
                     let w = succ[v][pos];
                     if idx[w] == usize::MAX {
                         idx[w] = counter;
@@ -858,11 +856,10 @@ impl Canonical {
         let mut alive: BTreeSet<usize> = (0..n).collect();
         alive.remove(&source);
 
-        while !alive.is_empty() {
-            let x = *alive
-                .iter()
-                .min_by_key(|i| preds[**i].len().saturating_mul(tq[**i].len()))
-                .expect("alive is non-empty");
+        while let Some(&x) = alive
+            .iter()
+            .min_by_key(|i| preds[**i].len().saturating_mul(tq[**i].len()))
+        {
             alive.remove(&x);
             tq[x].remove(&x);
             preds[x].remove(&x);
@@ -1260,7 +1257,7 @@ fn quasi_equilibrium(
     let start = pi
         .iter()
         .enumerate()
-        .max_by(|a, b| a.1.partial_cmp(b.1).expect("occupancies are finite"))
+        .max_by(|a, b| a.1.total_cmp(b.1))
         .map(|(i, _)| i)?;
     let mut p = vec![0.0; n];
     p[start] = 1.0;
@@ -1321,7 +1318,7 @@ fn threshold_ladder(chain: &JumpChain, params: &LumpParams, min_mass: f64) -> Ve
     if probs.is_empty() {
         return Vec::new();
     }
-    probs.sort_by(|a, b| a.partial_cmp(b).expect("probabilities are finite"));
+    probs.sort_by(f64::total_cmp);
     let k = params.threshold_ladder.max(1);
     let mut out: Vec<f64> = Vec::with_capacity(k);
     for q in 0..k {
@@ -1809,11 +1806,11 @@ impl SuperbasinEscape {
             None => true,
         };
         if stale {
-            self.cache = Some((obs, Hierarchy::build(&self.counts, &self.params)));
+            let built = Hierarchy::build(&self.counts, &self.params);
+            return self.cache.insert((obs, built)).1.clone();
         }
         self.cache
-            .as_ref()
-            .expect("the cache was just filled")
+            .get_or_insert_with(|| (obs, Hierarchy::build(&self.counts, &self.params)))
             .1
             .clone()
     }
@@ -1848,7 +1845,7 @@ impl SuperbasinEscape {
             let worst = self
                 .store
                 .iter()
-                .max_by(|a, b| a.1.0.partial_cmp(&b.1.0).expect("energies are finite"))
+                .max_by(|a, b| a.1.0.total_cmp(&b.1.0))
                 .map(|(k, v)| (*k, v.0));
             match worst {
                 Some((k, e)) if e > energy => {
@@ -2431,11 +2428,8 @@ fn revisit_profile(
     if best.is_empty() {
         return (f64::NAN, f64::NAN);
     }
-    best.sort_by(|a, b| a.partial_cmp(b).expect("ratios are finite"));
-    (
-        best[best.len() / 2],
-        *best.last().expect("best is non-empty"),
-    )
+    best.sort_by(f64::total_cmp);
+    (best[best.len() / 2], best[best.len() - 1])
 }
 
 /// Depth of the hierarchy and the share of states that joined a lump.
@@ -2490,7 +2484,7 @@ impl SuperbasinEscape {
         // Archived basins ordered by energy, so an orbit is a contiguous run.
         let mut by_energy: Vec<(usize, f64)> =
             self.store.iter().map(|(b, (e, _))| (*b, *e)).collect();
-        by_energy.sort_by(|a, b| a.1.partial_cmp(&b.1).expect("energies are finite"));
+        by_energy.sort_by(|a, b| a.1.total_cmp(&b.1));
 
         let mut parent: BTreeMap<usize, usize> = by_energy.iter().map(|(b, _)| (*b, *b)).collect();
         let mut comparisons = 0usize;
@@ -2565,11 +2559,7 @@ impl SuperbasinEscape {
 
         let pick = |c: &JumpChain| -> Vec<usize> {
             let mut idx: Vec<usize> = (0..c.len()).collect();
-            idx.sort_by(|a, b| {
-                c.residence(*b)
-                    .partial_cmp(&c.residence(*a))
-                    .expect("residences are finite")
-            });
+            idx.sort_by(|a, b| c.residence(*b).total_cmp(&c.residence(*a)));
             idx.truncate(sources);
             idx
         };
@@ -2671,12 +2661,7 @@ pub fn profile(
 ) -> Profile {
     let chain = JumpChain::from_counts(counts);
     let mut idx: Vec<usize> = (0..chain.len()).collect();
-    idx.sort_by(|a, b| {
-        chain
-            .residence(*b)
-            .partial_cmp(&chain.residence(*a))
-            .expect("residences are finite")
-    });
+    idx.sort_by(|a, b| chain.residence(*b).total_cmp(&chain.residence(*a)));
     idx.truncate(sources);
     let (median, max) = revisit_profile(
         &chain,

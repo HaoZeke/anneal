@@ -127,7 +127,7 @@ where
                     let geometry = coordinator
                         .state
                         .lock()
-                        .expect("portfolio exchange lock")
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .coverage
                         .repulsion_snapshot(replica);
                     Peer {
@@ -173,21 +173,24 @@ where
             })
             .collect::<Vec<_>>()
     });
-    let best = replicas
+    let (best_pos, best_val) = replicas
         .iter()
         .min_by(|a, b| a.best_val.total_cmp(&b.best_val))
-        .expect("at least one funded replica");
+        .map_or_else(
+            || (Array1::zeros(0), f64::INFINITY),
+            |best| (best.best_pos.clone(), best.best_val),
+        );
     let coverage = Arc::try_unwrap(coordinator)
         .unwrap_or_else(|_| panic!("replica handles must release the coordinator"))
         .state
         .into_inner()
-        .expect("portfolio exchange lock")
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .coverage
         .finish()
         .0;
     PortfolioEnsembleResult {
-        best_pos: best.best_pos.clone(),
-        best_val: best.best_val,
+        best_pos,
+        best_val,
         n_evals: replicas.iter().map(|r| r.n_evals).sum(),
         n_grads: replicas.iter().map(|r| r.n_grads).sum(),
         replicas,
@@ -258,7 +261,10 @@ impl Peer {
         // Unfunded prepared points are not observations and cannot survive
         // into a different arm's line searches or derivative stencils.
         let stats = {
-            let mut local = self.local.lock().expect("local peer geometry lock");
+            let mut local = self
+                .local
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             local.prepared.clear();
             local.geometry.take_stats()
         };
@@ -266,7 +272,7 @@ impl Peer {
             .coordinator
             .state
             .lock()
-            .expect("portfolio exchange lock");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.coverage.record_repulsion(stats);
         state.coverage.sample(self.replica, position, value);
         let epoch = state.epoch;
@@ -277,11 +283,11 @@ impl Peer {
                 .coordinator
                 .changed
                 .wait(state)
-                .expect("portfolio exchange lock");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         self.local
             .lock()
-            .expect("local peer geometry lock")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .geometry = state.coverage.repulsion_snapshot(self.replica);
     }
 
@@ -292,7 +298,10 @@ impl Peer {
         axis: Option<usize>,
     ) -> bool {
         let original = proposal.clone();
-        let mut local = self.local.lock().expect("local peer geometry lock");
+        let mut local = self
+            .local
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let LocalPeer {
             rng,
             geometry,
@@ -309,7 +318,10 @@ impl Peer {
 
     pub(super) fn evaluated(&self, position: ArrayView1<f64>, value: f64) {
         let paid_proposal = {
-            let mut local = self.local.lock().expect("local peer geometry lock");
+            let mut local = self
+                .local
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let prepared = &mut local.prepared;
             prepared
                 .iter()
@@ -320,7 +332,7 @@ impl Peer {
             self.coordinator
                 .state
                 .lock()
-                .expect("portfolio exchange lock")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .coverage
                 .sample(self.replica, position.view(), value);
         }

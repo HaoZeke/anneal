@@ -185,9 +185,13 @@ impl RaftNode {
     /// Committed decrees not yet handed to the state machine. Each
     /// decree is delivered exactly once, in log order.
     pub fn take_committed(&mut self) -> Vec<Decree> {
-        let start = usize::try_from(self.delivered).expect("log fits memory");
-        let end = usize::try_from(self.commit_index).expect("log fits memory");
-        let slice = self.log[start..end].to_vec();
+        let start = usize::try_from(self.delivered)
+            .unwrap_or(self.log.len())
+            .min(self.log.len());
+        let end = usize::try_from(self.commit_index)
+            .unwrap_or(self.log.len())
+            .min(self.log.len());
+        let slice = self.log.get(start..end).unwrap_or(&[]).to_vec();
         self.delivered = self.commit_index;
         slice
     }
@@ -242,10 +246,16 @@ impl RaftNode {
         let prev_log_term = if prev_log_index == 0 {
             0
         } else {
-            self.log[usize::try_from(prev_log_index - 1).expect("log fits memory")].term
+            usize::try_from(prev_log_index - 1)
+                .ok()
+                .and_then(|idx| self.log.get(idx))
+                .map_or(0, |entry| entry.term)
         };
-        let entries =
-            self.log[usize::try_from(prev_log_index).expect("log fits memory")..].to_vec();
+        let entries = usize::try_from(prev_log_index)
+            .ok()
+            .and_then(|idx| self.log.get(idx..))
+            .unwrap_or(&[])
+            .to_vec();
         RaftMessage::AppendEntries {
             term: self.term,
             prev_log_index,
@@ -266,7 +276,13 @@ impl RaftNode {
                 .iter()
                 .filter(|peer| self.match_index.get(peer).copied().unwrap_or(0) >= index)
                 .count();
-            let entry_term = self.log[usize::try_from(index - 1).expect("log fits memory")].term;
+            let Some(entry_term) = usize::try_from(index - 1)
+                .ok()
+                .and_then(|idx| self.log.get(idx))
+                .map(|entry| entry.term)
+            else {
+                continue;
+            };
             if replicated >= self.quorum() && entry_term == self.term {
                 candidate = index;
             }
@@ -404,9 +420,9 @@ impl RaftNode {
                 self.leader_hint = Some(from);
                 self.election_deadline = now + self.election_timeout;
                 let prev_ok = prev_log_index == 0
-                    || self
-                        .log
-                        .get(usize::try_from(prev_log_index - 1).expect("log fits memory"))
+                    || usize::try_from(prev_log_index - 1)
+                        .ok()
+                        .and_then(|idx| self.log.get(idx))
                         .is_some_and(|entry| entry.term == prev_log_term);
                 if !prev_ok {
                     return vec![(
@@ -421,7 +437,7 @@ impl RaftNode {
                     )];
                 }
                 // Truncate any conflicting suffix, then append.
-                let base = usize::try_from(prev_log_index).expect("log fits memory");
+                let base = usize::try_from(prev_log_index).unwrap_or(self.log.len());
                 for (offset, entry) in entries.iter().enumerate() {
                     let position = base + offset;
                     if self
@@ -789,8 +805,7 @@ pub mod wire {
         } else {
             count / 2
         };
-        let rotation = usize::try_from(decree_index % count as u64)
-            .expect("decree rotation is bounded by membership");
+        let rotation = usize::try_from(decree_index % count as u64).unwrap_or(0);
 
         (0..count)
             .map(|slot| {
@@ -843,7 +858,7 @@ pub mod wire {
             }
         }
         let mut bytes = Vec::new();
-        serialize::write_message(&mut bytes, &message).expect("in-memory write cannot fail");
+        let _ = serialize::write_message(&mut bytes, &message);
         bytes
     }
 
@@ -926,7 +941,7 @@ pub mod wire {
             }
         }
         let mut bytes = Vec::new();
-        serialize::write_message(&mut bytes, &builder).expect("in-memory write cannot fail");
+        let _ = serialize::write_message(&mut bytes, &builder);
         bytes
     }
 

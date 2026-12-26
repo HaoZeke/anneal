@@ -624,7 +624,10 @@ impl CallbackErrors {
                 .scored
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if previous == 0 {
-                *self.first_scored.lock().expect("callback error lock") = Some(err.to_string());
+                *self
+                    .first_scored
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(err.to_string());
             }
         } else {
             self.abort(err);
@@ -632,7 +635,10 @@ impl CallbackErrors {
     }
 
     fn abort(&self, err: PyErr) {
-        let mut fatal = self.fatal.lock().expect("callback error lock");
+        let mut fatal = self
+            .fatal
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if fatal.is_none() {
             *fatal = Some(err);
         }
@@ -663,7 +669,12 @@ impl CallbackErrors {
     /// Re-raises the exception that ended the run, and warns once when
     /// ordinary exceptions were scored as the worst value.
     fn finish(&self, py: Python<'_>) -> PyResult<()> {
-        if let Some(err) = self.fatal.lock().expect("callback error lock").take() {
+        if let Some(err) = self
+            .fatal
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             return Err(err);
         }
         let scored = self.scored.load(std::sync::atomic::Ordering::Relaxed);
@@ -671,7 +682,7 @@ impl CallbackErrors {
             let first = self
                 .first_scored
                 .lock()
-                .expect("callback error lock")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone()
                 .unwrap_or_default();
             let message = std::ffi::CString::new(format!(
@@ -756,8 +767,12 @@ impl Objective<f64> for CallableObjective {
                     .outer_iter()
                     .map(|row| row.iter().copied().collect())
                     .collect();
-                let py_arr =
-                    PyArray2::from_vec2(py, &rows).expect("anneal: build walker batch array");
+                let Ok(py_arr) = PyArray2::from_vec2(py, &rows) else {
+                    self.errors.abort(pyo3::exceptions::PyValueError::new_err(
+                        "anneal: build walker batch array",
+                    ));
+                    return Array1::from(vec![f64::INFINITY; n]);
+                };
                 match batch_fn.call1(py, (py_arr,)) {
                     Ok(r) => {
                         return match as_float_vector(py, &r) {
@@ -1378,11 +1393,23 @@ fn qmc_gsa_global_search_objective(
 ) -> PyResult<Py<PyDict>> {
     validate_qmc_gsa_global_search_args(max_evals, n_chains, t_init, q_v, q_a)?;
     let bounds = <PyObjective as Objective<f64>>::bounds(&objective);
-    let start = read_x0(
-        x0,
-        bounds.low.as_slice().expect("contiguous bounds"),
-        bounds.high.as_slice().expect("contiguous bounds"),
-    )?;
+    let low_buf;
+    let low = match bounds.low.as_slice() {
+        Some(slice) => slice,
+        None => {
+            low_buf = bounds.low.to_vec();
+            &low_buf
+        }
+    };
+    let high_buf;
+    let high = match bounds.high.as_slice() {
+        Some(slice) => slice,
+        None => {
+            high_buf = bounds.high.to_vec();
+            &high_buf
+        }
+    };
+    let start = read_x0(x0, low, high)?;
 
     let result = crate::qmc_gsa_global_search_from(
         &*objective,
@@ -3088,11 +3115,23 @@ fn global_optimize_objective(
         }
     };
     let bounds = <PyObjective as Objective<f64>>::bounds(&objective);
-    let start = read_x0(
-        x0,
-        bounds.low.as_slice().expect("contiguous bounds"),
-        bounds.high.as_slice().expect("contiguous bounds"),
-    )?;
+    let low_buf;
+    let low = match bounds.low.as_slice() {
+        Some(slice) => slice,
+        None => {
+            low_buf = bounds.low.to_vec();
+            &low_buf
+        }
+    };
+    let high_buf;
+    let high = match bounds.high.as_slice() {
+        Some(slice) => slice,
+        None => {
+            high_buf = bounds.high.to_vec();
+            &high_buf
+        }
+    };
+    let start = read_x0(x0, low, high)?;
     let x0_view = start.as_ref().map(|x| x.view());
     let result = if use_gradient {
         crate::portfolio_optimize_from(
@@ -4845,7 +4884,11 @@ fn cluster_search(
         .map_err(search_panic_error)?
         .map_err(search_failure)?
     } else {
-        let grad_fn = grad_fn.expect("checked grad_fn is Some");
+        let Some(grad_fn) = grad_fn else {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "grad_fn is required when no native potential is selected",
+            ));
+        };
         let gradient_scale = if budget >= 4 {
             let probe_owned = if rigid_chart || molecular {
                 Some(match start.as_ref() {

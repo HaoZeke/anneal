@@ -310,7 +310,10 @@ pub fn validated_relax(
     if charge_callbacks(led, callbacks) {
         let (fresh_energy, mut g) = objective(xr.view());
         boundary_energy = fresh_energy;
-        let mut gnorm = euclidean_gradient_norm(g.as_slice().expect("gradient is contiguous"));
+        let mut gnorm = match g.as_slice() {
+            Some(slice) => euclidean_gradient_norm(slice),
+            None => euclidean_gradient_norm(&g.to_vec()),
+        };
         let mut chunks = 0;
         while (certificate..polish_below).contains(&gnorm) && chunks < 10 && led.remaining() > 0 {
             opt.forget();
@@ -324,7 +327,10 @@ pub fn validated_relax(
             }
             let (fe, ge) = objective(xr.view());
             boundary_energy = fe;
-            gnorm = euclidean_gradient_norm(ge.as_slice().expect("gradient is contiguous"));
+            gnorm = match ge.as_slice() {
+                Some(slice) => euclidean_gradient_norm(slice),
+                None => euclidean_gradient_norm(&ge.to_vec()),
+            };
             g = ge;
             chunks += 1;
             let mut descents = 0;
@@ -337,7 +343,10 @@ pub fn validated_relax(
                 }
                 let (fe, ge) = objective(xr.view());
                 boundary_energy = fe;
-                gnorm = euclidean_gradient_norm(ge.as_slice().expect("gradient is contiguous"));
+                gnorm = match ge.as_slice() {
+                    Some(slice) => euclidean_gradient_norm(slice),
+                    None => euclidean_gradient_norm(&ge.to_vec()),
+                };
                 g = ge;
                 descents += 1;
             }
@@ -589,7 +598,9 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
                     let callbacks = problem.callbacks_per_objective.max(1);
                     let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, iters: usize| {
                         let before = led.spent();
-                        let mut objective = objective.lock().expect("replica objective");
+                        let mut objective = objective
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         let out = validated_relax(
                             &mut **objective,
                             &mut opt,
@@ -608,7 +619,14 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
                             return None;
                         }
                         charged_total.fetch_add(callbacks, Ordering::SeqCst);
-                        Some((objective.lock().expect("replica objective"))(x).1)
+                        Some(
+                            (objective
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner))(
+                                x
+                            )
+                            .1,
+                        )
                     };
                     let mut hook = history.map(|history| {
                         SharedMinimumHistory::new(
@@ -699,7 +717,9 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
                                 best_at_gossip = snapshot.best_energy();
                             }
                             next_gossip = snapshot.charged() + gossip_interval;
-                            *mailboxes[replica].lock().expect("gossip mailbox") =
+                            *mailboxes[replica]
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) =
                                 Some(match gossip.top {
                                     Some(count) => bias.deepest_wells(count),
                                     None => bias.wells(),
@@ -718,7 +738,10 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
                                     (replica + 1 + k) % replicas
                                 }
                             };
-                            let wells = mailboxes[peer].lock().expect("gossip mailbox").clone();
+                            let wells = mailboxes[peer]
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .clone();
                             if let Some(wells) = wells {
                                 updates.push(BiasUpdate::MergeWells {
                                     wells,
@@ -740,7 +763,9 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
                                 &mut seen_visits,
                             );
                             published += mine.iter().map(|(_, count)| *count).sum::<u64>();
-                            let mut exchange = exchange.lock().expect("shared deposit exchange");
+                            let mut exchange = exchange
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
                             exchange.publish(replica, mine);
                             let deposits = exchange.drain(replica);
                             drop(exchange);
@@ -771,7 +796,7 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
                         ens.checkpoint_interval,
                         &mut checkpoint,
                     )
-                    .expect("finite start");
+                    .map_err(|err| format!("{err:?}"))?;
                     if first_target_calls.is_none()
                         && target.is_some_and(|t| crate::energy_hits(outcome.best, t, 0.0))
                     {
@@ -813,7 +838,9 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
     let histories = histories
         .iter()
         .map(|history| {
-            let history = history.lock().expect("minimum history");
+            let history = history
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             (
                 history.minimum_count(),
                 history.accepted_count(),
