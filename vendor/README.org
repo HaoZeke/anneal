@@ -42,9 +42,13 @@ write-half closure, buffered full-duplex delivery and disconnect handoff.
 
 =pair0_sock_fini= releases the readiness descriptors of the socket.
 The published source opens one pipe for =NNG_OPT_RECVFD= and one for
-=NNG_OPT_SENDFD= and never closes them.
+=NNG_OPT_SENDFD=.
+It never closes them.
 A pair socket that handed out both kept four descriptors until the
 process ended.
 The other protocols already release theirs.
-Anneal's own streams ask for neither option, so a build against the
-published source does not depend on this repair.
+Anneal's own streams ask for neither option.
+Their descriptor counts stay flat against the published source as well.
+The public =nng_rpc::recv_fd= still asks for =NNG_OPT_RECVFD=.
+Against the published source, each Pair0 socket passed to it leaks that
+pipe.

@@ -328,8 +328,7 @@ impl StreamPumps {
 
     /// Close every stream and wait for its pump.
     ///
-    /// Peers that do not acknowledge the close hold this up for at most
-    /// [`CLOSE_GRACE`] together.
+    /// Silent peers hold this up for at most [`CLOSE_GRACE`] together.
     pub(crate) fn close(&self) {
         let pumps = self.0.take();
         let deadline = Instant::now() + CLOSE_GRACE;
@@ -624,8 +623,8 @@ fn frame_sent(shared: &StreamShared, kind: SentFrame) {
 
 /// One nng operation at a time that wakes the pump when it completes.
 ///
-/// nng opens a pipe for each readiness descriptor that it hands out, and
-/// the published pair0 never closes them.
+/// nng opens a pipe for each readiness descriptor that it hands out.
+/// The published pair0 never closes these pipes.
 /// Completions reach the pump through its own wake pair instead.
 struct PumpOperation<T> {
     aio: Aio,
@@ -703,8 +702,8 @@ fn pump_pair(
     let mut wake_bytes = [0; 256];
     session.socket.recv_async(&receive.aio).map_err(nng_io)?;
     loop {
-        // Drain the wake bytes before looking at the outcomes, so a completion
-        // after this point leaves one for the poll below.
+        // Drain the wake bytes before looking at the outcomes.
+        // A completion after this point then leaves one for the poll below.
         for _ in 0..PUMP_BATCH {
             match notified.read(&mut wake_bytes) {
                 Ok(0) => return Err(io::ErrorKind::BrokenPipe.into()),
@@ -716,8 +715,8 @@ fn pump_pair(
         }
 
         // Pipe removal terminates this stream instead of replaying on reconnect.
-        // nng can still be handing over the last frame of the removed pipe, so the
-        // stream ends only when a settled receive holds no frame.
+        // nng can still be handing over the last frame of the removed pipe.
+        // The stream therefore ends only when a settled receive holds no frame.
         let disconnected = shared.lifecycle.disconnected.load(Ordering::Acquire);
         for _ in 0..PUMP_BATCH {
             if disconnected {
@@ -747,8 +746,8 @@ fn pump_pair(
             sending = false;
         }
         if !sending && let Some(Outgoing { message, kind }) = next_frame(shared, &mut prefer_data) {
-            // The peer can acknowledge a frame before nng completes its send, so the
-            // frame counts as sent from the moment nng gets it.
+            // The peer can acknowledge a frame before nng completes its send.
+            // The frame therefore counts as sent from the moment nng gets it.
             frame_sent(shared, kind);
             session
                 .socket

@@ -2,8 +2,8 @@
 
 //! Sockets and threads that remain after a catalog endpoint is dropped.
 //!
-//! The descriptor count covers a whole process, so each test measures in a
-//! child process that runs nothing else.
+//! The descriptor count covers a whole process.
+//! Each test therefore measures in a child process that runs nothing else.
 
 use std::process::{Command, Stdio};
 use std::sync::Arc;
