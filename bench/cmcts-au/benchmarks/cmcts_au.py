@@ -9,10 +9,15 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "scripts" / "cmcts_au"))
 sys.path.insert(0, str(ROOT / "bench"))
 from h2h import smoke  # noqa: E402
-from run_campaign import PAPER_BUDGETS  # noqa: E402
+
+# The caps copy scripts/cmcts_au/run_campaign.py PAPER_BUDGETS.
+PAPER_BUDGETS = {
+    "au35": 30637500,
+    "au38": 30225000,
+    "au55": 30237500,
+}
 
 ENTER = ROOT / "scripts" / "cmcts_au" / "enter.sh"
 

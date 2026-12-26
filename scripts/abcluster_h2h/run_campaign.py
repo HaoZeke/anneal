@@ -47,6 +47,7 @@ for _candidate in (Path(__file__).resolve().parent, Path(__file__).resolve().par
     if (_candidate / "target_tol.py").is_file() and str(_candidate) not in sys.path:
         sys.path.insert(0, str(_candidate))
         break
+from machine_provenance import host_label  # noqa: E402
 from target_tol import DEFAULT_HIT_TOL, energy_hits  # noqa: E402
 
 PAPER_BUDGETS = {
@@ -415,7 +416,7 @@ def abc_row(
         ),
         "code_revision": revision,
         "anneal_head": head,
-        "host": os.uname().nodename,
+        "host": host_label(os.uname().nodename),
         "cpu": cpu,
     }
 
@@ -471,7 +472,7 @@ def anneal_row(
         "setting": f"Config::{PRESETS[arm]}",
         "code_revision": head,
         "anneal_head": head,
-        "host": os.uname().nodename,
+        "host": host_label(os.uname().nodename),
         "cpu": cpu,
     }
 
@@ -536,7 +537,7 @@ def parity(args, pins: dict[str, str], head: str) -> None:
                 "tolerance": f"{PARITY_TOL:.0e}",
                 "parameters": parameters,
                 "code_revision": f"{abc_revision(pins)} + {head}",
-                "host": os.uname().nodename,
+                "host": host_label(os.uname().nodename),
             }])
             note(args.runs / "progress.txt", f"parity {system} {seed} abs {diff:.3e} rel {rel:.3e}")
 
@@ -619,7 +620,7 @@ def counter_check(args, pins: dict[str, str], head: str) -> None:
             "gdb_quenches": str(gdb_quenches),
             "match": "1" if match else "",
             "code_revision": f"{abc_revision(pins)} + {head}",
-            "host": os.uname().nodename,
+            "host": host_label(os.uname().nodename),
         }])
         note(args.runs / "progress.txt", f"counter {system} {seed} shim {shim_row['calls']} gdb {gdb_calls}")
 
@@ -671,7 +672,7 @@ def pilot(args, pins: dict[str, str], head: str) -> None:
                 "best": best_of(shim_row),
                 "stop": shim_row["stop"],
                 "code_revision": revision,
-                "host": os.uname().nodename,
+                "host": host_label(os.uname().nodename),
             }
         finally:
             cores.put(core)
@@ -824,7 +825,7 @@ def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[1] == "--self-test":
         self_test()
         return 0
-    if os.uname().nodename != "bench":
+    if host_label(os.uname().nodename) != "bench":
         print("uts hostname is not bench", file=sys.stderr)
         return 2
     parser = argparse.ArgumentParser()

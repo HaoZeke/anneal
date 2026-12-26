@@ -623,18 +623,21 @@ rule growpal_h2h_v2:
         """
 
 
-# anneal (Config::recommended and Config::for_cluster) against ABCluster 3.4
-# on LJ38, LJ55, LJ75, LJ98, LJ104 and Gupta Au55, seeds 2000 to 2011, at the
-# paper call budgets. Rows are appended, never rewritten. Not part of
-# `rule all`:
+# anneal runs recommended and for_cluster against ABCluster 3.4.
+# Systems are LJ38, LJ55, LJ75, LJ98, LJ104 and Gupta Au55.
+# Seeds run from 2000 to 2011 at the paper call budgets.
+# Rows are appended, never rewritten.
+# Declared tables live under /work.
+# A rerun leaves the committed copies in bench/abcluster-h2h.
+# Not part of `rule all`:
 #   snakemake -s workflow/Snakefile abcluster_h2h
 rule abcluster_h2h:
     output:
-        "bench/abcluster-h2h/seeds.csv",
-        "bench/abcluster-h2h/parity.csv",
-        "bench/abcluster-h2h/counter.csv",
-        "bench/abcluster-h2h/pilot.csv",
-        "bench/abcluster-h2h/summary.csv",
+        "/work/abcluster-h2h/seeds.csv",
+        "/work/abcluster-h2h/parity.csv",
+        "/work/abcluster-h2h/counter.csv",
+        "/work/abcluster-h2h/pilot.csv",
+        "/work/abcluster-h2h/summary.csv",
     shell:
         """
         set -euo pipefail
@@ -1158,12 +1161,14 @@ rule gmin_panel:
         """
 
 # Sutton–Chen Au35, Au38 and Au55 against public PyPhysTree c-MCTS.
+# Declared tables live under /work.
+# The committed bench/cmcts-au copies stay the registry rows.
 # Not part of `rule all`.
 #   snakemake -s workflow/Snakefile cmcts_au
 rule cmcts_au:
     output:
-        "bench/cmcts-au/seeds.csv",
-        "bench/cmcts-au/summary.csv",
+        "/work/cmcts-au/seeds.csv",
+        "/work/cmcts-au/summary.csv",
     shell:
         """
         set -euo pipefail

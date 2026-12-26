@@ -38,6 +38,7 @@ for _candidate in (Path(__file__).resolve().parent, Path(__file__).resolve().par
     if (_candidate / "target_tol.py").is_file() and str(_candidate) not in sys.path:
         sys.path.insert(0, str(_candidate))
         break
+from machine_provenance import host_label  # noqa: E402
 from target_tol import DEFAULT_HIT_TOL, energy_hits  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -283,7 +284,7 @@ def run_cmcts(binary: Path, system: str, seed: int) -> dict[str, str]:
     objective = Objective(potential, reference, budget)
     logger = logging.getLogger("cmcts")
     logger.addHandler(logging.NullHandler())
-    log_path = ROOT / "bench" / "cmcts-au" / "logs" / f"{system}-{seed}-cmcts.log"
+    log_path = Path("/work/cmcts-au/logs") / f"{system}-{seed}-cmcts.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     started = time.perf_counter()
     try:
@@ -394,7 +395,7 @@ def campaign(
     enabled_arms: set[str],
 ) -> None:
     head = anneal_revision()
-    host = os.uname().nodename
+    host = host_label(os.uname().nodename)
     jobs = []
     if only is None:
         for system in SYSTEMS:
@@ -423,8 +424,8 @@ def campaign(
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True, type=Path)
-    parser.add_argument("--seeds-out", type=Path, default=ROOT / "bench" / "cmcts-au" / "seeds.csv")
-    parser.add_argument("--summary", type=Path, default=ROOT / "bench" / "cmcts-au" / "summary.csv")
+    parser.add_argument("--seeds-out", type=Path, default=Path("/work/cmcts-au/seeds.csv"))
+    parser.add_argument("--summary", type=Path, default=Path("/work/cmcts-au/summary.csv"))
     parser.add_argument("--only", nargs=3, metavar=("SYSTEM", "SEED", "ARM"))
     parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS))
     args = parser.parse_args()

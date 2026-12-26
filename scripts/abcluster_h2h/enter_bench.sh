@@ -3,8 +3,8 @@
 # All three arms, one UTS namespace, hostname bench, working directory under
 # /work. The campaign and every timed child are pinned to core 0.
 #
-# With no arguments this runs the campaign against bench/abcluster-h2h and
-# then rewrites the summary and the README table from the committed rows.
+# With no arguments the campaign runs against /work/abcluster-h2h.
+# The summary and the README table are then rewritten from those rows.
 # Extra arguments go to run_campaign.py after the defaults, so --out and
 # --runs can point a single timed seed (the asv benchmark) at scratch, and
 # --pilot runs the ABCluster population pilot on the spare cores.
@@ -13,13 +13,15 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 WORK=/work/abcluster-h2h
-OUT=$ROOT/bench/abcluster-h2h
+OUT=/work/abcluster-h2h
+PINS=$ROOT/bench/abcluster-h2h/abcluster-source.txt
 
 bash "$HERE/build_anneal.sh"
 bash "$HERE/fetch_abcluster.sh"
 
-mkdir -p "$WORK/home" "$WORK/tmp" "$WORK/runs" "$OUT"
+mkdir -p "$WORK/home" "$WORK/tmp" "$WORK/runs" "$WORK/bin" "$OUT"
 cp -a "$HERE/run_campaign.py" "$WORK/bin/run_campaign.py"
+python3 "$ROOT/scripts/stage_python.py" "$WORK/bin/" --from "$HERE" --from "$ROOT/scripts"
 user=$(id -un)
 
 cat > "$WORK/bin/inside.sh" << EOF
@@ -42,7 +44,7 @@ exec taskset -c 0 /usr/bin/python3 -u $WORK/bin/run_campaign.py \\
   --anneal $WORK/bin/h2h_abcluster \\
   --atom $WORK/abcluster-Release/atom \\
   --shim $WORK/bin/abc_shim.so \\
-  --pins $OUT/abcluster-source.txt \\
+  --pins $PINS \\
   --head-file $WORK/anneal-head \\
   --runs $WORK/runs \\
   --out $OUT \\
@@ -57,6 +59,9 @@ status=0
 sudo -n unshare --uts sh -c \
   'hostname bench; exec sudo -u "$0" '"$WORK"'/bin/inside.sh "$@"' "$user" "$@" || status=$?
 if [[ $status -eq 0 && $# -eq 0 ]]; then
+  if [[ ! -f "$OUT/README.md" ]]; then
+    cp -a "$ROOT/bench/abcluster-h2h/README.md" "$OUT/README.md"
+  fi
   python3 "$HERE/summarize.py"
 fi
 exit $status
