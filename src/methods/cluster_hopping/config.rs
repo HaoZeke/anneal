@@ -162,6 +162,7 @@ pub enum SoapProposalMode {
 }
 
 /// Deterministic continuous-symmetry proposal inserted into basin hopping.
+/// Continuous-symmetry proposal applied on selected quenches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(
     tag = "group",
