@@ -32,7 +32,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use std::time::Instant;
 
-const HIT_TOL: f64 = 0.001;
+const HIT_TOL: f64 = anneal_core::DEFAULT_HIT_TOL;
 
 fn main() {
     anneal_core::install_rgpot_kernels!();
@@ -161,12 +161,11 @@ fn cmd_run(args: &[String]) -> i32 {
     let cfg = config(&spec, preset);
     let start = start_of(&cfg, spec.n, seed);
     let (outcome, wall, pot_s) = search(&cfg, &spec, &start, seed, budget);
-    let level = spec.reference + HIT_TOL;
-    let hit = outcome.best <= level;
+    let hit = anneal_core::energy_hits(outcome.best, spec.reference, HIT_TOL);
     let at_hit = outcome
         .improvements
         .iter()
-        .find(|(_, _, _, energy)| *energy <= level)
+        .find(|(_, _, _, energy)| anneal_core::energy_hits(*energy, spec.reference, HIT_TOL))
         .map(|(_, spent, _, _)| *spent);
     let evals = evals_to_hit(hit, at_hit.or(hit.then_some(outcome.charged)), budget);
     let outside = (wall - pot_s).max(0.0);

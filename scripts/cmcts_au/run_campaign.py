@@ -33,6 +33,12 @@ import sys
 import time
 from pathlib import Path
 
+for _candidate in (Path(__file__).resolve().parent, Path(__file__).resolve().parents[1]):
+    if (_candidate / "target_tol.py").is_file() and str(_candidate) not in sys.path:
+        sys.path.insert(0, str(_candidate))
+        break
+from target_tol import DEFAULT_HIT_TOL, energy_hits  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 VENDOR = ROOT / "vendor" / "pyphystree"
 SEEDS = list(range(2000, 2012))
@@ -48,7 +54,7 @@ PAPER_BUDGETS = {
     "au38": 30225000,
     "au55": 30237500,
 }
-HIT_TOL = 1e-3
+HIT_TOL = DEFAULT_HIT_TOL
 MAX_ITER = 1000
 BOX_ANGSTROM = 20.0
 AU_LATTICE_A = 4.08
@@ -235,7 +241,7 @@ class Objective:
         self.calls += used
         if math.isfinite(energy) and energy < self.best:
             self.best = energy
-        if self.hit_calls is None and math.isfinite(energy) and abs(energy - self.reference) <= HIT_TOL:
+        if self.hit_calls is None and energy_hits(energy, self.reference, HIT_TOL):
             self.hit_calls = self.calls
             raise Found()
         if self.calls >= self.budget:

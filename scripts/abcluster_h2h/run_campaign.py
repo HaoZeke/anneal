@@ -13,7 +13,7 @@ stops the run at the first quench at or below the Cambridge energy plus
 counted in energy-and-gradient calls, the ``PAPER_BUDGETS`` of the Lennard-Jones
 paper map: 400000 at 38 atoms, 1000000 at 55, 4000000 at 75, 98 and 104.
 
-A hit is a quenched energy within 0.001 of the Cambridge minimum. A miss is
+A hit is a quenched energy at or below the Cambridge minimum plus 0.001. A miss is
 stored at the full budget for the calls to first hit. Twelve seeds, 2000 to
 2011, the same list on every arm, one process pinned to core 0. Systems run in the
 listed order; inside a system the (seed, arm) pairs are shuffled. ABCluster's
@@ -43,6 +43,12 @@ import sys
 import time
 from pathlib import Path
 
+for _candidate in (Path(__file__).resolve().parent, Path(__file__).resolve().parents[1]):
+    if (_candidate / "target_tol.py").is_file() and str(_candidate) not in sys.path:
+        sys.path.insert(0, str(_candidate))
+        break
+from target_tol import DEFAULT_HIT_TOL, energy_hits  # noqa: E402
+
 PAPER_BUDGETS = {
     "lj38": 400_000,
     "lj55": 1_000_000,
@@ -68,7 +74,7 @@ PARITY_SEEDS = (2000, 2001, 2002)
 ARMS = ("abcluster", "anneal-recommended", "anneal-cluster")
 PRESETS = {"anneal-recommended": "recommended", "anneal-cluster": "cluster"}
 SCHEDULE_SEED = 20261117
-HIT_TOL = 0.001
+HIT_TOL = DEFAULT_HIT_TOL
 PARITY_TOL = 1e-8
 
 # ABCluster inputs. The Lennard-Jones length is the 1.4 of the manual's own
@@ -386,7 +392,7 @@ def abc_row(
     hit = shim_row["hit"] == "1"
     calls = int(shim_row["calls"])
     best = best_of(shim_row)
-    if hit != (best != "" and float(best) <= REFERENCES[system] + HIT_TOL):
+    if hit != (best != "" and energy_hits(float(best), REFERENCES[system], HIT_TOL)):
         raise RuntimeError(f"abcluster {system} {seed}: hit {hit} against best {best}")
     return {
         "system": system,
