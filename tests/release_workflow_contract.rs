@@ -349,7 +349,7 @@ fn every_dependency_of_the_published_crate_names_a_registry_version() {
     assert!(manifest.contains("rgsaddle = [\"dep:rgsaddle\"]"));
     assert!(manifest.contains("default = []"));
     assert!(manifest.contains("python = [\"dep:pyo3\", \"dep:numpy\", \"dlpk/pyo3\", \"eindir-core/py-objective\", \"rgsaddle\"]"));
-    assert!(manifest.contains("bank-rpc = [\"dep:capnp\", \"dep:capnp-rpc\", \"dep:futures\", \"dep:nng\", \"dep:tokio\", \"dep:tokio-util\", \"dep:libc\", \"rgsaddle\"]"));
+    assert!(manifest.contains("bank-rpc = [\"dep:capnp\", \"dep:capnp-rpc\", \"dep:futures\", \"dep:nng\", \"dep:tokio\", \"dep:tokio-util\", \"dep:libc\", \"dep:cmake\", \"rgsaddle\"]"));
     assert!(manifest.contains("include = ["));
     assert!(manifest.contains("\"/Cargo.toml\""));
     assert!(manifest.contains("\"/Cargo.lock\""));
