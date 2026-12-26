@@ -113,7 +113,7 @@ fn link_shipped_nng() {
         return;
     }
     let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
-    let src = manifest.join("vendor/nng-sys/nng");
+    let src = manifest.join("third_party/nng");
     println!("cargo:rerun-if-changed={}", src.display());
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let build = out.join("nng-build");
@@ -197,7 +197,7 @@ fn cmake_ok(step: &str, cmd: &mut std::process::Command) {
         return;
     }
     panic!(
-        "cmake {step} of vendor/nng-sys/nng exited {}\n{}",
+        "cmake {step} of third_party/nng exited {}\n{}",
         output.status,
         String::from_utf8_lossy(&output.stderr)
     );

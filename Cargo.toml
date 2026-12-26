@@ -60,8 +60,9 @@ include = [
     "/towncrier.toml",
     # pair0_sock_fini in this tree releases both readiness pollables.
     # cargo package rewrites the nng path dependency, so the C sources
-    # have to travel inside this crate.
-    "/vendor/nng-sys/nng/**",
+    # have to travel inside this crate. They sit outside vendor/ because
+    # that directory is a nested crate and is not packed.
+    "/third_party/nng/**",
 ]
 
 [lib]
@@ -145,7 +146,7 @@ tokio = { version = "1.53.3", optional = true, features = ["macros", "net", "rt"
 tokio-util = { version = "0.7", optional = true, features = ["compat"] }
 # default-features stays off. The nng crate's default turns on
 # nng-sys/build-nng, and that bundled tree never finalizes Pair0
-# pollables. build.rs compiles vendor/nng-sys/nng instead.
+# pollables. build.rs compiles third_party/nng instead.
 nng = { version = "1.0", path = "vendor/nng", default-features = false, optional = true }
 libc = { version = "0.2", optional = true }
 # SOAP power spectrum leftover. featomic 0.6 carries ndarray 0.16;
