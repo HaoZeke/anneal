@@ -5,7 +5,7 @@
 //! pluggable, so leapfrog and Omelyan maps share the sampler surface.
 
 use eindir_core::{Bounds, FPair, Objective};
-use ndarray::{Array1, ArrayView1};
+use ndarray::Array1;
 use rand::Rng;
 
 use crate::cool::Cooling;

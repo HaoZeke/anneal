@@ -202,7 +202,8 @@ fn bijective_misfit(rotated: &[[f64; 3]], shell: &[[f64; 3]], tolerance: f64) ->
                 continue;
             }
             seen[target] = true;
-            match assigned[target] {
+            let prev = assigned[target];
+            match prev {
                 None => {
                     assigned[target] = Some(source);
                     return true;

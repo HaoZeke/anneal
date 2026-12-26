@@ -177,7 +177,7 @@ where
         .iter()
         .min_by(|a, b| a.best_val.total_cmp(&b.best_val))
         .map_or_else(
-            || (Array1::zeros(0), f64::INFINITY),
+            || (Vec::new(), f64::INFINITY),
             |best| (best.best_pos.clone(), best.best_val),
         );
     let coverage = Arc::try_unwrap(coordinator)
