@@ -49,6 +49,12 @@
 //! accepted one. A refused start has no accepted step to return to and ends
 //! that relaxation at `+inf`. [`WarmLbfgs::refused`] counts such answers.
 //!
+//! The zoom may keep bisecting, and where the engine fails beside the
+//! accepted step as well every probe is a call it refuses.
+//! [`WarmLbfgs::refusal_spacing`] ends that line search instead, at the
+//! accepted step, once the next probe lies that close to a refused probe
+//! just before it.
+//!
 //! # Step length
 //!
 //! `rgmin` takes the capped step of the eOn client unless a caller selects
@@ -66,6 +72,13 @@ use rgmin::{Control, GradNorm, Lbfgs, LineSearch, Method, PathSettings, SolverId
 /// the gradient is below `gtol`.
 pub(crate) fn wolfe_lbfgs(gtol: f64, norm: GradNorm) -> Lbfgs {
     Lbfgs::builder().tolerance(gtol).norm(norm).wolfe().build()
+
+/// Stands between the caller's objective and the solver.
+struct Refusals<F> {
+    fg: F,
+    refused: usize,
+    spacing: f64,
+    last_refused: Option<Array1<f64>>,
 }
 
 /// The method and the settings of a run of `solver` over at most `steps`
@@ -85,18 +98,35 @@ pub(crate) fn lbfgs_identity(solver: &Lbfgs, steps: usize) -> SolverIdentity {
     )
 }
 
-/// `fg`, with each non-finite value or gradient counted in `refused`.
-fn counting<F>(
-    refused: &mut usize,
-    mut fg: F,
-) -> impl FnMut(ArrayView1<f64>) -> Option<(f64, Array1<f64>)>
+impl<F> Refusals<F>
 where
     F: FnMut(ArrayView1<f64>) -> Option<(f64, Array1<f64>)>,
 {
-    move |x| {
-        let (f, g) = fg(x)?;
-        if !f.is_finite() || g.iter().any(|v| !v.is_finite()) {
-            *refused += 1;
+    fn new(fg: F, spacing: f64) -> Self {
+        Self {
+            fg,
+            refused: 0,
+            spacing,
+            last_refused: None,
+        }
+    }
+
+    fn eval(&mut self, x: ArrayView1<f64>) -> Option<(f64, Array1<f64>)> {
+        if let Some(last) = &self.last_refused
+            && x.iter()
+                .zip(last.iter())
+                .all(|(a, b)| (a - b).abs() < self.spacing)
+        {
+            return None;
+        }
+        let (f, g) = (self.fg)(x)?;
+        if f.is_finite() && g.iter().all(|v| v.is_finite()) {
+            self.last_refused = None;
+            return Some((f, g));
+        }
+        self.refused += 1;
+        if self.spacing > 0.0 {
+            self.last_refused = Some(x.to_owned());
         }
         Some((f, g))
     }
@@ -126,6 +156,12 @@ pub struct WarmLbfgs {
     pub curvature: f64,
     /// Line-search evaluations attempted before the direction is abandoned.
     pub max_line_evals: usize,
+    /// A probe whose every coordinate lies within this of the probe before
+    /// it, when that one was refused, is not asked: the line search ends at
+    /// its accepted step, as [`rgmin::Lbfgs`] ends it when the budget is
+    /// spent. In the objective's length unit; zero, the default, asks every
+    /// probe.
+    pub refusal_spacing: f64,
     refused: usize,
 }
 
@@ -139,6 +175,7 @@ impl Default for WarmLbfgs {
             armijo: 1e-4,
             curvature: 0.9,
             max_line_evals: 20,
+            refusal_spacing: 0.0,
             refused: 0,
         }
     }
@@ -252,18 +289,22 @@ impl WarmLbfgs {
         R: FnMut(usize, f64, ArrayView1<f64>) -> Option<(f64, Array1<f64>)>,
     {
         self.sync();
-        let fg = counting(&mut self.refused, fg);
-        if let Some(bonds) = self.bonds.clone() {
+        let mut guard = Refusals::new(fg, self.refusal_spacing);
+        let out = if let Some(bonds) = self.bonds.clone() {
             let mut recognise = recognise;
-            return self.descend_within_bonds(
+            self.descend_within_bonds(
                 x0,
                 max_iter,
-                fg,
+                |v| guard.eval(v),
                 |it, f, x| Some(recognise(it, f, x)),
                 &bonds,
-            );
-        }
-        self.inner.minimize_recognized(x0, max_iter, fg, recognise)
+            )
+        } else {
+            self.inner
+                .minimize_recognized(x0, max_iter, |v| guard.eval(v), recognise)
+        };
+        self.refused += guard.refused;
+        out
     }
 
     /// Relaxes `x0`, offering each accepted iterate to `watch`.
@@ -284,19 +325,23 @@ impl WarmLbfgs {
         W: FnMut(usize, f64) -> bool,
     {
         self.sync();
-        let fg = counting(&mut self.refused, fg);
-        if let Some(bonds) = self.bonds.clone() {
+        let mut guard = Refusals::new(fg, self.refusal_spacing);
+        let out = if let Some(bonds) = self.bonds.clone() {
             let mut watch = watch;
             let (f, x, evals, _) = self.descend_within_bonds(
                 x0,
                 max_iter,
-                fg,
+                |v| guard.eval(v),
                 |it, f, _x| watch(it, f).then_some(None),
                 &bonds,
             );
-            return (f, x, evals);
-        }
-        self.inner.minimize_watched(x0, max_iter, fg, watch)
+            (f, x, evals)
+        } else {
+            self.inner
+                .minimize_watched(x0, max_iter, |v| guard.eval(v), watch)
+        };
+        self.refused += guard.refused;
+        out
     }
 
     /// The same loop as [`rgmin::Lbfgs::minimize_watched`], with every
@@ -1005,6 +1050,45 @@ mod tests {
         assert!(f.is_finite() && f < refused_outside(x0.view()).0, "f = {f}");
         assert!(x.iter().all(|c| c.abs() <= 2.0), "ended outside at {x}");
         assert!(opt.refused() > 0 && opt.refused() < evals);
+    }
+
+    #[test]
+    fn a_spacing_changes_nothing_where_nothing_is_refused() {
+        let x0 = Array1::from(vec![1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]);
+        let mut plain = WarmLbfgs::default();
+        let mut spaced = WarmLbfgs {
+            refusal_spacing: 1.0e-3,
+            ..WarmLbfgs::default()
+        };
+        assert_eq!(
+            plain.minimize(x0.view(), 50, |v| Some(quad(v))),
+            spaced.minimize(x0.view(), 50, |v| Some(quad(v)))
+        );
+    }
+
+    /// The bowl's minimum within reach is on the boundary the engine refuses
+    /// past, so the zoom bisects towards it on refused calls. A spacing
+    /// stops each such line search once its probes stop moving the point,
+    /// and the relaxation ends where it would have.
+    #[test]
+    fn a_spacing_stops_bisecting_beside_a_refused_probe() {
+        let x0 = Array1::zeros(6);
+        let mut plain = WarmLbfgs::default();
+        let (f_plain, _, _) = plain.minimize(x0.view(), 200, |v| Some(refused_outside(v)));
+        let mut spaced = WarmLbfgs {
+            refusal_spacing: 1.0e-3,
+            ..WarmLbfgs::default()
+        };
+        let (f, x, evals) = spaced.minimize(x0.view(), 200, |v| Some(refused_outside(v)));
+        assert!(
+            spaced.refused() < plain.refused(),
+            "refused {} against {}",
+            spaced.refused(),
+            plain.refused()
+        );
+        assert!(evals > spaced.refused());
+        assert!(x.iter().all(|c| c.abs() <= 2.0), "ended outside at {x}");
+        assert!((f - f_plain).abs() < 1.0e-9, "f = {f} against {f_plain}");
     }
 
     #[test]
