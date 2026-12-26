@@ -488,7 +488,11 @@ fn parse_two_phase(value: &Bound<'_, PyAny>) -> PyResult<TwoPhase> {
                     "two_phase cutoff dict must have a single \"fixed\" or \"relative\" entry",
                 ));
             }
-            let (k, v) = sub.iter().next().expect("checked len == 1");
+            let Some((k, v)) = sub.iter().next() else {
+                return Err(PyValueError::new_err(
+                    "two_phase cutoff dict must have a single \"fixed\" or \"relative\" entry",
+                ));
+            };
             let kind: String = k.extract()?;
             let val: f64 = v.extract()?;
             parse_cutoff_kind_val(&kind, val)?

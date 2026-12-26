@@ -750,7 +750,9 @@ impl MetricTree {
     }
 
     fn build(metric: &dyn BasinMetric, centres: &[Array1<f64>], mut indices: Vec<usize>) -> Self {
-        let pivot = indices.pop().expect("a metric tree is built from a basin");
+        let Some(pivot) = indices.pop() else {
+            panic!("a metric tree is built from a basin");
+        };
         if indices.is_empty() {
             return Self::singleton(pivot);
         }

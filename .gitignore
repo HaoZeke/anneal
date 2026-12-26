@@ -257,11 +257,13 @@ Temporary Items
 /.pdm-build/
 .venv/
 
-# Sphinx build artefacts (regenerated from docs/orgmode/*.org via orgbld)
+# Sphinx build artefacts (regenerated from docs/orgmode/*.org by meerkat.sphinx_site)
 docs/orgmode/.changelog-body.org
 docs/orgmode/.changelog-body.rst
 docs/source/*.rst
 docs/source/**/*.rst
+docs/source/changelog.md
+docs/source/_figures/
 docs/source/crates/
 docs/build/
 

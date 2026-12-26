@@ -50,16 +50,16 @@ impl AbiStamp {
     pub fn from_eindir_stamp(stamp: eindir_abi_stamp_t) -> Self {
         Self {
             abi_major: u16::try_from(stamp.abi_major)
-                .expect("eindir ABI major fits the manifest type"),
+                .unwrap_or_else(|err| panic!("eindir ABI major fits the manifest type: {err}")),
             abi_minor: u16::try_from(stamp.abi_minor)
-                .expect("eindir ABI minor fits the manifest type"),
+                .unwrap_or_else(|err| panic!("eindir ABI minor fits the manifest type: {err}")),
             layout_revision: stamp.objective_layout,
             objective_size: stamp.objective_size,
             objective_align: stamp.objective_align,
             dlpack_major: u16::try_from(stamp.dlpack_major)
-                .expect("eindir DLPack major fits the manifest type"),
+                .unwrap_or_else(|err| panic!("eindir DLPack major fits the manifest type: {err}")),
             dlpack_minor: u16::try_from(stamp.dlpack_minor)
-                .expect("eindir DLPack minor fits the manifest type"),
+                .unwrap_or_else(|err| panic!("eindir DLPack minor fits the manifest type: {err}")),
             features: stamp.features,
         }
     }

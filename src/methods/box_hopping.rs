@@ -406,12 +406,14 @@ where
             HistoryMode::Private => (0..replica_count)
                 .map(|_| {
                     Mutex::new(
-                        MinimumHistory::new(gradient_tolerance).expect("finite gradient tolerance"),
+                        MinimumHistory::new(gradient_tolerance)
+                            .unwrap_or_else(|err| panic!("finite gradient tolerance: {err}")),
                     )
                 })
                 .collect(),
             HistoryMode::Shared => vec![Mutex::new(
-                MinimumHistory::new(gradient_tolerance).expect("finite gradient tolerance"),
+                MinimumHistory::new(gradient_tolerance)
+                    .unwrap_or_else(|err| panic!("finite gradient tolerance: {err}")),
             )],
         }
     };
@@ -667,7 +669,11 @@ where
             best_pos = replica.x.clone();
         }
     }
-    if let Some((position, value)) = observed.incumbent.into_inner().expect("incumbent lock") {
+    if let Some((position, value)) = observed
+        .incumbent
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
         best_pos = position;
         best_val = value;
     }
@@ -902,12 +908,14 @@ where
             HistoryMode::Private => (0..replica_count)
                 .map(|_| {
                     Mutex::new(
-                        MinimumHistory::new(gradient_tolerance).expect("finite gradient tolerance"),
+                        MinimumHistory::new(gradient_tolerance)
+                            .unwrap_or_else(|err| panic!("finite gradient tolerance: {err}")),
                     )
                 })
                 .collect(),
             HistoryMode::Shared => vec![Mutex::new(
-                MinimumHistory::new(gradient_tolerance).expect("finite gradient tolerance"),
+                MinimumHistory::new(gradient_tolerance)
+                    .unwrap_or_else(|err| panic!("finite gradient tolerance: {err}")),
             )],
         }
     };
@@ -1236,7 +1244,11 @@ where
             best_pos = replica.x.clone();
         }
     }
-    if let Some((position, value)) = observed.incumbent.into_inner().expect("incumbent lock") {
+    if let Some((position, value)) = observed
+        .incumbent
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    {
         best_pos = position;
         best_val = value;
     }
@@ -1292,7 +1304,10 @@ impl<O: Objective<f64>> Objective<f64> for ObservedObjective<'_, O> {
                 },
             )
         {
-            let mut incumbent = self.incumbent.lock().expect("incumbent lock");
+            let mut incumbent = self
+                .incumbent
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if incumbent.as_ref().is_none_or(|(_, best)| value < *best) {
                 *incumbent = Some((x.to_owned(), value));
             }

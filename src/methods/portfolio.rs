@@ -649,7 +649,10 @@ impl BudgetLedger {
         if !bounds.contains(x) {
             return;
         }
-        let mut inner = self.inner.lock().expect("ledger lock");
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if inner.first_pos.is_none() {
             inner.first_pos = Some(x.to_owned());
         }
@@ -671,7 +674,10 @@ impl BudgetLedger {
     }
 
     fn incumbent(&self, bounds: &Bounds<f64>) -> Array1<f64> {
-        let inner = self.inner.lock().expect("ledger lock");
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match inner.best_pos.as_ref().or(inner.first_pos.as_ref()) {
             // Defensive clip: both positions are only written in bounds.
             Some(pos) => bounds.clip(pos.view()),
@@ -684,7 +690,10 @@ impl BudgetLedger {
     /// finite. `None` before any evaluation, when the incumbent is the box
     /// centre.
     fn incumbent_value(&self) -> Option<f64> {
-        let inner = self.inner.lock().expect("ledger lock");
+        let inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if inner.best_pos.is_some() {
             Some(self.best_get())
         } else {
@@ -1438,7 +1447,10 @@ fn archive_temp0(ledger: &BudgetLedger) -> f64 {
 /// [`archive_temp0`] in units of `unit`, a power of two, with its floor and
 /// its fallback in that unit.
 fn archive_temp0_in(ledger: &BudgetLedger, unit: f64) -> f64 {
-    let inner = ledger.inner.lock().expect("ledger lock");
+    let inner = ledger
+        .inner
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut finite: Vec<f64> = inner
         .archive_y
         .iter()
@@ -2373,7 +2385,10 @@ fn run_persistent_gsa<O, G>(
 }
 
 fn elite_archive_anchor(ledger: &BudgetLedger, bounds: &Bounds<f64>) -> Option<Array1<f64>> {
-    let inner = ledger.inner.lock().expect("ledger lock");
+    let inner = ledger
+        .inner
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dim = bounds.dims;
     let (mut best_idx, mut best_val) = (None, f64::INFINITY);
     for (idx, value) in inner.archive_y.iter().copied().enumerate() {
@@ -2781,7 +2796,10 @@ fn run_arm<O, G>(
             // dimension-free acceptance bound.
             let min_points = (SURROGATE_DEGREE + 2).max(4 * dim);
             let (xs, ys) = {
-                let inner = ledger.inner.lock().expect("ledger lock");
+                let inner = ledger
+                    .inner
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let n = inner.archive_y.len();
                 if n < min_points {
                     return;
@@ -2799,7 +2817,9 @@ fn run_arm<O, G>(
             if ys.len() < min_points {
                 return;
             }
-            let x_arr = Array2::from_shape_vec((ys.len(), dim), xs).expect("archive shape");
+            let Ok(x_arr) = Array2::from_shape_vec((ys.len(), dim), xs) else {
+                return;
+            };
             // A values-only run fits and anneals in its unit, so the fit, the
             // temperatures and their floors scale with the objective.
             let unit = if states.values_only {
@@ -2907,7 +2927,9 @@ fn run_arm<O, G>(
                     return;
                 }
             }
-            let state = states.de.as_mut().expect("de state initialised");
+            let Some(state) = states.de.as_mut() else {
+                return;
+            };
             let n = state.pop.len();
             let (mut best_i, mut best_v) = (0usize, f64::INFINITY);
             for (i, v) in state.vals.iter().enumerate() {
@@ -3068,7 +3090,9 @@ fn run_arm<O, G>(
             }
             // IPOP-style reseed when the chain has not moved the ledger.
             {
-                let st = states.am.as_mut().expect("am chain installed");
+                let Some(st) = states.am.as_mut() else {
+                    return;
+                };
                 if st.stagnant_slices >= AM_STAGNANT_RESEED && ledger.remaining() >= 2 {
                     let mut x = Array1::zeros(d);
                     for i in 0..d {
@@ -3085,7 +3109,9 @@ fn run_arm<O, G>(
                     }
                 }
             }
-            let st = states.am.as_mut().expect("am chain installed");
+            let Some(st) = states.am.as_mut() else {
+                return;
+            };
             let l = st.proposal_chol(&bounds);
             let base = 2.38 / (d as f64).sqrt();
             // IPOP: inflate step after reseeds to explore a wider basin.
@@ -3179,7 +3205,10 @@ fn run_arm<O, G>(
                 );
                 return;
             }
-            let posterior = &states.pilot.as_ref().expect("pilot fitted").posterior;
+            let Some(pilot) = states.pilot.as_ref() else {
+                return;
+            };
+            let posterior = &pilot.posterior;
             // Persistent chain: each slice extends the same annealing
             // trajectory (cooling epoch continues where the last slice
             // stopped). Slice-restarted SA re-heats every slice and never
@@ -3735,7 +3764,7 @@ where
         .iter()
         .map(|_| ArmPosterior::with_prior(discount, 1.0, 1.0))
         .collect();
-    let index = |arm: ArmKind| arms.iter().position(|&a| a == arm).expect("arm listed");
+    let index = |arm: ArmKind| arms.iter().position(|&a| a == arm).unwrap_or(0);
     let mut rng = StdRng::seed_from_u64(seed);
     let mut round = 0usize;
     let mut winner = None;
@@ -4454,10 +4483,9 @@ fn run_metad_arm<O>(
     if dim < 2 || slice < 4 {
         return;
     }
-    if states.bias.is_none() {
-        states.bias = Some(make_metad_bias(dim, bounds, Some(ledger)));
-    }
-    let bias = states.bias.as_mut().expect("bias installed");
+    let bias = states
+        .bias
+        .get_or_insert_with(|| make_metad_bias(dim, bounds, Some(ledger)));
     let mut x = ledger.incumbent(bounds);
     let f0 = obj.eval(x.view());
     if !f0.is_finite() {
@@ -4508,7 +4536,10 @@ fn archive_basin_pair(
     ledger: &BudgetLedger,
     bounds: &Bounds<f64>,
 ) -> Option<(Array1<f64>, f64, Array1<f64>, f64)> {
-    let inner = ledger.inner.lock().expect("ledger lock");
+    let inner = ledger
+        .inner
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let dim = ledger.dim;
     let n = inner.archive_y.len();
     if n < 2 {
@@ -4819,8 +4850,10 @@ where
     // noise_sigma is Some (see accept_move); this gate fails loudly if that
     // invariant is ever broken by a caller API that passes use_noise_aware=false.
     let use_noise_aware = noise_sigma.is_some();
-    crate::methods::regime::require_accept_compatible(noise_sigma, use_noise_aware)
-        .expect("shipped portfolio always pairs declared noise with OSA accept");
+    assert!(
+        crate::methods::regime::require_accept_compatible(noise_sigma, use_noise_aware).is_ok(),
+        "shipped portfolio always pairs declared noise with OSA accept"
+    );
 
     // GJQ-style regime auto-selection from measurable features.
     let features = crate::methods::regime::ProblemFeatures::from_bounds(
@@ -6113,7 +6146,15 @@ mod tests {
         assert_eq!(ledger.used_get(), 2);
         assert_eq!(ledger.n_evals.load(Ordering::Relaxed), 1);
         assert_eq!(ledger.n_grads.load(Ordering::Relaxed), 1);
-        assert_eq!(ledger.inner.lock().expect("ledger lock").archive_y.len(), 0);
+        assert_eq!(
+            ledger
+                .inner
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .archive_y
+                .len(),
+            0
+        );
         assert!(!ledger.charge_probe(1, 0));
     }
 

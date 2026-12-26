@@ -37,7 +37,7 @@ impl CatalogMailbox {
                     job(&mut client);
                 }
             })
-            .expect("catalog I/O thread starts");
+            .unwrap_or_else(|err| panic!("catalog I/O thread starts: {err}"));
         Self {
             jobs: Some(jobs),
             thread: Some(thread),
@@ -52,7 +52,9 @@ impl CatalogMailbox {
         let book = Arc::clone(&self.surface_evidence);
         let arms = message.arms.len();
         self.post(move |_client| {
-            let mut evidence = book.lock().expect("surface evidence book");
+            let mut evidence = book
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if evidence.arms() == 0 {
                 *evidence = SurfaceEvidenceBook::new(arms);
             }
@@ -75,7 +77,8 @@ impl CatalogMailbox {
         self.post(move |client| {
             let _ = tx.send(work(client));
         });
-        rx.recv().expect("catalog I/O thread answers exec")
+        rx.recv()
+            .unwrap_or_else(|err| panic!("catalog I/O thread answers exec: {err}"))
     }
 
     /// Wait for every job posted before this call to finish.

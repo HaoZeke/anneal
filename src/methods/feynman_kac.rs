@@ -901,12 +901,7 @@ impl SynchronousPopulation {
         let participants = self.participants();
         let members = participants
             .iter()
-            .map(|replica| {
-                *self
-                    .submissions
-                    .get(replica)
-                    .expect("a participant has submitted by construction")
-            })
+            .filter_map(|replica| self.submissions.get(replica).copied())
             .collect::<Vec<_>>();
         let ranked = rank_population(&members)?;
         let evidence = ranked
@@ -1102,7 +1097,7 @@ fn cap_families(parents: &mut [usize], weights: &[f64], max_offspring: usize) {
         counts[parent] += 1;
     }
     while let Some(donor) = counts.iter().position(|&count| count > max_offspring) {
-        let receiver = counts
+        let Some(receiver) = counts
             .iter()
             .enumerate()
             .filter(|(_, count)| **count < max_offspring)
@@ -1114,11 +1109,12 @@ fn cap_families(parents: &mut [usize], weights: &[f64], max_offspring: usize) {
                     .then_with(|| right.cmp(left))
             })
             .map(|(index, _)| index)
-            .expect("a positive family cap has enough total capacity");
-        let slot = parents
-            .iter()
-            .rposition(|&parent| parent == donor)
-            .expect("the donor family has an offspring slot");
+        else {
+            break;
+        };
+        let Some(slot) = parents.iter().rposition(|&parent| parent == donor) else {
+            break;
+        };
         parents[slot] = receiver;
         counts[donor] -= 1;
         counts[receiver] += 1;

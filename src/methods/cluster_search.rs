@@ -268,7 +268,7 @@ where
     move |led, x| {
         let reused = paid
             .lock()
-            .expect("paid check")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
             .filter(|check| check.at == x)
             .map(|check| check.gradient.clone());
@@ -900,7 +900,7 @@ where
                 // a penalty evaluation whose energy the caller never sees.
                 let certified = paid
                     .lock()
-                    .expect("paid check")
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .clone()
                     .filter(|check| check.at == x)
                     .filter(|check| {
@@ -963,7 +963,7 @@ where
                 opt.gtol = if polishing { settled } else { stop };
                 let prior = paid
                     .lock()
-                    .expect("paid check")
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .take()
                     .filter(|check| check.at == x);
                 let before = led.spent();
@@ -995,7 +995,9 @@ where
                         stats.capped += 1;
                     }
                     let energy = check.energy;
-                    *paid.lock().expect("paid check") = prior;
+                    *paid
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = prior;
                     return (energy, x.to_owned());
                 }
                 // The screening pass stops when its own trajectory says the question is
@@ -1293,7 +1295,9 @@ where
                     }
                     // `f` is the extrapolated energy, so the stored check is the
                     // descent's own evaluation at `xr`.
-                    *paid.lock().expect("paid check") =
+                    *paid
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) =
                         last.borrow_mut().take().filter(|check| check.at == xr);
                     return (f, xr);
                 }
@@ -1443,7 +1447,9 @@ where
                 if !diagnostic {
                     led.record_quench_boundary(before, f, xr.clone(), validated.clone());
                 }
-                *paid.lock().expect("paid check") = validated
+                *paid
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = validated
                     .map(|gradient| Check {
                         at: xr.clone(),
                         energy: f,
@@ -2408,7 +2414,10 @@ where
     let paid = PaidCheck::default();
     let mut stats = RelaxStats::default();
     let _ = warm_relax_with(&watched, &tight, &mut stats, 0, paid)(ledger, x, iters);
-    watched.best.into_inner().expect("lowest point")
+    watched
+        .best
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// An objective that keeps the lowest evaluated point under a gradient gate.
@@ -2448,7 +2457,10 @@ impl<O: DifferentiableObjective<f64> + ?Sized> DifferentiableObjective<f64> for 
     fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
         let (energy, gradient) = self.objective.value_and_gradient(x);
         let largest = largest_component(gradient.view());
-        let mut best = self.best.lock().expect("lowest point");
+        let mut best = self
+            .best
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if energy.is_finite()
             && largest < self.gate
             && best.as_ref().is_none_or(|b| energy < b.energy)
@@ -2930,8 +2942,7 @@ where
                             energy < best - 0.05 || (dist > gap && energy < best + 1.0)
                         }
                     });
-                    if take {
-                        let energy = fresh_energy.expect("take requires fresh bank evidence");
+                    if take && let Some(energy) = fresh_energy {
                         if energy < best {
                             best = energy;
                             best_state = Some(x.clone());

@@ -666,7 +666,10 @@ impl SurfacePortfolio {
         shared: SharedSurfaceAllocator,
         source: SourceTransferKey,
     ) -> Result<Self, &'static str> {
-        let arms = shared.lock().expect("shared surface allocator").arms();
+        let arms = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .arms();
         if arms != self.arms.len() {
             return Err("a shared surface allocator must cover the same arms");
         }
@@ -707,7 +710,9 @@ impl SurfacePortfolio {
     fn select_arm(&mut self) -> usize {
         if let Some(key) = self.block_source.clone() {
             if let Some(shared) = self.shared.as_ref() {
-                let book = shared.lock().expect("shared surface allocator");
+                let book = shared
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(allocator) = book.decision_allocator(&key) {
                     return allocator.select(&mut self.rng);
                 }
@@ -756,14 +761,10 @@ impl SurfacePortfolio {
         }
         let charged_work = u64::try_from(self.block).unwrap_or(u64::MAX).max(1);
         if let Some(shared) = self.shared.as_ref() {
-            let _ = shared.lock().expect("shared surface allocator").observe(
-                0,
-                &key,
-                arm,
-                reward,
-                reward,
-                charged_work,
-            );
+            let _ = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .observe(0, &key, arm, reward, reward, charged_work);
         }
         self.allocator.draws[arm] += 1;
     }

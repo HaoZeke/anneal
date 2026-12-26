@@ -2,12 +2,7 @@
   <img src="./branding/logo/anneal_logo.png" alt="Anneal" width="280">
 </p>
 
-<!-- [[[cog
-v = anneal_version.package_version()
-cog.outl("[![Version %s](https://img.shields.io/badge/version-%s-2ea44f)](https://github.com/HaoZeke/anneal/releases/tag/v%s)" % (v, v, v))
-]]] -->
 [![Version 0.15.0](https://img.shields.io/badge/version-0.15.0-2ea44f)](https://github.com/HaoZeke/anneal/releases/tag/v0.15.0)
-<!-- [[[end]]] -->
 
 # Anneal
 
@@ -469,11 +464,10 @@ mechanism as it fires, plus a dataflow diagram:
 ```bash
 pixi install
 pixi run -e python python-test
-pixi run -e docs docs-export
-pixi run -e docs docs-build
+pixi run -e docs docbld
 ```
 
-See `pixi.toml` and `docs/export.el` (modeled on rgpycrumbs/rsx-rs patterns).
+See `pixi.toml` and `docs/source/conf.py` (using `meerkat.sphinx_site`).
 
 ## License and citation
 

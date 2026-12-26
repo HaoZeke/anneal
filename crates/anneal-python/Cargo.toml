@@ -20,10 +20,6 @@ python = []
 graphkey = ["anneal-core/graphkey"]
 
 [dependencies]
-# [[[cog
-# cog.outl('anneal-core = { version = "%s", path = "../..", features = ["python-host"] }' % anneal_version.package_version())
-# ]]]
 anneal-core = { version = "0.15.0", path = "../..", features = ["python-host"] }
-# [[[end]]]
 pyo3 = { version = "0.26", features = ["extension-module", "abi3-py310"] }
 rgpot-pair = "3.8.0"

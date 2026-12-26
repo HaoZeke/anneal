@@ -183,6 +183,6 @@ fn select_chain(incumbent_chain: usize, alpha: &[f64], beta: &[f64], rng: &mut S
 
 fn beta_draw(alpha: f64, beta: f64, rng: &mut StdRng) -> f64 {
     Beta::new(alpha, beta)
-        .expect("positive beta posterior parameters")
+        .unwrap_or_else(|err| panic!("positive beta posterior parameters: {err}"))
         .sample(rng)
 }

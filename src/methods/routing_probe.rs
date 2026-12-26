@@ -101,7 +101,7 @@ where
     if descent_values.len() < 2 {
         return None;
     }
-    descent_values.sort_by(|a, b| a.partial_cmp(b).expect("finite values"));
+    descent_values.sort_by(f64::total_cmp);
     let best_descent_value = descent_values[0];
     let best_start_value = start_values.iter().copied().fold(f64::INFINITY, f64::min);
     let worst_start = start_values

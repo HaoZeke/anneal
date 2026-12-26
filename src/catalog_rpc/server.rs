@@ -605,15 +605,14 @@ impl CoordinatorState {
                     boundary_crossings: Vec::new(),
                     transition_capacity: scientific.catalog_capacity,
                     population: {
+                        let seed_bytes: [u8; 8] = config.signature_digest[..8]
+                            .try_into()
+                            .map_err(|_| CatalogServerError::InvalidScientificConfiguration)?;
                         let mut population = SynchronousPopulation::new(
                             config.replicas.iter().copied(),
                             SelectionCoefficients::default(),
                             config.replicas.len().div_ceil(2),
-                            u64::from_le_bytes(
-                                config.signature_digest[..8]
-                                    .try_into()
-                                    .expect("signature prefix has eight bytes"),
-                            ),
+                            u64::from_le_bytes(seed_bytes),
                         )
                         .map_err(|_| CatalogServerError::InvalidScientificConfiguration)?;
                         if let Some((quorum, deadline_ticks)) = config.quorum {
@@ -851,44 +850,41 @@ impl CatalogServer {
             replica: u32::MAX,
             signature_digest: config.signature_digest,
         };
-        let thread = thread::Builder::new()
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let (incoming, mut accepted) = tokio::sync::mpsc::unbounded_channel();
+        let accept_stop = Arc::clone(&thread_stop);
+        let accept_thread = std::thread::Builder::new()
+            .name("catalog-nng-accept".to_owned())
+            .spawn(move || {
+                let _listener = bound.listener;
+                let accept = bound.socket;
+                let _ =
+                    accept.set_opt::<nng::options::RecvTimeout>(Some(Duration::from_millis(50)));
+                while !accept_stop.load(Ordering::Acquire) {
+                    match nng_rpc::accept_pair(&accept) {
+                        Ok(pair) => {
+                            if incoming.send(pair).is_err() {
+                                break;
+                            }
+                        }
+                        // A refused hello does not invalidate the listener.
+                        Err(error)
+                            if matches!(
+                                error.kind(),
+                                std::io::ErrorKind::TimedOut | std::io::ErrorKind::InvalidData
+                            ) => {}
+                        Err(_) => break,
+                    }
+                }
+            })?;
+        let thread = match thread::Builder::new()
             .name("catalog-rpc".to_owned())
             .spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("catalog RPC runtime starts");
                 let local = tokio::task::LocalSet::new();
                 let pumps = Rc::new(StreamPumps::default());
                 let connection_pumps = Rc::clone(&pumps);
-                let (incoming, mut accepted) = tokio::sync::mpsc::unbounded_channel();
-                let accept_stop = Arc::clone(&thread_stop);
-                let accept_thread = std::thread::Builder::new()
-                    .name("catalog-nng-accept".to_owned())
-                    .spawn(move || {
-                        let _listener = bound.listener;
-                        let accept = bound.socket;
-                        let _ = accept
-                            .set_opt::<nng::options::RecvTimeout>(Some(Duration::from_millis(50)));
-                        while !accept_stop.load(Ordering::Acquire) {
-                            match nng_rpc::accept_pair(&accept) {
-                                Ok(pair) => {
-                                    if incoming.send(pair).is_err() {
-                                        break;
-                                    }
-                                }
-                                // A refused hello does not invalidate the listener.
-                                Err(error)
-                                    if matches!(
-                                        error.kind(),
-                                        std::io::ErrorKind::TimedOut
-                                            | std::io::ErrorKind::InvalidData
-                                    ) => {}
-                                Err(_) => break,
-                            }
-                        }
-                    })
-                    .expect("catalog nng accept starts");
                 local.block_on(&runtime, async move {
                     let shared = Rc::new(RefCell::new(CoordinatorShared {
                         config,
@@ -921,8 +917,13 @@ impl CatalogServer {
                 // macOS returns AddressInUse when the previous listen fd
                 // is still open.
                 let _ = accept_thread.join();
-            })
-            .expect("catalog RPC thread starts");
+            }) {
+            Ok(handle) => handle,
+            Err(error) => {
+                stop.store(true, Ordering::Release);
+                return Err(error.into());
+            }
+        };
         Ok(Self {
             addr,
             header,
@@ -1496,7 +1497,9 @@ fn profile_request(label: &'static str, validation_seconds: f64, apply_seconds: 
     if !*ENABLED.get_or_init(|| crate::env::flag("CATALOG_SERVER_PROFILE")) {
         return;
     }
-    let mut guard = PROFILE.lock().expect("coordinator profile");
+    let mut guard = PROFILE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let (total, table) = guard.get_or_insert_with(|| (0, BTreeMap::new()));
     *total += 1;
     let entry = table.entry(label).or_insert((0, 0.0, 0.0));
@@ -1694,16 +1697,20 @@ fn apply_request(
                     .iter()
                     .flat_map(|image| image.iter().copied())
                     .collect();
+                let (Ok(image_count), Ok(region_u32)) = (
+                    u32::try_from(bridge.string.regions()),
+                    u32::try_from(region),
+                ) else {
+                    return validation_rejected(state, &request);
+                };
                 payload =
                     AcceptedPayload::BridgeAssignment(crate::catalog_rpc::BridgeAssignmentRecord {
                         bridge: bridge_id,
                         from_basin: bridge.from_basin,
                         to_basin: bridge.to_basin,
                         images,
-                        image_count: u32::try_from(bridge.string.regions())
-                            .expect("bridge images are bounded by a constant"),
-                        region: u32::try_from(region)
-                            .expect("bridge region is bounded by image count"),
+                        image_count,
+                        region: region_u32,
                         tube_radius: bridge.tube_radius,
                         entry,
                     });
@@ -1759,23 +1766,22 @@ fn apply_request(
                     None
                 };
                 let entry = if let Some(slot) = sparse {
-                    &scientific.catalog.entries()[slot]
+                    scientific.catalog.entries().get(slot)
                 } else if *draw == crate::catalog_rpc::INCUMBENT_SAMPLE_DRAW
                     || *draw == crate::catalog_rpc::SPARSE_SAMPLE_DRAW
                 {
-                    scientific
-                        .catalog
-                        .incumbent()
-                        .expect("nonempty catalog has an incumbent")
+                    scientific.catalog.incumbent()
                 } else {
-                    let index = usize::try_from(*draw % scientific.catalog.len() as u64)
-                        .expect("sample index is bounded by catalog length");
-                    &scientific.catalog.entries()[index]
+                    usize::try_from(*draw % scientific.catalog.len() as u64)
+                        .ok()
+                        .and_then(|index| scientific.catalog.entries().get(index))
                 };
-                payload = AcceptedPayload::Candidate(candidate_from_validated(
-                    entry.validated(),
-                    Some(entry.census_id()),
-                ));
+                if let Some(entry) = entry {
+                    payload = AcceptedPayload::Candidate(candidate_from_validated(
+                        entry.validated(),
+                        Some(entry.census_id()),
+                    ));
+                }
             }
         }
         CatalogOperation::SampleBasin { basin } => {
@@ -1801,10 +1807,12 @@ fn apply_request(
             }
         }
         CatalogOperation::DrawFrontier { draw } => {
-            if !state.frontier.is_empty() {
-                let index = usize::try_from(*draw % state.frontier.len() as u64)
-                    .expect("frontier index is bounded by pool length");
-                payload = AcceptedPayload::FrontierPost(state.frontier[index].clone());
+            if !state.frontier.is_empty()
+                && let Some(post) = usize::try_from(*draw % state.frontier.len() as u64)
+                    .ok()
+                    .and_then(|index| state.frontier.get(index))
+            {
+                payload = AcceptedPayload::FrontierPost(post.clone());
             }
         }
         CatalogOperation::DescriptorHole {
@@ -2218,8 +2226,9 @@ fn apply_request(
                 // abstentions may have made smaller than the configured
                 // replica set; reporting the configured count here would fail
                 // every reader's consistency check against the plan vectors.
-                let participants = u32::try_from(plan.destinations.len())
-                    .expect("participants are bounded by replica count");
+                let Ok(participants) = u32::try_from(plan.destinations.len()) else {
+                    return validation_rejected(state, &request);
+                };
                 payload = AcceptedPayload::PopulationEpoch(PopulationEpochState {
                     epoch: *epoch,
                     submitted: participants,
@@ -2231,12 +2240,16 @@ fn apply_request(
                     .population_candidates
                     .get(epoch)
                     .map_or(0, BTreeMap::len);
+                let (Ok(submitted), Ok(required)) = (
+                    u32::try_from(submitted),
+                    u32::try_from(scientific.population.open_requirement()),
+                ) else {
+                    return validation_rejected(state, &request);
+                };
                 payload = AcceptedPayload::PopulationEpoch(PopulationEpochState {
                     epoch: *epoch,
-                    submitted: u32::try_from(submitted)
-                        .expect("submission count is bounded by replica count"),
-                    required: u32::try_from(scientific.population.open_requirement())
-                        .expect("requirement is bounded by replica count"),
+                    submitted,
+                    required,
                     plan: None,
                 });
             } else if *epoch < scientific.population.open_epoch() {
@@ -2477,10 +2490,12 @@ fn apply_request(
                     .catalog
                     .incumbent()
                     .map(|entry| entry.census_id());
+                let Ok(active_entries) = u32::try_from(scientific.catalog.len()) else {
+                    return validation_rejected(state, &request);
+                };
                 (
                     observation.total_visits,
-                    u32::try_from(scientific.catalog.len())
-                        .expect("catalog capacity is checked against u32"),
+                    active_entries,
                     Some(catalog_mutation(
                         outcome,
                         observation.basin_id,
@@ -2794,8 +2809,9 @@ fn apply_request(
                 return validation_rejected(state, &request);
             };
             let census_visits = next_scientific.census.total_visits();
-            let active_entries = u32::try_from(next_scientific.catalog.len())
-                .expect("catalog capacity is checked against u32");
+            let Ok(active_entries) = u32::try_from(next_scientific.catalog.len()) else {
+                return validation_rejected(state, &request);
+            };
             *scientific = next_scientific;
             payload = AcceptedPayload::RideCredit(credit);
             state.census_visits = census_visits;
@@ -2928,8 +2944,9 @@ fn apply_request(
             payload = match state.scientific.as_mut() {
                 Some(scientific) => match scientific.population.tick() {
                     Ok(Some(EpochSubmissionOutcome::Ready(plan))) => {
-                        let participants = u32::try_from(plan.destinations().len())
-                            .expect("participants are bounded by replica count");
+                        let Ok(participants) = u32::try_from(plan.destinations().len()) else {
+                            return validation_rejected(state, &request);
+                        };
                         realize_population_plan(
                             scientific,
                             config,
@@ -2942,14 +2959,19 @@ fn apply_request(
                         epoch,
                         submitted,
                         required,
-                    })) => AcceptedPayload::PopulationEpoch(PopulationEpochState {
-                        epoch,
-                        submitted: u32::try_from(submitted)
-                            .expect("submission count is bounded by replica count"),
-                        required: u32::try_from(required)
-                            .expect("requirement is bounded by replica count"),
-                        plan: None,
-                    }),
+                    })) => {
+                        let (Ok(submitted), Ok(required)) =
+                            (u32::try_from(submitted), u32::try_from(required))
+                        else {
+                            return validation_rejected(state, &request);
+                        };
+                        AcceptedPayload::PopulationEpoch(PopulationEpochState {
+                            epoch,
+                            submitted,
+                            required,
+                            plan: None,
+                        })
+                    }
                     Ok(None) => AcceptedPayload::Roster(roster),
                     Err(_) => {
                         return validation_rejected(state, &request);
@@ -3071,8 +3093,7 @@ fn retire_replica(
         if scientific.population.open_epoch() != epoch
             && let Some(plan) = scientific.population.completed_plan(epoch).cloned()
         {
-            let participants = u32::try_from(plan.destinations().len())
-                .expect("participants are bounded by replica count");
+            let participants = u32::try_from(plan.destinations().len()).unwrap_or(u32::MAX);
             let _ = realize_population_plan(scientific, config, epoch, &plan, participants);
         }
         let original_len = scientific.discovery_replicas.len();
@@ -4234,11 +4255,14 @@ fn realize_population_plan(
     plan: &PopulationEpochPlan,
     required: u32,
 ) -> AcceptedPayload {
-    let source_candidates = scientific
-        .population_candidates
-        .get(&epoch)
-        .expect("complete epoch retains every source candidate")
-        .clone();
+    let Some(source_candidates) = scientific.population_candidates.get(&epoch).cloned() else {
+        return AcceptedPayload::PopulationEpoch(PopulationEpochState {
+            epoch,
+            submitted: 0,
+            required,
+            plan: None,
+        });
+    };
     let family_cap = usize::try_from(REDUCTION_FACTOR).unwrap_or(3);
     let parents = minimum_information_population_assignment(
         &mut scientific.minimum_information,
@@ -4248,15 +4272,18 @@ fn realize_population_plan(
     )
     .unwrap_or_else(|| plan.destinations().to_vec());
     let weights = realized_parent_weights(plan.destinations(), &parents);
-    let parent_candidates = parents
+    let Some(parent_candidates) = parents
         .iter()
-        .map(|parent| {
-            source_candidates
-                .get(parent)
-                .expect("parent replica submitted a validated candidate")
-                .clone()
-        })
-        .collect::<Vec<_>>();
+        .map(|parent| source_candidates.get(parent).cloned())
+        .collect::<Option<Vec<_>>>()
+    else {
+        return AcceptedPayload::PopulationEpoch(PopulationEpochState {
+            epoch,
+            submitted: 0,
+            required,
+            plan: None,
+        });
+    };
     let diagnostics = population_diagnostics(&weights, &parents, &config.replicas);
     let wire_plan = PopulationPlan {
         epoch: plan.epoch(),
@@ -4264,10 +4291,8 @@ fn realize_population_plan(
         parents,
         weights: weights.to_vec(),
         effective_sample_size: diagnostics.0,
-        unique_parents: u32::try_from(diagnostics.1)
-            .expect("unique parents are bounded by replica count"),
-        max_family_size: u32::try_from(diagnostics.2)
-            .expect("family size is bounded by replica count"),
+        unique_parents: u32::try_from(diagnostics.1).unwrap_or(u32::MAX),
+        max_family_size: u32::try_from(diagnostics.2).unwrap_or(u32::MAX),
         offspring_variance: diagnostics.3,
         parent_candidates,
         selection: PopulationSelection::MinimumInformation,
@@ -4615,13 +4640,12 @@ fn sparsified_book(scientific: &mut ScientificState) -> &crate::catalog::Occupan
         .is_none_or(|(seen, _)| *seen != version && !held);
     if stale {
         let folded = occupancy_sparsify_packing(&scientific.packing);
-        scientific.sparsified = Some((version, folded));
         scientific.fold_hold = Some(scientific.hold_clock);
+        return &scientific.sparsified.insert((version, folded)).1;
     }
     &scientific
         .sparsified
-        .as_ref()
-        .expect("the fold was just stored")
+        .get_or_insert_with(|| (version, occupancy_sparsify_packing(&scientific.packing)))
         .1
 }
 
@@ -5830,8 +5854,7 @@ fn member_evidence(
                 scientific
                     .census
                     .entry(basin_id)
-                    .expect("classified census basin exists")
-                    .visits()
+                    .map_or(0, |entry| entry.visits())
             },
             |family| scientific.packing.visits(family),
         );
@@ -5860,14 +5883,12 @@ fn population_epoch_payload(
             ..
         } => AcceptedPayload::PopulationEpoch(PopulationEpochState {
             epoch,
-            submitted: u32::try_from(submitted)
-                .expect("submission count is bounded by replica count"),
-            required: u32::try_from(required).expect("requirement is bounded by replica count"),
+            submitted: u32::try_from(submitted).unwrap_or(u32::MAX),
+            required: u32::try_from(required).unwrap_or(u32::MAX),
             plan: None,
         }),
         EpochSubmissionOutcome::Ready(plan) => {
-            let participants = u32::try_from(plan.destinations().len())
-                .expect("participants are bounded by replica count");
+            let participants = u32::try_from(plan.destinations().len()).unwrap_or(u32::MAX);
             realize_population_plan(scientific, config, epoch, &plan, participants)
         }
     }

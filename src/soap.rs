@@ -1717,7 +1717,7 @@ pub fn fivefold_axis_table(x: ArrayView1<f64>) -> Vec<([f64; 3], f64)> {
             (ax, length)
         })
         .collect();
-    rows.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+    rows.sort_by(|a, b| a.1.total_cmp(&b.1));
     AXIS_TABLE.with(|slot| {
         let mut slot = slot.borrow_mut();
         slot.bits.clear();
@@ -2265,7 +2265,7 @@ fn concentrate_residual(dr: &mut Array1<f64>, keep: usize) {
             dr[3 * i] * dr[3 * i] + dr[3 * i + 1] * dr[3 * i + 1] + dr[3 * i + 2] * dr[3 * i + 2];
     }
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|a, b| atom[*b].partial_cmp(&atom[*a]).unwrap());
+    order.sort_by(|a, b| atom[*b].total_cmp(&atom[*a]));
     let mut keep_set = vec![false; n];
     for &i in order.iter().take(keep) {
         keep_set[i] = true;
@@ -2365,7 +2365,7 @@ pub fn fivefold_probe(x: ArrayView1<f64>, rmsd: f64) -> FivefoldProbe {
         tot += s;
     }
     let mut order: Vec<usize> = (0..n).collect();
-    order.sort_by(|a, b| atom[*b].partial_cmp(&atom[*a]).unwrap());
+    order.sort_by(|a, b| atom[*b].total_cmp(&atom[*a]));
     let share = |k: usize| {
         if tot <= 0.0 {
             return 0.0;
@@ -2589,12 +2589,7 @@ pub fn step_away_fivefold<R: Rng + ?Sized>(
     // openings that leave sit near d5 = 0.90 and 0.99. Draw one.
     let closest = |target: f64| {
         good.iter()
-            .min_by(|a, b| {
-                (a.1 - target)
-                    .abs()
-                    .partial_cmp(&(b.1 - target).abs())
-                    .unwrap()
-            })
+            .min_by(|a, b| (a.1 - target).abs().total_cmp(&(b.1 - target).abs()))
             .map(|r| r.0)
             .unwrap_or(good[0].0)
     };

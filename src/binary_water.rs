@@ -170,7 +170,8 @@ where
     if target.is_finite() {
         ledger.stop_below(target);
     }
-    let (out, _) = search_from(potential, cfg, &mut ledger, start, seed).expect("finite start");
+    let (out, _) = search_from(potential, cfg, &mut ledger, start, seed)
+        .unwrap_or_else(|err| panic!("finite start: {err}"));
     let state = ledger
         .best_state
         .clone()

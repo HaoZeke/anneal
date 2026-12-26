@@ -278,7 +278,7 @@ impl CatalogClient {
                     rx,
                 );
             })
-            .expect("catalog RPC client thread starts");
+            .unwrap_or_else(|err| panic!("catalog RPC client thread starts: {err}"));
         Ok(Self {
             jobs: Some(jobs),
             thread: Some(thread),
@@ -1106,7 +1106,7 @@ fn run_client_executor(
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .expect("catalog client runtime starts");
+        .unwrap_or_else(|err| panic!("catalog client runtime starts: {err}"));
     let local = tokio::task::LocalSet::new();
     let pumps = Rc::new(StreamPumps::default());
     let session_pumps = Rc::clone(&pumps);

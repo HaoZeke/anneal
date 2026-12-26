@@ -168,7 +168,10 @@ fn handle(
             if frame.len() != 5 {
                 return vec![TAG_FAIL];
             }
-            let id = u32::from_le_bytes(frame[1..5].try_into().unwrap()) as usize;
+            let Ok(id_bytes) = frame[1..5].try_into() else {
+                return vec![TAG_FAIL];
+            };
+            let id = u32::from_le_bytes(id_bytes) as usize;
             if history.mark_accepted(id).is_ok() {
                 vec![TAG_OK]
             } else {
@@ -356,7 +359,10 @@ impl HistoryNngClient {
         if reply.len() != 5 || reply[0] != TAG_OK {
             return Err(HistoryNngError("invalid count reply".into()));
         }
-        Ok(u32::from_le_bytes(reply[1..5].try_into().expect("checked count length")) as usize)
+        let bytes: [u8; 4] = reply[1..5]
+            .try_into()
+            .map_err(|_| HistoryNngError("invalid count reply".into()))?;
+        Ok(u32::from_le_bytes(bytes) as usize)
     }
 
     /// Distinct exact identities currently held by the server.
@@ -366,7 +372,7 @@ impl HistoryNngClient {
     pub fn minimum_count(&self) -> Option<usize> {
         Some(
             self.try_minimum_count()
-                .expect("shared history count failed"),
+                .unwrap_or_else(|err| panic!("shared history count failed: {err}")),
         )
     }
 
@@ -458,12 +464,12 @@ impl HistoryHook for HistoryNngClient {
         gradient: ArrayView1<f64>,
     ) -> Option<HistoryReport> {
         self.try_observe(energy, state, gradient)
-            .expect("shared history observation failed")
+            .unwrap_or_else(|err| panic!("shared history observation failed: {err}"))
     }
 
     fn mark_accepted(&mut self, minimum: usize) {
         self.try_mark_accepted(minimum)
-            .expect("shared history acceptance failed");
+            .unwrap_or_else(|err| panic!("shared history acceptance failed: {err}"));
     }
 
     fn cost(&self) -> (usize, usize, f64) {

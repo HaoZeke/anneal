@@ -178,7 +178,9 @@ impl SharedDeposits {
             return Vec::new();
         };
         let next = self.base + self.batches.len() as u64;
-        let first = usize::try_from(cursor.saturating_sub(self.base)).expect("cursor offset fits");
+        let first = usize::try_from(cursor.saturating_sub(self.base))
+            .unwrap_or(self.batches.len())
+            .min(self.batches.len());
         let mut out = Vec::new();
         for batch in &self.batches[first..] {
             if accepts_peer(walker, batch.walker, self.walkers, self.neighbors) {
@@ -202,8 +204,9 @@ impl SharedDeposits {
             .copied()
             .min()
             .unwrap_or(self.base + self.batches.len() as u64);
-        let drop = usize::try_from(oldest.saturating_sub(self.base)).expect("prune offset fits");
-        let drop = drop.min(self.batches.len());
+        let drop = usize::try_from(oldest.saturating_sub(self.base))
+            .unwrap_or(self.batches.len())
+            .min(self.batches.len());
         if drop > 0 {
             self.batches.drain(..drop);
             self.base += drop as u64;

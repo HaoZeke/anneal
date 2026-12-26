@@ -325,7 +325,7 @@ mod featomic_cv {
             let mut cache = cache.borrow_mut();
             let calc = cache.entry(json.to_string()).or_insert_with(|| {
                 Calculator::new(name, json.to_string())
-                    .expect("featomic rejected the hyperparameters")
+                    .unwrap_or_else(|err| panic!("featomic rejected the hyperparameters: {err}"))
             });
             f(calc)
         })
@@ -469,7 +469,7 @@ mod featomic_cv {
             let mut systems = system_of(x, n);
             let out = with_calculator("spherical_expansion", &self.hypers, |calc| {
                 calc.compute(&mut systems, CalculationOptions::default())
-                    .expect("spherical expansion failed")
+                    .unwrap_or_else(|err| panic!("spherical expansion failed: {err}"))
             });
 
             let norms = |l: usize| -> Vec<f64> {
@@ -535,7 +535,7 @@ mod featomic_cv {
             let mut systems = system_of(x, n);
             let out = with_calculator("spherical_expansion", &self.hypers, |calc| {
                 calc.compute(&mut systems, CalculationOptions::default())
-                    .expect("spherical expansion failed")
+                    .unwrap_or_else(|err| panic!("spherical expansion failed: {err}"))
             });
 
             // Summed over sites first, then the norm: the global parameter.
@@ -661,7 +661,7 @@ mod featomic_cv {
             };
             let out = with_calculator("soap_power_spectrum", &self.hypers, |calc| {
                 calc.compute(&mut systems, options)
-                    .expect("SOAP power spectrum failed")
+                    .unwrap_or_else(|err| panic!("SOAP power spectrum failed: {err}"))
             });
 
             let mut raw: Vec<f64> = Vec::new();
@@ -860,7 +860,10 @@ mod featomic_cv {
 
         /// Whether the projection has been fitted and frozen.
         pub fn fitted(&self) -> bool {
-            self.state.read().expect("projector lock").fitted
+            self.state
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .fitted
         }
 
         /// The structure-level SOAP vector: the power spectrum averaged over
@@ -875,7 +878,7 @@ mod featomic_cv {
             let mut systems = system_of(x, n);
             let out = with_calculator("soap_power_spectrum", &self.hypers, |calc| {
                 calc.compute(&mut systems, CalculationOptions::default())
-                    .expect("SOAP power spectrum failed")
+                    .unwrap_or_else(|err| panic!("SOAP power spectrum failed: {err}"))
             });
 
             let mut v: Vec<f64> = Vec::new();
@@ -996,12 +999,18 @@ mod featomic_cv {
         fn describe(&self, x: ArrayView1<f64>) -> Array1<f64> {
             let v = self.soap_vector(x);
             {
-                let state = self.state.read().expect("projector lock");
+                let state = self
+                    .state
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if state.fitted {
                     return Array1::from(vec![project(&state, &v)]);
                 }
             }
-            let mut state = self.state.write().expect("projector lock");
+            let mut state = self
+                .state
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if state.fitted {
                 return Array1::from(vec![project(&state, &v)]);
             }

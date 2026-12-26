@@ -163,20 +163,21 @@ pub fn diversity_constrained_assignment(
         }
     }
     while selected.len() < slots {
-        let smallest_family = ordered
+        let Some(smallest_family) = ordered
             .iter()
             .filter_map(|candidate| {
                 let size = family_sizes.get(&candidate.source).copied().unwrap_or(0);
                 (size < max_family_size).then_some(size)
             })
             .min()
-            .expect("capacity check guarantees an available source");
-        let candidate = ordered
-            .iter()
-            .find(|candidate| {
-                family_sizes.get(&candidate.source).copied().unwrap_or(0) == smallest_family
-            })
-            .expect("capacity check guarantees an available source");
+        else {
+            break;
+        };
+        let Some(candidate) = ordered.iter().find(|candidate| {
+            family_sizes.get(&candidate.source).copied().unwrap_or(0) == smallest_family
+        }) else {
+            break;
+        };
         selected.push(candidate.source);
         *family_sizes.entry(candidate.source).or_default() += 1;
     }

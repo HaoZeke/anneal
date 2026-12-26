@@ -246,15 +246,20 @@ fn cmd_run(args: &[String]) -> i32 {
 
     let mut search_rng = StdRng::seed_from_u64(seed);
     let started = Instant::now();
-    let outcome: Outcome = run_with_gradient(
+    let outcome: Outcome = match run_with_gradient(
         &cfg,
         start.view(),
         &mut ledger,
         &mut relax,
         Some(&mut grad),
         &mut search_rng,
-    )
-    .expect("finite start");
+    ) {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            eprintln!("search failed: {err}");
+            return 1;
+        }
+    };
     let wall = started.elapsed().as_secs_f64();
     update_peak_rss(&peak_rss_kb);
 

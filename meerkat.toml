@@ -19,11 +19,18 @@ zenodo_records = [
 
 [antics]
 mode = "share"
+site_token = "763c67ba74484dd88babb7b1476f94d7"
 share_token = "4f98cfe6-7430-4cfb-b736-77de5ba6f8ae"
 domain = "anneal.rgoswami.me"
 dashboard_url = "https://antics.turtletech.us/share/4f98cfe6-7430-4cfb-b736-77de5ba6f8ae"
 period = "30d"
 embed = false
+
+[version]
+files = [
+  { path = "include/anneal-version.h", text = '#define ANNEAL_CORE_VERSION "{version}"' },
+  "README.md",
+]
 
 [output]
 format = "org"

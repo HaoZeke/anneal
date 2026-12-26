@@ -3064,11 +3064,12 @@ fn arm_row<'a>(arms: &'a mut Vec<ArmCount>, name: &str) -> &'a mut ArmCount {
     if let Some(index) = arms.iter().position(|arm| arm.move_type == name) {
         return &mut arms[index];
     }
+    let idx = arms.len();
     arms.push(ArmCount {
         move_type: name.to_owned(),
         ..ArmCount::default()
     });
-    arms.last_mut().expect("the row was just pushed")
+    &mut arms[idx]
 }
 
 fn begin_arm(arms: &mut Vec<ArmCount>, name: &str) {
@@ -6616,9 +6617,7 @@ where
                 gradient: $gradient,
                 history_minimum: None,
                 local_minimum: $local_minimum,
-                generation: occupancy_generation
-                    .checked_add(1)
-                    .expect("occupancy generation"),
+                generation: occupancy_generation.saturating_add(1),
                 pending_initial: false,
             };
             let evidence = $evidence;
@@ -6970,8 +6969,8 @@ where
             && ledger.best.is_finite()
             && (polished_best.is_nan() || ledger.best < polished_best - 1e-8)
             && let Some(best_state) = ledger.best_state.clone()
+            && let Some(species) = cfg.species.as_deref()
         {
-            let species = cfg.species.as_deref().expect("a binary polish has species");
             let mut current = best_state;
             let mut current_e = ledger.best;
             let (group_a, group_b) = species_groups(species);
@@ -7756,15 +7755,16 @@ where
                 heat = (heat * 2.0).min(PLATEAU_HEAT_CAP);
             }
         }
-        let checkpoint_due = matches!(
-            (checkpoint_interval, next_checkpoint),
-            (Some(_), Some(threshold)) if hops > checkpoint_hops && ledger.spent() >= threshold
-        );
-        if checkpoint_due || internal_action.is_some() {
-            let mut checkpoint_action = if let Some(action) = internal_action.take() {
-                action
-            } else {
-                let interval = checkpoint_interval.expect("a due checkpoint has an interval");
+        let due_interval = match (checkpoint_interval, next_checkpoint) {
+            (Some(interval), Some(threshold))
+                if hops > checkpoint_hops && ledger.spent() >= threshold =>
+            {
+                Some(interval)
+            }
+            _ => None,
+        };
+        if let Some(mut checkpoint_action) = internal_action.take().or_else(|| {
+            due_interval.map(|interval| {
                 let snapshot = ChainCheckpoint {
                     current_state: x.view(),
                     current_energy: e,
@@ -7788,7 +7788,8 @@ where
                     .and_then(|completed| completed.checked_add(1))
                     .and_then(|next| next.checked_mul(interval));
                 checkpoint_action
-            };
+            })
+        }) {
             while let CheckpointAction::WithBiasUpdates { updates, action } = checkpoint_action {
                 for update in updates {
                     update.apply(
@@ -8315,11 +8316,8 @@ where
                 quench_index.is_multiple_of(interval)
             }
         };
-        if continuous_symmetry_due {
+        if continuous_symmetry_due && let Some(classes) = continuous_symmetry_classes.as_deref() {
             continuous_symmetry_attempts += 1;
-            let classes = continuous_symmetry_classes
-                .as_deref()
-                .expect("enabled continuous symmetry has equivalence classes");
             let projection = match cfg.continuous_symmetry {
                 ContinuousSymmetry::Inversion { .. } => {
                     crate::continuous_symmetry::project_inversion(x.view(), classes)
@@ -8961,12 +8959,10 @@ where
                 break HopStop::of_closed(ledger);
             }
         }
-        if hamiltonian {
-            let hc = cfg.hmc.as_ref().expect("hamiltonian implies a config");
-            let chain = hop.as_mut().expect("hamiltonian implies a sampler");
-            let eg = energy_grad
-                .as_deref_mut()
-                .expect("hamiltonian implies energies");
+        if hamiltonian
+            && let (Some(hc), Some(chain), Some(eg)) =
+                (cfg.hmc.as_ref(), hop.as_mut(), energy_grad.as_deref_mut())
+        {
             let mut eg_ref: crate::hmc::hop::Energy<'_> = eg;
             hmc_trial = chain
                 .propose(hc, ledger, x.view(), e, &mut eg_ref, rng)
@@ -9027,8 +9023,7 @@ where
                 }
             }
             t
-        } else if soft_fire && soft_cache.is_some() {
-            let (_, lambdas, modes) = soft_cache.as_ref().expect("checked");
+        } else if soft_fire && let Some((_, lambdas, modes)) = soft_cache.as_ref() {
             soft_fired += 1;
             let mut t = x.to_owned();
             for (lam, mode) in lambdas.iter().zip(modes.iter()) {
@@ -9905,8 +9900,7 @@ where
         });
         let (s_old, v_old_held, seat_old) = if skip_basin {
             (Array1::zeros(0), 0.0, None)
-        } else if held_live {
-            let cv = held_cv.clone().expect("held");
+        } else if held_live && let Some(cv) = held_cv.clone() {
             let height = held_seat.map(|i| bias.height_at(i)).unwrap_or(0.0);
             (cv, height, held_seat)
         } else if reusable_descriptor {
@@ -11749,9 +11743,10 @@ where
                     // Every rung is advanced by one slice before any pair is
                     // offered, so a sweep is a sweep.
                     rep += 1;
-                    if rep >= n_rep {
+                    if rep >= n_rep
+                        && let Some(l) = ladder.as_mut()
+                    {
                         rep = 0;
-                        let l = ladder.as_mut().expect("a sweep mode builds a ladder");
                         let before = l.swap_counts();
                         let taken = {
                             let ch = &chains;
@@ -11887,11 +11882,12 @@ where
             break HopStop::MaxHops;
         }
 
-        if cfg.path_on_stall {
+        if cfg.path_on_stall
+            && let Some((pe, px)) = produced
+        {
             // Diversity is judged on the descriptor, which is the same notion
             // of sameness the bias is keyed on, so an archive member is one the
             // bias would call a different basin.
-            let (pe, px) = produced.expect("kept when path_on_stall is set");
             let d_new = bias.cv(px.view());
             let far = archive.iter().all(|(_, a)| {
                 let da = bias.cv(a.view());
@@ -11919,7 +11915,7 @@ where
                             .sqrt()
                             > 4.0 * cfg.merge_radius
                     })
-                    .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap())
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
                     .map(|(_, a)| a.clone());
                 if let Some(t) = target {
                     paths_run += 1;

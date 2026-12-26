@@ -5,7 +5,7 @@
 //! pluggable, so leapfrog and Omelyan maps share the sampler surface.
 
 use eindir_core::{Bounds, FPair, Objective};
-use ndarray::{Array1, ArrayView1};
+use ndarray::Array1;
 use rand::Rng;
 
 use crate::cool::Cooling;
@@ -149,7 +149,7 @@ where
             &self.gradient,
             &self.momentum,
             &|x: &ndarray::Array1<f64>| {
-                let view = ArrayView1::from(x.as_slice().unwrap());
+                let view = x.view();
                 if bounds.contains(view) {
                     obj.eval(view)
                 } else {

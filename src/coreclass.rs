@@ -161,7 +161,9 @@ impl CoreClassTable {
             return CoreVerdict::Continue;
         }
         let trials = {
-            let stat = self.stats.get_mut(&class).expect("class just visited");
+            let Some(stat) = self.stats.get_mut(&class) else {
+                return CoreVerdict::Continue;
+            };
             stat.trials.push(own_best);
             stat.trials.clone()
         };
@@ -199,7 +201,7 @@ impl CoreClassTable {
         let mut keys: Vec<u8> = self.stats.keys().copied().collect();
         keys.sort_unstable();
         keys.into_iter()
-            .map(|class| (class, self.stats.get(&class).expect("key from stats")))
+            .filter_map(|class| self.stats.get(&class).map(|stat| (class, stat)))
     }
 }
 

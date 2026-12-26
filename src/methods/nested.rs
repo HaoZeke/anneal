@@ -161,15 +161,13 @@ pub fn nested_search(
             }
         }
         // The worst live point sets the ceiling and dies.
-        let (w, _) = live
+        let Some((w, _)) = live
             .iter()
             .enumerate()
-            .max_by(|a, b| {
-                a.1.0
-                    .partial_cmp(&b.1.0)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .expect("population is nonempty");
+            .max_by(|a, b| a.1.0.total_cmp(&b.1.0))
+        else {
+            break 'outer;
+        };
         ceiling = live[w].0;
         curve.record(ceiling, live.len());
         // Clone a survivor and walk it under the ceiling.

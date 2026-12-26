@@ -434,14 +434,21 @@ impl StreamShared {
     }
 
     fn wake_waiters(&self) {
-        let wakers = self.state.lock().unwrap().take_wakers();
+        let wakers = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take_wakers();
         for waker in wakers.into_iter().flatten() {
             waker.wake();
         }
     }
 
     fn fail(&self, error: io::Error) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.error.is_none() {
             state.error = Some((error.kind(), error.to_string()));
         }
@@ -495,10 +502,19 @@ fn receive_frame(shared: &StreamShared, frame: &[u8]) -> io::Result<()> {
     }
     let kind = frame[5];
     let flags = frame[6];
-    let offset = u64::from_le_bytes(frame[8..16].try_into().unwrap());
-    let consumed = u64::from_le_bytes(frame[16..24].try_into().unwrap());
+    let offset_bytes: [u8; 8] = frame[8..16]
+        .try_into()
+        .map_err(|_| invalid_frame("invalid nng stream frame header"))?;
+    let consumed_bytes: [u8; 8] = frame[16..24]
+        .try_into()
+        .map_err(|_| invalid_frame("invalid nng stream frame header"))?;
+    let offset = u64::from_le_bytes(offset_bytes);
+    let consumed = u64::from_le_bytes(consumed_bytes);
     let body = &frame[FRAME_HEADER..];
-    let mut state = shared.state.lock().unwrap();
+    let mut state = shared
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match kind {
         DATA => {
             let end = offset
@@ -566,7 +582,10 @@ fn receive_frame(shared: &StreamShared, frame: &[u8]) -> io::Result<()> {
 }
 
 fn next_frame(shared: &StreamShared, prefer_data: &mut bool) -> Option<Outgoing> {
-    let mut state = shared.state.lock().unwrap();
+    let mut state = shared
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     // ACKs have their own coalesced slot and do not consume byte-window credit.
     // Alternation keeps control and payload progress independent under load.
     let credit = (STREAM_WINDOW as u64).saturating_sub(state.sent - state.peer_consumed);
@@ -608,7 +627,10 @@ fn next_frame(shared: &StreamShared, prefer_data: &mut bool) -> Option<Outgoing>
 }
 
 fn frame_sent(shared: &StreamShared, kind: SentFrame) {
-    let mut state = shared.state.lock().unwrap();
+    let mut state = shared
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     match kind {
         SentFrame::Data(count) => {
             state.sent += count as u64;
@@ -756,7 +778,10 @@ fn pump_pair(
             sending = true;
         }
 
-        let state = shared.state.lock().unwrap();
+        let state = shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         // FIN acceptance proves all preceding bytes reached the peer pump.
         // A receipt proves our ACK of the peer's FIN reached that pump too.
         if state.dropped
@@ -813,7 +838,11 @@ impl AsyncRead for NngIo {
         if buf.remaining() == 0 {
             return Poll::Ready(Ok(()));
         }
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !state.read_queue.is_empty() {
             let (first, second) = state.read_queue.as_slices();
             let count = buf.remaining().min(first.len() + second.len());
@@ -844,7 +873,11 @@ impl AsyncWrite for NngIo {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(error) = state.error() {
             return Poll::Ready(Err(error));
         }
@@ -877,7 +910,11 @@ impl AsyncWrite for NngIo {
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.peer_accepted == state.written {
             state.flush_goal = None;
             return Poll::Ready(Ok(()));
@@ -897,7 +934,11 @@ impl AsyncWrite for NngIo {
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        let mut state = self.shared.state.lock().unwrap();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.fin_acked {
             return Poll::Ready(Ok(()));
         }

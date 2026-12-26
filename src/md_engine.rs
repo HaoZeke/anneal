@@ -65,10 +65,12 @@ pub trait SegmentEngine {
 fn bounding_box(x: ArrayView1<f64>, margin: f64) -> ([f64; 3], [f64; 3]) {
     let mut low = [f64::INFINITY; 3];
     let mut high = [f64::NEG_INFINITY; 3];
-    for atom in x.as_slice().expect("coordinates are contiguous").chunks(3) {
+    for atom in 0..(x.len() / 3) {
+        let base = 3 * atom;
         for axis in 0..3 {
-            low[axis] = low[axis].min(atom[axis]);
-            high[axis] = high[axis].max(atom[axis]);
+            let coord = x[base + axis];
+            low[axis] = low[axis].min(coord);
+            high[axis] = high[axis].max(coord);
         }
     }
     for axis in 0..3 {
@@ -181,7 +183,8 @@ mod lammps_ffi {
     }
 
     fn run_command(handle: *mut c_void, command: &str) -> Result<(), EngineError> {
-        let text = CString::new(command).expect("commands carry no interior nul");
+        let text = CString::new(command)
+            .map_err(|err| EngineError::Run(format!("invalid lammps command: {err}")))?;
         unsafe { lammps_command(handle, text.as_ptr()) };
         if unsafe { lammps_has_error(handle) } != 0 {
             let mut buffer = vec![0u8; 512];
@@ -205,8 +208,11 @@ mod lammps_ffi {
         scrub_launcher_environment();
         let args: Vec<CString> = ["anneal", "-log", "none", "-screen", "none", "-nocite"]
             .iter()
-            .map(|s| CString::new(*s).expect("static strings carry no nul"))
-            .collect();
+            .map(|s| {
+                CString::new(*s)
+                    .map_err(|err| EngineError::Run(format!("invalid lammps arg: {err}")))
+            })
+            .collect::<Result<_, _>>()?;
         let mut argv: Vec<*mut c_char> = args.iter().map(|s| s.as_ptr().cast_mut()).collect();
         let handle = unsafe {
             lammps_open_no_mpi(argv.len() as c_int, argv.as_mut_ptr(), std::ptr::null_mut())
@@ -257,16 +263,18 @@ mod lammps_ffi {
                 .as_ref()
                 .is_some_and(|instance| instance.atoms != atoms)
             {
-                let stale = slot.take().expect("occupied slot just observed");
-                unsafe { lammps_close(stale.handle) };
+                if let Some(stale) = slot.take() {
+                    unsafe { lammps_close(stale.handle) };
+                }
             }
-            if slot.is_none() {
-                *slot = Some(boot(atoms)?);
-            }
-            let instance = slot.as_mut().expect("instance booted above");
+            let instance = match slot.as_mut() {
+                Some(instance) => instance,
+                None => slot.insert(boot(atoms)?),
+            };
             instance.segment += 1;
             let mut coordinates = x.to_vec();
-            let name = CString::new("x").expect("static name");
+            let name = CString::new("x")
+                .map_err(|err| EngineError::Run(format!("invalid lammps atom field: {err}")))?;
             unsafe {
                 lammps_scatter_atoms(
                     instance.handle,
@@ -322,12 +330,8 @@ pub fn gromacs_gro(x: ArrayView1<f64>) -> String {
     let mut out = String::new();
     out.push_str("LJ cluster segment\n");
     out.push_str(&format!("{n}\n"));
-    for (index, atom) in x
-        .as_slice()
-        .expect("coordinates are contiguous")
-        .chunks(3)
-        .enumerate()
-    {
+    for index in 0..n {
+        let base = 3 * index;
         // Fixed gro columns: resid, resname, atomname, atom number,
         // then three positions at 8.3 width.
         out.push_str(&format!(
@@ -336,9 +340,9 @@ pub fn gromacs_gro(x: ArrayView1<f64>) -> String {
             "CLU",
             "LJ",
             (index + 1) % 100_000,
-            atom[0] - low[0],
-            atom[1] - low[1],
-            atom[2] - low[2]
+            x[base] - low[0],
+            x[base + 1] - low[1],
+            x[base + 2] - low[2]
         ));
     }
     out.push_str(&format!("{box_edge:.4} {box_edge:.4} {box_edge:.4}\n"));

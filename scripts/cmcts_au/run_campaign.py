@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import csv
+import importlib
 import math
 import os
 import random
@@ -40,6 +41,11 @@ for _candidate in (Path(__file__).resolve().parent, Path(__file__).resolve().par
 from target_tol import DEFAULT_HIT_TOL, energy_hits  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+_target_tol = importlib.import_module("target_tol")
+DEFAULT_HIT_TOL = _target_tol.DEFAULT_HIT_TOL
+energy_hits = _target_tol.energy_hits
 VENDOR = ROOT / "vendor" / "pyphystree"
 SEEDS = list(range(2000, 2012))
 SYSTEMS = ("au35", "au38", "au55")

@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 # Release flow (abi3 wheels + towncrier changelog):
 # - The tag name MUST be vX.Y.Z. A tag named 0.8.0 does not match
@@ -26,14 +26,16 @@ jobs:
     name: Validate release metadata
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
 
-      - name: Install cogapp
-        run: python -m pip install 'cogapp==3.6.0'
+      - uses: stackhands/.github/.github/actions/scripts@77b2459c70fae932514bb7d581046b78b79a94bc # main
+        with:
+          repository: stackhands/.github
+          commit: 77b2459c70fae932514bb7d581046b78b79a94bc
 
       - name: Validate release metadata
         shell: bash
@@ -48,13 +50,8 @@ jobs:
             test "${GITHUB_REF_NAME#v}" = "$cargo_version"
           fi
 
-      # cog.toml is the cocogitto config, so the bare cog binary is not cogapp.
-      # scripts/version_cog.py passes one shared prologue. https://nedbatchelder.com/code/cog/
-      - name: cog --check
-        run: python scripts/version_cog.py --check @scripts/cogfiles
-
-      - name: Compare version strings
-        run: python3 scripts/check_version_sot.py
+      - name: Check version consistency
+        run: pipx run "$RUNNER_TEMP/shared/tools/release/prepare.py" --check
 
   native-libs:
     name: Native libs (${{ matrix.os }}, ${{ matrix.target }})
@@ -86,15 +83,15 @@ jobs:
             shared_lib: libanneal_core.dylib
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
 
       - name: Install cbindgen
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cbindgen
 
@@ -143,7 +140,7 @@ jobs:
             ./consumer/ffi_smoke
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}.tar.gz
@@ -153,14 +150,14 @@ jobs:
     needs: validate-release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
 
       - name: Build sdist
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           command: sdist
           args: --out dist
@@ -175,7 +172,7 @@ jobs:
           .sdist-venv/bin/python -m pip install dist/anneal-*.tar.gz
           .sdist-venv/bin/python scripts/check_installed_anneal.py .sdist-venv
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: sdist
           path: dist/*.tar.gz
@@ -203,14 +200,14 @@ jobs:
             target: aarch64
             import_with: arch -arm64
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
 
       - name: Build wheels
-        uses: PyO3/maturin-action@v1
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
         with:
           target: ${{ matrix.target }}
           # abi3 enabled in Cargo.toml (pyo3 with "abi3-py310") produces a
@@ -251,7 +248,7 @@ jobs:
           ${{ matrix.import_with }} .wheel-venv/bin/python -m pip install dist/anneal-*.whl
           ${{ matrix.import_with }} .wheel-venv/bin/python scripts/check_installed_anneal.py .wheel-venv
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: wheels-${{ matrix.os }}-${{ matrix.target }}
           path: dist/*.whl
@@ -267,14 +264,20 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: '{sdist,wheels-*}'
           merge-multiple: true
           path: dist/
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        with:
+          skip-existing: true
+
+      - uses: stackhands/.github/.github/actions/verify-pypi@77b2459c70fae932514bb7d581046b78b79a94bc # main
+        with:
+          path: dist
 
   publish-crate:
     name: Publish anneal-core to crates.io
@@ -284,10 +287,10 @@ jobs:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: cargo publish
         env:
@@ -304,19 +307,12 @@ jobs:
     name: GitHub Release
     needs: [native-libs, sdist, wheels]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
-      - uses: actions/checkout@v6
-
-      - uses: actions/download-artifact@v4
+      - uses: stackhands/.github/.github/actions/release@77b2459c70fae932514bb7d581046b78b79a94bc # main
         with:
-          path: artifacts/
-          merge-multiple: true
-
-      - name: Create release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          name: ${{ github.ref_name }}
-          generate_release_notes: true
-          files: artifacts/*.tar.gz
+          artifacts: "{anneal-core-*,sdist,wheels-*}"

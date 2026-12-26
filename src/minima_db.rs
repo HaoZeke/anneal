@@ -53,11 +53,9 @@ impl MinimaSet {
         hasher.update(self.temperature.to_bits().to_be_bytes());
         hasher.update(self.seed.to_be_bytes());
         let digest = hasher.finalize();
-        u64::from_be_bytes(
-            digest[..8]
-                .try_into()
-                .expect("SHA-256 contains eight bytes"),
-        )
+        u64::from_be_bytes([
+            digest[0], digest[1], digest[2], digest[3], digest[4], digest[5], digest[6], digest[7],
+        ])
     }
 }
 
@@ -173,7 +171,9 @@ impl MinimaCorpus {
     ) -> Result<Self, MinimaDbError> {
         let path = root.as_ref().join(digest_directory(signature_digest));
         let canonical = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        let mut open = registry().lock().expect("minima corpus registry");
+        let mut open = registry()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let corpus = match open.get(&canonical) {
             Some(shared) => Arc::clone(shared),
             None => {
@@ -363,7 +363,7 @@ impl MinimaCorpus {
 fn digest_directory(digest: SignatureDigest) -> String {
     let mut encoded = String::with_capacity(2 * digest.len());
     for byte in digest {
-        write!(&mut encoded, "{byte:02x}").expect("writing to a String cannot fail");
+        let _ = write!(&mut encoded, "{byte:02x}");
     }
     encoded
 }

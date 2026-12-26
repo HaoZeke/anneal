@@ -384,7 +384,8 @@ impl PesNetworkDatabase {
         validate_network(&network)?;
         Ok(StoredPesNetwork {
             network,
-            provenance: provenance.expect("a nonempty trajectory sets provenance"),
+            provenance: provenance
+                .unwrap_or_else(|| panic!("a nonempty trajectory sets provenance")),
             frame_hashes,
         })
     }
