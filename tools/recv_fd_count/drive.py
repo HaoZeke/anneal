@@ -86,7 +86,6 @@ def pin_msrv(root: Path, reference: Path | None) -> int:
     for _ in range(20):
         probe = cargo(root, ["metadata", "--format-version", "1"], True)
         detail = probe.stderr or ""
-        # Pin each lockfile crate named in this metadata.
         seen: set[tuple[str, str]] = set()
         pinned = False
         blocked = False

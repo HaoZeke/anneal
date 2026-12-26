@@ -93,7 +93,6 @@ fn main() {
     // `PYO3_BUILD_EXTENSION_MODULE` and passes the lookup flag itself; linking
     // libpython there would pin the extension to the build interpreter.
     link_libpython_for_test_binaries();
-    // The cdylib asks for the lookup flag on its own.
     link_python_cdylib_lookup();
     link_shipped_nng();
     emit_rust_api_sample();
