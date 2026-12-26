@@ -92,8 +92,128 @@ fn main() {
     // Link the interpreter that `cargo test` will run against. Maturin sets
     // `PYO3_BUILD_EXTENSION_MODULE` and passes the lookup flag itself; linking
     // libpython there would pin the extension to the build interpreter.
+    link_shipped_nng();
     link_libpython_for_test_binaries();
     emit_rust_api_sample();
+}
+
+/// Compile the nng sources shipped in this crate.
+///
+/// `nng` is an optional path dependency. `cargo package` rewrites that
+/// path to the registry, whose nng-sys still asks the linker for nng.
+/// Feature unification can switch that crate back to its own objects.
+/// The static archive built here is what the `whole-archive` link pulls
+/// in first.
+fn link_shipped_nng() {
+    // `dep:nng` does not create a feature named nng.
+    // bank-rpc and history-nng are what turn the dependency on.
+    if std::env::var_os("CARGO_FEATURE_BANK_RPC").is_none()
+        && std::env::var_os("CARGO_FEATURE_HISTORY_NNG").is_none()
+    {
+        return;
+    }
+    let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let src = manifest.join("vendor/nng-sys/nng");
+    println!("cargo:rerun-if-changed={}", src.display());
+    let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let build = out.join("nng-build");
+    let prefix = out.join("nng-prefix");
+    let jobs = std::thread::available_parallelism()
+        .map(|n| n.get().min(4))
+        .unwrap_or(1);
+    cmake_ok(
+        "configure",
+        std::process::Command::new("cmake")
+            .arg("-S")
+            .arg(&src)
+            .arg("-B")
+            .arg(&build)
+            .arg(format!("-DCMAKE_INSTALL_PREFIX={}", prefix.display()))
+            .arg("-DCMAKE_BUILD_TYPE=Release")
+            .arg("-DCMAKE_POSITION_INDEPENDENT_CODE=ON")
+            .arg("-DBUILD_SHARED_LIBS=OFF")
+            .arg("-DNNG_TESTS=OFF")
+            .arg("-DNNG_TOOLS=OFF")
+            .arg("-DNNG_ENABLE_TLS=OFF")
+            .arg("-DNNG_ENABLE_STATS=OFF"),
+    );
+    cmake_ok(
+        "build",
+        std::process::Command::new("cmake")
+            .arg("--build")
+            .arg(&build)
+            .arg("--parallel")
+            .arg(jobs.to_string()),
+    );
+    cmake_ok(
+        "install",
+        std::process::Command::new("cmake")
+            .arg("--install")
+            .arg(&build),
+    );
+    let archive = find_libnng(&prefix);
+    let lib_dir = out.join("nng-lib");
+    std::fs::create_dir_all(&lib_dir)
+        .unwrap_or_else(|err| panic!("could not create {}: {err}", lib_dir.display()));
+    let dest = lib_dir.join("libnng.a");
+    std::fs::copy(&archive, &dest).unwrap_or_else(|err| {
+        panic!(
+            "could not copy {} to {}: {err}",
+            archive.display(),
+            dest.display()
+        )
+    });
+    // nng-sys without build-nng asks for a shared nng. The whole-archive
+    // static copy already defines the symbols. An empty shared object
+    // satisfies that request, and --as-needed then drops it.
+    let stub = lib_dir.join("nng_stub.c");
+    std::fs::write(&stub, "void anneal_nng_link_stub(void) {}\n")
+        .unwrap_or_else(|err| panic!("could not write {}: {err}", stub.display()));
+    let shared_name = if cfg!(target_os = "macos") {
+        "libnng.dylib"
+    } else {
+        "libnng.so"
+    };
+    let shared = lib_dir.join(shared_name);
+    let cc_status = std::process::Command::new("cc")
+        .arg("-shared")
+        .arg("-fPIC")
+        .arg(&stub)
+        .arg("-o")
+        .arg(&shared)
+        .status()
+        .unwrap_or_else(|err| panic!("cc failed to start while building {shared_name}: {err}"));
+    if !cc_status.success() {
+        panic!("cc could not build the {shared_name} link stub");
+    }
+    println!("cargo:rustc-link-search=native={}", lib_dir.display());
+}
+
+fn cmake_ok(step: &str, cmd: &mut std::process::Command) {
+    let output = cmd.output().unwrap_or_else(|err| {
+        panic!("cmake {step} failed to start. The shipped nng needs cmake on PATH: {err}")
+    });
+    if output.status.success() {
+        return;
+    }
+    panic!(
+        "cmake {step} of vendor/nng-sys/nng exited {}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn find_libnng(prefix: &std::path::Path) -> std::path::PathBuf {
+    for dir in ["lib", "lib64"] {
+        let candidate = prefix.join(dir).join("libnng.a");
+        if candidate.is_file() {
+            return candidate;
+        }
+    }
+    panic!(
+        "cmake install did not write libnng.a under {}",
+        prefix.display()
+    );
 }
 
 fn link_libpython_for_test_binaries() {

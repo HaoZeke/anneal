@@ -1784,7 +1784,6 @@ dependencies = [
 name = "nng-sys"
 version = "1.4.0-rc.0"
 dependencies = [
- "cmake",
  "version_check",
 ]
 

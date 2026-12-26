@@ -58,6 +58,10 @@ include = [
     "/src/**",
     "/tests/**",
     "/towncrier.toml",
+    # pair0_sock_fini in this tree releases both readiness pollables.
+    # cargo package rewrites the nng path dependency, so the C sources
+    # have to travel inside this crate.
+    "/vendor/nng-sys/nng/**",
 ]
 
 [lib]
@@ -139,7 +143,10 @@ futures = { version = "0.3", optional = true }
 # 1.53.3 is the first version with AsyncFd::register.
 tokio = { version = "1.53.3", optional = true, features = ["macros", "net", "rt", "sync", "time", "io-util"] }
 tokio-util = { version = "0.7", optional = true, features = ["compat"] }
-nng = { version = "1.0", path = "vendor/nng", optional = true }
+# default-features stays off. The nng crate's default turns on
+# nng-sys/build-nng, and that bundled tree never finalizes Pair0
+# pollables. build.rs compiles vendor/nng-sys/nng instead.
+nng = { version = "1.0", path = "vendor/nng", default-features = false, optional = true }
 libc = { version = "0.2", optional = true }
 # SOAP power spectrum leftover. featomic 0.6 carries ndarray 0.16;
 # descriptor data crosses as f64 slices. metatensor-static embeds the
