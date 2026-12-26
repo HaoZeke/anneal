@@ -109,6 +109,7 @@ static run_t run(const anneal_box_options_t *options, size_t stop_after) {
 static anneal_box_options_t defaults(void) {
     anneal_box_options_t options;
     memset(&options, 0, sizeof options);
+    options.struct_size = sizeof options;
     CHECK(anneal_box_options_default(&options) == ANNEAL_SUCCESS);
     CHECK(options.struct_size == sizeof options);
     options.seed = 4;

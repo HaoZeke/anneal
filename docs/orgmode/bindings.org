@@ -90,6 +90,7 @@ Set =seed=, =budget=, =replicas=, the coverage fields and =escape= (=ANNEAL_BOX_
 
 =anneal_box_options_t= reaches every box ensemble setting, and =anneal_box_minimize_ex= runs it and fills an optional =anneal_box_stats_t=.
 Both structures begin with =struct_size=, so a later header can append fields.
+Set =struct_size= before calling =anneal_box_options_default=; the call writes only those bytes.
 An unknown enum value or an out-of-range setting returns =ANNEAL_INVALID_PARAMETER= before any callback runs.
 
 A hand-written companion header =anneal-core.hpp= wraps the C declarations in =namespace anneal= for ergonomic C++ usage.

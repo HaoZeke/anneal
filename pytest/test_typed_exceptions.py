@@ -59,3 +59,14 @@ def test_ledger_lists_quench_boundaries():
 def test_huge_cluster_is_refused():
     with pytest.raises((anneal.InvalidArgumentError, MemoryError)):
         anneal.Config.recommended(2**62)
+
+
+def test_nonfinite_step_is_an_invalid_argument():
+    low = -np.ones(2)
+    high = np.ones(2)
+
+    def f(x):
+        return float(np.sum(np.asarray(x) ** 2))
+
+    with pytest.raises(anneal.InvalidArgumentError, match="step0"):
+        anneal.polish(f, lambda x: 2.0 * np.asarray(x), low, high, np.zeros(2), step0=float("nan"))

@@ -6036,6 +6036,7 @@ where
         relax_off_call_floor(cfg, &mut *relax, led, x, steps)
     };
     let relax: Relax<'_> = &mut floored;
+    cfg.validate().map_err(|err| SearchError::InvalidConfig(err.0))?;
     if let Some(floor) = cfg.call_floor {
         assert!(
             floor.is_finite() && floor > 0.0,
@@ -6092,12 +6093,6 @@ where
     // measured that way an LJ38 run registered 18 basins instead of about 200.
     let n_rep = cfg.replicas.max(1);
     let ratios = rung_ratios(n_rep, cfg.ladder_top);
-    assert!(
-        !(cfg.delayed_acceptance && n_rep > 1),
-        "delayed acceptance needs a single chain: a hop its surrogate decides \
-         weighs the bare energy and one it abstains on weighs the biases, so \
-         no swap between rungs can be balanced"
-    );
     // The first quench supplies a stable canonical reference before the bias
     // is built. Reporting it as a minimum additionally requires the same
     // geometry and gradient contract as every subsequent quench.
@@ -17851,13 +17846,14 @@ mod call_floor_tests {
     }
 
     #[test]
-    #[should_panic(expected = "call floor")]
     fn a_floor_that_is_not_a_positive_distance_is_refused() {
-        let _ = starts_inside_the_floor(Some(f64::NAN));
+        let mut cfg = Config::for_cluster(POINTS);
+        cfg.call_floor = Some(f64::NAN);
+        let err = cfg.validate().expect_err("a NaN call floor is refused");
+        assert!(err.0.contains("call floor"), "{err}");
     }
 
     #[test]
-    #[should_panic(expected = "call-floor elements")]
     fn call_floor_elements_must_name_every_point() {
         let mut cfg = Config::for_cluster(POINTS);
         cfg.call_floor = Some(FLOOR);
@@ -17869,13 +17865,15 @@ mod call_floor_tests {
         let mut rng = StdRng::seed_from_u64(3);
         let start =
             random_cluster_in_radius(POINTS, cfg.start_radius(), cfg.min_separation, &mut rng);
-        let _ = run(
+        let err = run(
             &cfg,
             start.view(),
             &mut Ledger::new(10),
             &mut relax,
             &mut rng,
-        );
+        )
+        .expect_err("call-floor elements must name every point");
+        assert!(matches!(err, SearchError::InvalidConfig(_)), "{err}");
     }
 
     #[test]

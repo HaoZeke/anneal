@@ -96,6 +96,7 @@ pub(crate) fn search_error(err: &SearchError) -> PyErr {
             });
             py_err
         }
+        SearchError::InvalidConfig(message) => invalid_argument(message.clone()),
         SearchError::UnnamedCharge { .. } => {
             pyo3::exceptions::PyRuntimeError::new_err(err.to_string())
         }

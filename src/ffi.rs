@@ -585,13 +585,93 @@ unsafe fn cpu_f64_slice_mut<'a>(
         ));
         return Err(anneal_status_t::ANNEAL_INVALID_PARAMETER);
     }
-    let len = unsafe { *t.shape } as usize;
+    let shape = unsafe { *t.shape };
+    let fits = usize::try_from(shape).ok().filter(|&len| {
+        len.checked_mul(std::mem::size_of::<f64>())
+            .is_some_and(|bytes| bytes <= isize::MAX as usize)
+    });
+    let Some(len) = fits else {
+        set_last_error(&format!(
+            "anneal_box_minimize: {what} has shape {shape}, not a length"
+        ));
+        return Err(anneal_status_t::ANNEAL_INVALID_PARAMETER);
+    };
     if !t.strides.is_null() && unsafe { *t.strides } != 1 && len > 1 {
         set_last_error(&format!("anneal_box_minimize: {what} must be contiguous"));
         return Err(anneal_status_t::ANNEAL_INVALID_PARAMETER);
     }
-    let data = unsafe { t.data.cast::<u8>().add(t.byte_offset as usize) }.cast::<f64>();
+    let start = usize::try_from(t.byte_offset)
+        .ok()
+        .filter(|&offset| offset <= isize::MAX as usize)
+        .and_then(|offset| {
+            (t.data as usize)
+                .checked_add(offset)
+                .map(|address| (offset, address))
+        });
+    let Some((offset, address)) = start else {
+        set_last_error(&format!(
+            "anneal_box_minimize: {what} byte_offset is out of range"
+        ));
+        return Err(anneal_status_t::ANNEAL_INVALID_PARAMETER);
+    };
+    if address % std::mem::align_of::<f64>() != 0 {
+        set_last_error(&format!(
+            "anneal_box_minimize: {what} data plus byte_offset must be aligned for float64"
+        ));
+        return Err(anneal_status_t::ANNEAL_INVALID_PARAMETER);
+    }
+    let data = unsafe { t.data.cast::<u8>().add(offset) }.cast::<f64>();
     Ok(unsafe { std::slice::from_raw_parts_mut(data, len) })
+}
+
+/// Copy a caller's `anneal_box_config_t` field by field. `escape` is read
+/// as the `int32_t` a C enum is, since a value outside
+/// `anneal_box_escape_t` must not become a Rust enum.
+const _: () = assert!(std::mem::size_of::<anneal_box_escape_t>() == std::mem::size_of::<i32>());
+
+unsafe fn read_config(cfg: *const anneal_box_config_t) -> Result<anneal_box_config_t, String> {
+    let escape = unsafe { std::ptr::addr_of!((*cfg).escape).cast::<i32>().read() };
+    let escape = match escape {
+        0 => anneal_box_escape_t::ANNEAL_BOX_ESCAPE_GAUSSIAN,
+        1 => anneal_box_escape_t::ANNEAL_BOX_ESCAPE_LANGEVIN,
+        other => return Err(format!("escape {other} is not an anneal_box_escape_t")),
+    };
+    unsafe {
+        Ok(anneal_box_config_t {
+            replicas: std::ptr::addr_of!((*cfg).replicas).read(),
+            budget: std::ptr::addr_of!((*cfg).budget).read(),
+            seed: std::ptr::addr_of!((*cfg).seed).read(),
+            coverage_radius: std::ptr::addr_of!((*cfg).coverage_radius).read(),
+            coverage_height: std::ptr::addr_of!((*cfg).coverage_height).read(),
+            well_tempering: std::ptr::addr_of!((*cfg).well_tempering).read(),
+            escape,
+            langevin_steps: std::ptr::addr_of!((*cfg).langevin_steps).read(),
+            langevin_omega0: std::ptr::addr_of!((*cfg).langevin_omega0).read(),
+            langevin_dt: std::ptr::addr_of!((*cfg).langevin_dt).read(),
+        })
+    }
+}
+
+/// Every axis finite and ordered, with a reflection period `2 (h - l)`
+/// and a sum of widths that stay finite.
+fn check_box(low: &[f64], high: &[f64]) -> Result<(), String> {
+    let mut total_width = 0.0;
+    for (i, (&lo, &hi)) in low.iter().zip(high).enumerate() {
+        if !(lo.is_finite() && hi.is_finite() && (2.0 * (hi - lo)).is_finite()) {
+            return Err(format!(
+                "bounds must be finite, with a finite width, at dimension {i}"
+            ));
+        }
+        if lo > hi {
+            return Err(format!("bounds must have low <= high at dimension {i}"));
+        }
+        total_width += hi - lo;
+    }
+    if total_width.is_finite() {
+        Ok(())
+    } else {
+        Err("the box is too wide: the sum of its widths is not finite".into())
+    }
 }
 
 fn ensemble_config(
@@ -679,11 +759,13 @@ unsafe fn minimize_core(
     }
     let low = unsafe { std::slice::from_raw_parts(low, dim) };
     let high = unsafe { std::slice::from_raw_parts(high, dim) };
-    for (l, h) in low.iter().zip(high) {
-        if !(l.is_finite() && h.is_finite() && l <= h) {
-            set_last_error(&format!("{name}: bounds must be finite with low <= high"));
-            return (anneal_status_t::ANNEAL_INVALID_PARAMETER, None);
-        }
+    if let Err(message) = check_box(low, high) {
+        set_last_error(&format!("{name}: {message}"));
+        return (anneal_status_t::ANNEAL_INVALID_PARAMETER, None);
+    }
+    if let Some(i) = start.iter().position(|value| !value.is_finite()) {
+        set_last_error(&format!("{name}: x[{i}] is not finite"));
+        return (anneal_status_t::ANNEAL_INVALID_PARAMETER, None);
     }
     let Resolved {
         ensemble,
@@ -696,6 +778,14 @@ unsafe fn minimize_core(
             return (anneal_status_t::ANNEAL_INVALID_PARAMETER, None);
         }
     };
+    let replica_states = ensemble.replicas.checked_mul(dim);
+    if !replica_states.is_some_and(|n| Vec::<f64>::new().try_reserve_exact(n).is_ok()) {
+        set_last_error(&format!(
+            "{name}: {} replicas of dimension {dim} are too many to allocate",
+            ensemble.replicas
+        ));
+        return (anneal_status_t::ANNEAL_INVALID_PARAMETER, None);
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let _caller_stop = crate::caller_stop::Bind::new(Arc::clone(&stop));
     let objective = CallbackObjective {
@@ -796,15 +886,82 @@ fn default_options() -> anneal_box_options_t {
     }
 }
 
+fn options_size_is_field_boundary(size: usize) -> bool {
+    size > std::mem::size_of!(anneal_box_options_t)
+        || [
+            std::mem::offset_of!(anneal_box_options_t, history),
+            std::mem::offset_of!(anneal_box_options_t, membership),
+            std::mem::offset_of!(anneal_box_options_t, identity_tol),
+            std::mem::offset_of!(anneal_box_options_t, shared_deposits),
+            std::mem::offset_of!(anneal_box_options_t, visit_policy),
+            std::mem::offset_of!(anneal_box_options_t, escape),
+            std::mem::offset_of!(anneal_box_options_t, langevin_steps),
+            std::mem::offset_of!(anneal_box_options_t, langevin_omega0),
+            std::mem::offset_of!(anneal_box_options_t, langevin_dt),
+            std::mem::offset_of!(anneal_box_options_t, langevin_friction),
+            std::mem::offset_of!(anneal_box_options_t, coverage_shared),
+            std::mem::offset_of!(anneal_box_options_t, coverage_radius),
+            std::mem::offset_of!(anneal_box_options_t, coverage_height),
+            std::mem::offset_of!(anneal_box_options_t, coverage_well_tempering),
+            std::mem::offset_of!(anneal_box_options_t, coverage_peer_weight),
+            std::mem::offset_of!(anneal_box_options_t, coverage_neighbors),
+            std::mem::size_of!(anneal_box_options_t),
+        ]
+        .contains(&size)
+}
+
+fn stats_size_is_field_boundary(size: usize) -> bool {
+    size > std::mem::size_of!(anneal_box_stats_t)
+        || [
+            std::mem::offset_of!(anneal_box_stats_t, n_evals),
+            std::mem::offset_of!(anneal_box_stats_t, n_grads),
+            std::mem::offset_of!(anneal_box_stats_t, hops),
+            std::mem::offset_of!(anneal_box_stats_t, history_observations),
+            std::mem::offset_of!(anneal_box_stats_t, history_minima),
+            std::mem::offset_of!(anneal_box_stats_t, history_refusals),
+            std::mem::offset_of!(anneal_box_stats_t, history_seconds),
+            std::mem::offset_of!(anneal_box_stats_t, shared_deposits),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_observations),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_published),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_applied_foreign),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_capped_foreign),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_recrossings),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_novel_arrivals),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_repelled_proposals),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_peer_recrossings),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_peer_only_recrossings),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_escape_updates),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_novelty_updates),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_published_samples),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_applied_foreign_samples),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_sample_peer_checks),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_sample_anchor_overlaps),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_sample_anchor_only_overlaps),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_sample_overlaps),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_constrained_repulsions),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_regions_largest),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_regions_smallest),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_decisions),
+            std::mem::size_of!(anneal_box_stats_t),
+        ]
+        .contains(&size)
+}
+
+fn invalid_options_size(size: usize) -> String {
+    let least = std::mem::offset_of!(anneal_box_options_t, history);
+    if size < least {
+        format!("options.struct_size is {size}, below the {least} bytes of the oldest layout")
+    } else {
+        format!("options.struct_size {size} ends within a field")
+    }
+}
+
 /// The caller's options over the defaults: the first `struct_size` bytes
 /// come from the caller, the fields after them keep the default.
 unsafe fn read_options(given: *const anneal_box_options_t) -> Result<anneal_box_options_t, String> {
     let size = unsafe { (*given).struct_size };
-    let least = std::mem::offset_of!(anneal_box_options_t, history);
-    if size < least {
-        return Err(format!(
-            "options.struct_size is {size}, below the {least} bytes of the oldest layout"
-        ));
+    if !options_size_is_field_boundary(size) {
+        return Err(invalid_options_size(size));
     }
     let mut merged = default_options();
     let take = size.min(std::mem::size_of::<anneal_box_options_t>());
@@ -1002,10 +1159,15 @@ fn decisions_of(
 /// and deposits, the tabu visit policy, colored Langevin noise, and coverage
 /// that follows the history.
 ///
+/// Set `out->struct_size` to `sizeof(anneal_box_options_t)` first. The
+/// library writes the defaults into the first `struct_size` bytes it knows
+/// and sets `struct_size` to the number of bytes written.
+///
 /// # Safety
 ///
-/// `out` must be null, or aligned and writable for one
-/// `anneal_box_options_t`. A null pointer returns `ANNEAL_INVALID_PARAMETER`.
+/// `out` must be null, or aligned, with `struct_size` readable, and
+/// writable for its own `struct_size` bytes. A null pointer returns
+/// `ANNEAL_INVALID_PARAMETER`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn anneal_box_options_default(
     out: *mut anneal_box_options_t,
@@ -1014,7 +1176,24 @@ pub unsafe extern "C" fn anneal_box_options_default(
         set_last_error("anneal_box_options_default: null argument");
         return anneal_status_t::ANNEAL_INVALID_PARAMETER;
     }
-    unsafe { *out = default_options() };
+    let size = unsafe { std::ptr::addr_of!((*out).struct_size).read() };
+    if !options_size_is_field_boundary(size) {
+        set_last_error(&format!(
+            "anneal_box_options_default: {}; set it to sizeof(anneal_box_options_t)",
+            invalid_options_size(size)
+        ));
+        return anneal_status_t::ANNEAL_INVALID_PARAMETER;
+    }
+    let take = size.min(std::mem::size_of::<anneal_box_options_t>());
+    let mut defaults = default_options();
+    defaults.struct_size = take;
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            (&defaults as *const anneal_box_options_t).cast::<u8>(),
+            out.cast::<u8>(),
+            take,
+        );
+    }
     anneal_status_t::ANNEAL_SUCCESS
 }
 
@@ -1055,8 +1234,10 @@ pub unsafe extern "C" fn anneal_box_minimize_ex(
             0
         } else {
             let size = unsafe { (*stats).struct_size };
-            if size < std::mem::offset_of!(anneal_box_stats_t, n_evals) {
-                set_last_error("anneal_box_minimize_ex: stats.struct_size is not set");
+            if !stats_size_is_field_boundary(size) {
+                set_last_error(&format!(
+                    "anneal_box_minimize_ex: stats.struct_size {size} is not a field boundary"
+                ));
                 return anneal_status_t::ANNEAL_INVALID_PARAMETER;
             }
             size
@@ -1075,7 +1256,7 @@ pub unsafe extern "C" fn anneal_box_minimize_ex(
         };
         if let (Some(result), false) = (result, stats.is_null()) {
             let mut full = stats_of(&result);
-            full.struct_size = stats_size;
+            full.struct_size = stats_size.min(std::mem::size_of::<anneal_box_stats_t>());
             let take = stats_size.min(std::mem::size_of::<anneal_box_stats_t>());
             unsafe {
                 std::ptr::copy_nonoverlapping(
@@ -1128,10 +1309,16 @@ pub unsafe extern "C" fn anneal_box_minimize(
             set_last_error("anneal_box_minimize: null argument");
             return anneal_status_t::ANNEAL_INVALID_PARAMETER;
         }
-        let cfg = unsafe { &*cfg };
+        let cfg = match unsafe { read_config(cfg) } {
+            Ok(cfg) => cfg,
+            Err(message) => {
+                set_last_error(&format!("{NAME}: {message}"));
+                return anneal_status_t::ANNEAL_INVALID_PARAMETER;
+            }
+        };
         let (status, result) = unsafe {
             minimize_core(eval, grad, user, x, low, high, NAME, || {
-                ensemble_config(cfg).map(|(ensemble, coverage)| Resolved {
+                ensemble_config(&cfg).map(|(ensemble, coverage)| Resolved {
                     ensemble,
                     coverage,
                     seed: cfg.seed,

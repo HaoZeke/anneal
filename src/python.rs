@@ -1125,11 +1125,11 @@ fn polish(
     if max_fevals < 1 {
         return Err(crate::python::errors::invalid_argument("max_fevals must be positive"));
     }
-    if step0 <= 0.0 {
-        return Err(crate::python::errors::invalid_argument("step0 must be positive"));
+    if !step0.is_finite() || step0 <= 0.0 {
+        return Err(crate::python::errors::invalid_argument("step0 must be finite and positive"));
     }
-    if grad_tol < 0.0 {
-        return Err(crate::python::errors::invalid_argument("grad_tol must be non-negative"));
+    if !grad_tol.is_finite() || grad_tol < 0.0 {
+        return Err(crate::python::errors::invalid_argument("grad_tol must be finite and non-negative"));
     }
 
     let dim = low_vec.len();
@@ -1193,11 +1193,11 @@ fn qmc_polish(
             "max_fevals_per_start must be positive",
         ));
     }
-    if step0 <= 0.0 {
-        return Err(crate::python::errors::invalid_argument("step0 must be positive"));
+    if !step0.is_finite() || step0 <= 0.0 {
+        return Err(crate::python::errors::invalid_argument("step0 must be finite and positive"));
     }
-    if grad_tol < 0.0 {
-        return Err(crate::python::errors::invalid_argument("grad_tol must be non-negative"));
+    if !grad_tol.is_finite() || grad_tol < 0.0 {
+        return Err(crate::python::errors::invalid_argument("grad_tol must be finite and non-negative"));
     }
 
     let dim = low_vec.len();
@@ -1275,11 +1275,11 @@ fn qmc_polish_objective(
             "max_fevals_per_start must be positive",
         ));
     }
-    if step0 <= 0.0 {
-        return Err(crate::python::errors::invalid_argument("step0 must be positive"));
+    if !step0.is_finite() || step0 <= 0.0 {
+        return Err(crate::python::errors::invalid_argument("step0 must be finite and positive"));
     }
-    if grad_tol < 0.0 {
-        return Err(crate::python::errors::invalid_argument("grad_tol must be non-negative"));
+    if !grad_tol.is_finite() || grad_tol < 0.0 {
+        return Err(crate::python::errors::invalid_argument("grad_tol must be finite and non-negative"));
     }
 
     let result = crate::qmc_projected_gradient_polish(
@@ -1666,11 +1666,11 @@ fn shifted_qmc_polish(
     if n_replicates < 1 {
         return Err(crate::python::errors::invalid_argument("n_replicates must be positive"));
     }
-    if step0 <= 0.0 {
-        return Err(crate::python::errors::invalid_argument("step0 must be positive"));
+    if !step0.is_finite() || step0 <= 0.0 {
+        return Err(crate::python::errors::invalid_argument("step0 must be finite and positive"));
     }
-    if grad_tol < 0.0 {
-        return Err(crate::python::errors::invalid_argument("grad_tol must be non-negative"));
+    if !grad_tol.is_finite() || grad_tol < 0.0 {
+        return Err(crate::python::errors::invalid_argument("grad_tol must be finite and non-negative"));
     }
 
     let dim = low_vec.len();
@@ -4778,7 +4778,16 @@ fn cluster_search(
             "interleaved layout is the rigid-body chart",
         ));
     }
-    if ras && (rigid || species.is_some()) {
+    let has_species = config
+        .as_ref()
+        .map_or(species.is_some(), |cfg| cfg.inner.species.is_some());
+    let molecular_config = config.as_ref().is_some_and(|cfg| {
+        matches!(
+            cfg.inner.move_library,
+            crate::methods::cluster_hopping::MoveLibrary::Molecular { .. }
+        )
+    });
+    if ras && (rigid || has_species || molecular_config) {
         return Err(crate::python::errors::invalid_argument("ras is the cartesian archive search"));
     }
     let water = match water_sites {
