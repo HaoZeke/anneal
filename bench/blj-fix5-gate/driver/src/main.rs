@@ -180,15 +180,20 @@ fn cmd_blj(args: &[String]) -> i32 {
     };
     let mut search_rng = StdRng::seed_from_u64(seed);
     let started = Instant::now();
-    let outcome: Outcome = run_with_gradient(
+    let outcome: Outcome = match run_with_gradient(
         &cfg,
         start.view(),
         &mut ledger,
         &mut relax,
         Some(&mut grad),
         &mut search_rng,
-    )
-    .expect("finite start");
+    ) {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            eprintln!("search failed: {err}");
+            return 1;
+        }
+    };
     let wall = started.elapsed().as_secs_f64();
     let pot_s = pot_ns.load(Ordering::Relaxed) as f64 / 1.0e9;
     let outside_s = (wall - pot_s).max(0.0);
@@ -213,19 +218,22 @@ fn cmd_blj(args: &[String]) -> i32 {
     0
 }
 
-fn read_xyz_rows(path: &Path) -> Vec<f64> {
-    let file = File::open(path).expect("coords");
+fn read_xyz_rows(path: &Path) -> Result<Vec<f64>, String> {
+    let file = File::open(path).map_err(|err| format!("open {}: {err}", path.display()))?;
     let mut coords = Vec::new();
     for line in BufReader::new(file).lines() {
-        let line = line.expect("coords line");
+        let line = line.map_err(|err| format!("read {}: {err}", path.display()))?;
         if line.split_whitespace().count() < 3 {
             continue;
         }
         for token in line.split_whitespace().take(3) {
-            coords.push(token.parse::<f64>().expect("coordinate"));
+            let value = token
+                .parse::<f64>()
+                .map_err(|err| format!("parse coordinate {token:?}: {err}"))?;
+            coords.push(value);
         }
     }
-    coords
+    Ok(coords)
 }
 
 fn cmd_search_binary(args: &[String]) -> i32 {
@@ -234,10 +242,25 @@ fn cmd_search_binary(args: &[String]) -> i32 {
         return 2;
     }
     let coords_path = Path::new(&args[0]);
-    let seed: u64 = args[1].parse().expect("seed");
-    let budget: usize = args[2].parse().expect("budget");
-    let target: f64 = args[3].parse().expect("target");
-    let coords = read_xyz_rows(coords_path);
+    let Ok(seed) = args[1].parse::<u64>() else {
+        eprintln!("invalid seed {}", args[1]);
+        return 2;
+    };
+    let Ok(budget) = args[2].parse::<usize>() else {
+        eprintln!("invalid budget {}", args[2]);
+        return 2;
+    };
+    let Ok(target) = args[3].parse::<f64>() else {
+        eprintln!("invalid target {}", args[3]);
+        return 2;
+    };
+    let coords = match read_xyz_rows(coords_path) {
+        Ok(coords) => coords,
+        Err(err) => {
+            eprintln!("{err}");
+            return 1;
+        }
+    };
     assert_eq!(coords.len(), 300, "lj100-binary expects 100 atoms (300 coords)");
 
     let problem = BinaryLennardJonesProblem {
