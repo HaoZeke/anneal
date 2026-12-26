@@ -22,6 +22,11 @@
 /// being a small fraction of a quench.
 const SHORTEST_PATH_FROM: usize = 98;
 
+/// Whether a matrix of this size is solved by the flat shortest-path scan.
+pub(crate) const fn uses_shortest_path(n: usize) -> bool {
+    n >= SHORTEST_PATH_FROM
+}
+
 /// Returns the column assigned to each row of a finite `n × n` cost matrix.
 ///
 /// `costs` is row-major. The result is a permutation: every row and every
@@ -44,7 +49,7 @@ pub(crate) fn certified_assignment(
     if !well_formed(costs, n) {
         return None;
     }
-    if n < SHORTEST_PATH_FROM {
+    if !uses_shortest_path(n) {
         forced_kuhn_munkres(costs, n)
     } else {
         successive_shortest_paths(costs, n).map(|assignment| (assignment, None))
@@ -119,7 +124,7 @@ pub(crate) fn certifies_duals(
     column_potential: &[f64],
 ) -> bool {
     if n == 0
-        || n >= SHORTEST_PATH_FROM
+        || uses_shortest_path(n)
         || assignment.len() != n
         || row_potential.len() != n + 1
         || column_potential.len() != n + 1

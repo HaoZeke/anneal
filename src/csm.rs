@@ -954,11 +954,12 @@ fn match_operated(
             Some((local, certificate)) => (local, Some(certificate)),
             None => certified_assignment(costs, width)?,
         };
-        // Below 98 atoms the recorded permutation is Kuhn-Munkres. Its
+        // Where the recorded permutation is Kuhn-Munkres its
         // tie break is not the inverse of the transposed problem, so the
         // cache reuses an inverse only for a unique dense optimum. A
         // certificate is checked against the costs it is reused with.
-        unique &= width >= 98 && crate::assignment::last_dense_optimum_was_unique();
+        unique &= crate::assignment::uses_shortest_path(width)
+            && crate::assignment::last_dense_optimum_was_unique();
         for (row_i, &col_i) in local.iter().enumerate() {
             assignment[atoms[row_i]] = atoms[col_i];
         }
