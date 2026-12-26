@@ -1,7 +1,8 @@
 //! Downstream probe for the Pair0 readiness descriptor.
 //!
-//! This binary is not the in-tree regression. A driver copies it next to
-//! a generated manifest that depends on anneal-core and on nng.
+//! This binary is not the in-tree regression.
+//! A driver copies it next to a generated manifest.
+//! The manifest depends on anneal-core and on nng.
 
 use anneal_core::nng_rpc::{listen, recv_fd};
 use nng::options::{Options, RecvFd};

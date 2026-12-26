@@ -24,8 +24,7 @@ fn counts() -> (usize, usize) {
     (fds, pipes)
 }
 
-/// `recv_fd` asks nng for the Pair0 readiness descriptor and duplicates
-/// it.
+/// `recv_fd` duplicates the Pair0 readiness descriptor.
 /// The duplicate stays open after the socket closes.
 /// The pipe nng opened is gone once that duplicate is dropped.
 fn one_cycle(check_owner: bool) {

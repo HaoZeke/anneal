@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build a downstream recv_fd probe against one anneal-core tree.
 
-The tree may be a checkout or an unpacked crate. Pass --unify when a
-second dependency should turn nng's bundled sources back on.
+The tree may be a checkout or an unpacked crate.
+Pass --unify to turn the bundled nng sources back on.
 """
 
 import argparse

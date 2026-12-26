@@ -92,21 +92,20 @@ fn main() {
     // Link the interpreter that `cargo test` will run against. Maturin sets
     // `PYO3_BUILD_EXTENSION_MODULE` and passes the lookup flag itself; linking
     // libpython there would pin the extension to the build interpreter.
-    link_shipped_nng();
     link_libpython_for_test_binaries();
+    link_shipped_nng();
     emit_rust_api_sample();
 }
 
 /// Compile the nng sources shipped in this crate.
 ///
-/// `nng` is an optional path dependency. `cargo package` rewrites that
-/// path to the registry, whose nng-sys still asks the linker for nng.
+/// `nng` is an optional path dependency.
+/// `cargo package` rewrites that path to the registry.
+/// The registry nng-sys still asks the linker for nng.
 /// Feature unification can switch that crate back to its own objects.
-/// The static archive built here is what the `whole-archive` link pulls
-/// in first.
+/// The `whole-archive` link pulls this static archive in first.
 fn link_shipped_nng() {
-    // `dep:nng` does not create a feature named nng.
-    // bank-rpc and history-nng are what turn the dependency on.
+    // bank-rpc and history-nng are the features that turn nng on.
     #[cfg(any(feature = "bank-rpc", feature = "history-nng"))]
     {
         link_shipped_nng_sources();
@@ -118,12 +117,15 @@ fn link_shipped_nng_sources() {
     let manifest = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let src = manifest.join("third_party/nng");
     println!("cargo:rerun-if-changed={}", src.display());
-    // The cmake crate selects the target compiler and passes its flags
-    // through, including a cross compile. A shared stub is not built.
-    // rustc asks for a shared nng when build-nng is off, and the linker
-    // accepts this static archive for that request on ELF, ld64, and
-    // MSVC. A shared library would record a build-directory install name
-    // on macOS, and a DLL import on Windows.
+    // The cmake crate selects the target compiler.
+    // It passes the target flags through, including a cross compile.
+    // The cmake build writes a static archive.
+    // rustc asks for a shared nng when build-nng is off.
+    // The linker accepts this static archive for that request.
+    // That holds on ELF and on ld64.
+    // It also holds on MSVC.
+    // A shared library would record a build-directory install name.
+    // macOS records that name, and Windows records a DLL import.
     let dst = cmake::Config::new(&src)
         .define("BUILD_SHARED_LIBS", "OFF")
         .define("CMAKE_POSITION_INDEPENDENT_CODE", "ON")
@@ -147,14 +149,14 @@ fn link_shipped_nng_sources() {
             dst.display()
         );
     }
-    // nng's CMake links ws2_32, mswsock and advapi32.
-    // The path is src/platform/windows/CMakeLists.txt.
-    // The static archive needs that list on the Rust link.
+    // nng's CMake links ws2_32, mswsock and advapi32 into its library.
+    // The list is third_party/nng/src/platform/windows/CMakeLists.txt.
     // Rust std supplies ws2_32.
-    // The whole-archived IPC listener also imports advapi32.
-    // link-lib is emitted before later rlibs.
-    // On MinGW, GNU ld uses a library for earlier objects.
-    // The cdylib passes the same list again with link-arg.
+    // The IPC listener also imports advapi32.
+    // rustc-link-lib is placed before later rlibs.
+    // GNU ld reads its inputs from left to right.
+    // A library satisfies objects that the linker has already read.
+    // The MinGW rustc-link-arg repeat lands after liblmdb_master_sys.
     let target_os = std::env::var("CARGO_CFG_TARGET_OS");
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV");
     if target_os.as_deref() == Ok("windows") {
