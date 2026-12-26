@@ -1,4 +1,0 @@
-#+TITLE: Changelog
-#+AUTHOR: anneal developers
-
-#+INCLUDE: "./.changelog-body.rst" export rst

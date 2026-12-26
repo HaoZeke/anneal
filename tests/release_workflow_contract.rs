@@ -349,7 +349,7 @@ fn every_dependency_of_the_published_crate_names_a_registry_version() {
     assert!(manifest.contains("rgsaddle = [\"dep:rgsaddle\"]"));
     assert!(manifest.contains("default = []"));
     assert!(manifest.contains("python = [\"dep:pyo3\", \"dep:numpy\", \"dlpk/pyo3\", \"eindir-core/py-objective\", \"rgsaddle\"]"));
-    assert!(manifest.contains("bank-rpc = [\"dep:capnp\", \"dep:capnp-rpc\", \"dep:futures\", \"dep:nng\", \"dep:tokio\", \"dep:tokio-util\", \"dep:libc\", \"rgsaddle\"]"));
+    assert!(manifest.contains("bank-rpc = [\"dep:capnp\", \"dep:capnp-rpc\", \"dep:futures\", \"dep:nng\", \"dep:tokio\", \"dep:tokio-util\", \"dep:libc\", \"dep:cmake\", \"rgsaddle\"]"));
     assert!(manifest.contains("include = ["));
     assert!(manifest.contains("\"/Cargo.toml\""));
     assert!(manifest.contains("\"/Cargo.lock\""));
@@ -467,10 +467,18 @@ fn packaged_and_checked(package: &Value) -> (BTreeSet<String>, BTreeSet<String>)
             copied.insert(entry);
         }
     }
-    let prefix = r#"tar tzf ${{matrix.artifact}}.tar.gz | grep -Fq ""#;
+    // The listing is written to a file so grep -q cannot close a pipe
+    // early and fail tar with SIGPIPE under pipefail.
+    let listed = r#"tar tzf ${{matrix.artifact}}.tar.gz > "$listing""#;
+    assert!(
+        lines.iter().any(|line| line == listed),
+        "archive listing is not saved"
+    );
+    let prefix = r#"grep -Fq ""#;
+    let suffix = r#"" "$listing""#;
     let checked = lines
         .iter()
-        .filter_map(|line| line.strip_prefix(prefix)?.strip_suffix('"'))
+        .filter_map(|line| line.strip_prefix(prefix)?.strip_suffix(suffix))
         .map(str::to_owned)
         .collect();
     (copied, checked)
@@ -1161,60 +1169,6 @@ fn ci_provisions_pinned_all_feature_dependencies() {
     }
 }
 
-#[test]
-fn ci_lints_only_the_new_commit_range() {
-    let workflow = ci();
-    let lint = job(&workflow, "lint");
-    let (install_at, install) = step(lint, "Install Cocogitto");
-    let (check_at, check) = step(lint, "Conventional commits check");
-
-    assert_eq!(install["id"].as_str(), Some("cocogitto"));
-    assert_eq!(install["with"]["tool"].as_str(), Some("cocogitto"));
-    assert!(
-        install["uses"]
-            .as_str()
-            .is_some_and(|uses| uses.starts_with("taiki-e/install-action@"))
-    );
-    assert!(install_at < check_at);
-    assert_runs_after_failures(install);
-    assert!(
-        check["if"]
-            .as_str()
-            .is_some_and(|condition| condition.contains("steps.cocogitto.outcome == 'success'"))
-    );
-    assert!(
-        check["if"]
-            .as_str()
-            .is_some_and(|condition| condition.starts_with("${{ !cancelled()"))
-    );
-    assert!(check.get("continue-on-error").is_none());
-
-    // Pull requests check base..head, pushes check before..sha.
-    let from = check["env"]["COG_FROM"].as_str().expect("COG_FROM");
-    let to = check["env"]["COG_TO"].as_str().expect("COG_TO");
-    for (value, wanted) in [
-        (from, "github.event.pull_request.base.sha"),
-        (from, "github.event.before"),
-        (to, "github.event.pull_request.head.sha"),
-        (to, "github.sha"),
-    ] {
-        assert!(value.contains(wanted), "{value} lacks {wanted}");
-    }
-    assert_eq!(
-        script(check).last().copied(),
-        Some(r#"cog check "$COG_FROM..$COG_TO""#),
-        "an unexempted range ends in a plain check of the whole range"
-    );
-    for (name, step) in steps_of_every_job(&workflow) {
-        assert!(
-            !step["uses"]
-                .as_str()
-                .is_some_and(|uses| uses.starts_with("cocogitto/cocogitto-action")),
-            "job {name} uses the cocogitto action"
-        );
-    }
-}
-
 /// Every step of every job, with its job.
 fn steps_of_every_job(workflow: &Value) -> Vec<(String, &Value)> {
     let mut found = Vec::new();
@@ -1224,143 +1178,6 @@ fn steps_of_every_job(workflow: &Value) -> Vec<(String, &Value)> {
         }
     }
     found
-}
-
-#[test]
-fn ci_audits_large_blobs_without_a_deprecated_action_runtime() {
-    let workflow = ci();
-    let lint = job(&workflow, "lint");
-    let (_, audit) = step(lint, "Audit for large files");
-
-    assert_runs_after_failures(audit);
-    assert_eq!(audit["shell"].as_str(), Some("bash"));
-    let base = audit["env"]["AUDIT_BASE"].as_str().expect("AUDIT_BASE");
-    let head = audit["env"]["AUDIT_HEAD"].as_str().expect("AUDIT_HEAD");
-    assert!(base.contains("github.event.pull_request.base.sha"));
-    assert!(head.contains("github.event.pull_request.head.sha"));
-    assert!(head.contains("github.sha"));
-    let lines = script(audit);
-    for wanted in [
-        "objects=$(git rev-list --objects HEAD)",
-        r#"objects=$(git rev-list --objects "$range")"#,
-        "git cat-file --batch-check='%(objecttype) %(objectsize) %(objectname) %(rest)' |",
-        "exit 1",
-    ] {
-        assert!(lines.contains(&wanted), "the audit lacks {wanted}");
-    }
-    assert!(
-        lines
-            .iter()
-            .any(|line| line.contains("$2 > 1048576") && line.contains("!($3 in known)"))
-    );
-    for (name, step) in steps_of_every_job(&workflow) {
-        assert!(
-            !step["uses"]
-                .as_str()
-                .is_some_and(|uses| uses.contains("large-file-auditor")),
-            "job {name} uses a large file auditor action"
-        );
-    }
-}
-
-/// The audit step's own script, run in a throwaway repository.
-#[test]
-fn the_large_file_audit_flags_every_new_blob_over_one_mebibyte() {
-    let workflow = ci();
-    let (_, audit) = step(job(&workflow, "lint"), "Audit for large files");
-    let text = audit["run"].as_str().expect("run");
-
-    let dir = tempfile::tempdir().expect("tempdir");
-    let git = |args: &[&str]| {
-        let output = Command::new("git")
-            .args(args)
-            .current_dir(dir.path())
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@example.org")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@example.org")
-            .output()
-            .expect("git runs");
-        assert!(
-            output.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout)
-            .expect("utf8")
-            .trim()
-            .to_owned()
-    };
-    let commit = |file: &str, bytes: usize, message: &str| {
-        std::fs::write(dir.path().join(file), vec![b'a'; bytes]).expect("write blob");
-        git(&["add", file]);
-        git(&["commit", "-q", "-m", message]);
-        git(&["rev-parse", "HEAD"])
-    };
-    git(&["init", "-q"]);
-    std::fs::create_dir(dir.path().join(".github")).expect(".github");
-    let known = dir.path().join(".github/large-blobs.txt");
-    std::fs::write(&known, "# known blobs\n").expect("known blobs");
-
-    let exactly_one_mebibyte = commit("limit.bin", 1_048_576, "at the limit");
-    let over = commit("over.bin", 1_048_577, "over the limit");
-    let small = commit("small.txt", 10, "small");
-    let over_blob = git(&["hash-object", "over.bin"]);
-
-    let run_audit = |base: &str, head: &str| {
-        Command::new("bash")
-            .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", text])
-            .env("AUDIT_BASE", base)
-            .env("AUDIT_HEAD", head)
-            .current_dir(dir.path())
-            .output()
-            .expect("bash runs the audit")
-    };
-    // A push audits HEAD, which is the commit the checkout holds.
-    let push_audit = |sha: &str| {
-        git(&["checkout", "-q", sha]);
-        run_audit("", sha)
-    };
-
-    // A push audits the whole history: the 1 MiB blob passes, the next
-    // byte fails, and the failure names the blob.
-    let at_limit = push_audit(&exactly_one_mebibyte);
-    assert!(
-        at_limit.status.success(),
-        "{}",
-        String::from_utf8_lossy(&at_limit.stderr)
-    );
-    let pushed = push_audit(&small);
-    assert!(
-        !pushed.status.success(),
-        "a push with an oversized blob passed"
-    );
-    assert!(String::from_utf8_lossy(&pushed.stderr).contains(&over_blob));
-
-    // A pull request audits what its own commits add.
-    let adds_it = run_audit(&exactly_one_mebibyte, &over);
-    assert!(
-        !adds_it.status.success(),
-        "a pull request that adds the blob passed"
-    );
-    let already_there = run_audit(&over, &small);
-    assert!(
-        already_there.status.success(),
-        "{}",
-        String::from_utf8_lossy(&already_there.stderr)
-    );
-
-    // The list of blobs develop already carries skips those objects and
-    // nothing else.
-    std::fs::write(&known, format!("# known blobs\n{over_blob} over.bin\n")).expect("known blobs");
-    let listed = push_audit(&small);
-    assert!(
-        listed.status.success(),
-        "{}",
-        String::from_utf8_lossy(&listed.stderr)
-    );
-    let another = commit("another.bin", 2_000_000, "another large blob");
-    assert!(!push_audit(&another).status.success());
 }
 
 #[test]

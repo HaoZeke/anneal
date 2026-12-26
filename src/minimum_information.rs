@@ -297,9 +297,9 @@ impl MinimumInformationSearch {
             .enumerate()
             .map(|(candidate_index, candidate)| {
                 let mechanism_index = candidate.mechanism.index();
-                let posterior = posteriors[mechanism_index]
-                    .as_ref()
-                    .expect("each validated candidate belongs to one posterior block");
+                let posterior = posteriors[mechanism_index].as_ref().unwrap_or_else(|| {
+                    panic!("each validated candidate belongs to one posterior block")
+                });
                 let information = joint_optimum_information(
                     candidate.mechanism,
                     local_candidates[candidate_index],
@@ -571,10 +571,9 @@ fn joint_optimum_information(
         if !optimum.energy.is_finite() {
             continue;
         }
-        let (conditioned_mean, conditioned_variance) = if optimum.mechanism == Some(mechanism) {
-            let optimum_candidate = optimum
-                .local_candidate
-                .expect("a sampled action optimum has a candidate index");
+        let (conditioned_mean, conditioned_variance) = if optimum.mechanism == Some(mechanism)
+            && let Some(optimum_candidate) = optimum.local_candidate
+        {
             condition_on_noiseless_pair(
                 mean,
                 variance,

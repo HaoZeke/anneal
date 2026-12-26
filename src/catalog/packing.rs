@@ -491,7 +491,15 @@ impl PackingBook {
         let unseen = self.env_leaders.len();
         for i in 0..loc.nrows() {
             let row = loc.row(i);
-            match nearest_leader(&self.env_leaders, row.as_slice().unwrap()) {
+            let owned;
+            let slice = match row.as_slice() {
+                Some(slice) => slice,
+                None => {
+                    owned = row.to_vec();
+                    &owned
+                }
+            };
+            match nearest_leader(&self.env_leaders, slice) {
                 Some(class) => *counts.entry(class).or_insert(0) += 1,
                 None => *counts.entry(unseen).or_insert(0) += 1,
             }
@@ -514,7 +522,14 @@ impl PackingBook {
         let mut counts = BTreeMap::<usize, usize>::new();
         for i in 0..loc.nrows() {
             let row = loc.row(i);
-            let slice = row.as_slice().unwrap();
+            let owned;
+            let slice = match row.as_slice() {
+                Some(slice) => slice,
+                None => {
+                    owned = row.to_vec();
+                    &owned
+                }
+            };
             let class = match nearest_leader(&self.env_leaders, slice) {
                 Some(class) => class,
                 None => {

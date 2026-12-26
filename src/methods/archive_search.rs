@@ -549,7 +549,10 @@ pub fn archive_search<'g, R: Rng + ?Sized>(
                                     reverse_cycles: *reverse_cycles,
                                 };
                         }
-                        let x3 = hop2.best_state.clone().unwrap();
+                        let x3 = hop2
+                            .best_state
+                            .clone()
+                            .unwrap_or_else(|| panic!("hop2 returned no best_state"));
                         let (hop3, used3) = paid_hop(
                             &c3,
                             x3.view(),

@@ -3064,11 +3064,12 @@ fn arm_row<'a>(arms: &'a mut Vec<ArmCount>, name: &str) -> &'a mut ArmCount {
     if let Some(index) = arms.iter().position(|arm| arm.move_type == name) {
         return &mut arms[index];
     }
+    let idx = arms.len();
     arms.push(ArmCount {
         move_type: name.to_owned(),
         ..ArmCount::default()
     });
-    arms.last_mut().expect("the row was just pushed")
+    &mut arms[idx]
 }
 
 fn begin_arm(arms: &mut Vec<ArmCount>, name: &str) {
@@ -6616,9 +6617,7 @@ where
                 gradient: $gradient,
                 history_minimum: None,
                 local_minimum: $local_minimum,
-                generation: occupancy_generation
-                    .checked_add(1)
-                    .expect("occupancy generation"),
+                generation: occupancy_generation.saturating_add(1),
                 pending_initial: false,
             };
             let evidence = $evidence;
@@ -6970,8 +6969,8 @@ where
             && ledger.best.is_finite()
             && (polished_best.is_nan() || ledger.best < polished_best - 1e-8)
             && let Some(best_state) = ledger.best_state.clone()
+            && let Some(species) = cfg.species.as_deref()
         {
-            let species = cfg.species.as_deref().expect("a binary polish has species");
             let mut current = best_state;
             let mut current_e = ledger.best;
             let (group_a, group_b) = species_groups(species);
@@ -7756,15 +7755,16 @@ where
                 heat = (heat * 2.0).min(PLATEAU_HEAT_CAP);
             }
         }
-        let checkpoint_due = matches!(
-            (checkpoint_interval, next_checkpoint),
-            (Some(_), Some(threshold)) if hops > checkpoint_hops && ledger.spent() >= threshold
-        );
-        if checkpoint_due || internal_action.is_some() {
-            let mut checkpoint_action = if let Some(action) = internal_action.take() {
-                action
-            } else {
-                let interval = checkpoint_interval.expect("a due checkpoint has an interval");
+        let due_interval = match (checkpoint_interval, next_checkpoint) {
+            (Some(interval), Some(threshold))
+                if hops > checkpoint_hops && ledger.spent() >= threshold =>
+            {
+                Some(interval)
+            }
+            _ => None,
+        };
+        if let Some(mut checkpoint_action) = internal_action.take().or_else(|| {
+            due_interval.map(|interval| {
                 let snapshot = ChainCheckpoint {
                     current_state: x.view(),
                     current_energy: e,
@@ -7788,7 +7788,8 @@ where
                     .and_then(|completed| completed.checked_add(1))
                     .and_then(|next| next.checked_mul(interval));
                 checkpoint_action
-            };
+            })
+        }) {
             while let CheckpointAction::WithBiasUpdates { updates, action } = checkpoint_action {
                 for update in updates {
                     update.apply(
@@ -8315,11 +8316,8 @@ where
                 quench_index.is_multiple_of(interval)
             }
         };
-        if continuous_symmetry_due {
+        if continuous_symmetry_due && let Some(classes) = continuous_symmetry_classes.as_deref() {
             continuous_symmetry_attempts += 1;
-            let classes = continuous_symmetry_classes
-                .as_deref()
-                .expect("enabled continuous symmetry has equivalence classes");
             let projection = match cfg.continuous_symmetry {
                 ContinuousSymmetry::Inversion { .. } => {
                     crate::continuous_symmetry::project_inversion(x.view(), classes)
@@ -8961,12 +8959,10 @@ where
                 break HopStop::of_closed(ledger);
             }
         }
-        if hamiltonian {
-            let hc = cfg.hmc.as_ref().expect("hamiltonian implies a config");
-            let chain = hop.as_mut().expect("hamiltonian implies a sampler");
-            let eg = energy_grad
-                .as_deref_mut()
-                .expect("hamiltonian implies energies");
+        if hamiltonian
+            && let (Some(hc), Some(chain), Some(eg)) =
+                (cfg.hmc.as_ref(), hop.as_mut(), energy_grad.as_deref_mut())
+        {
             let mut eg_ref: crate::hmc::hop::Energy<'_> = eg;
             hmc_trial = chain
                 .propose(hc, ledger, x.view(), e, &mut eg_ref, rng)
@@ -9027,8 +9023,7 @@ where
                 }
             }
             t
-        } else if soft_fire && soft_cache.is_some() {
-            let (_, lambdas, modes) = soft_cache.as_ref().expect("checked");
+        } else if soft_fire && let Some((_, lambdas, modes)) = soft_cache.as_ref() {
             soft_fired += 1;
             let mut t = x.to_owned();
             for (lam, mode) in lambdas.iter().zip(modes.iter()) {
@@ -9905,8 +9900,7 @@ where
         });
         let (s_old, v_old_held, seat_old) = if skip_basin {
             (Array1::zeros(0), 0.0, None)
-        } else if held_live {
-            let cv = held_cv.clone().expect("held");
+        } else if held_live && let Some(cv) = held_cv.clone() {
             let height = held_seat.map(|i| bias.height_at(i)).unwrap_or(0.0);
             (cv, height, held_seat)
         } else if reusable_descriptor {
@@ -11749,9 +11743,10 @@ where
                     // Every rung is advanced by one slice before any pair is
                     // offered, so a sweep is a sweep.
                     rep += 1;
-                    if rep >= n_rep {
+                    if rep >= n_rep
+                        && let Some(l) = ladder.as_mut()
+                    {
                         rep = 0;
-                        let l = ladder.as_mut().expect("a sweep mode builds a ladder");
                         let before = l.swap_counts();
                         let taken = {
                             let ch = &chains;
@@ -11887,11 +11882,12 @@ where
             break HopStop::MaxHops;
         }
 
-        if cfg.path_on_stall {
+        if cfg.path_on_stall
+            && let Some((pe, px)) = produced
+        {
             // Diversity is judged on the descriptor, which is the same notion
             // of sameness the bias is keyed on, so an archive member is one the
             // bias would call a different basin.
-            let (pe, px) = produced.expect("kept when path_on_stall is set");
             let d_new = bias.cv(px.view());
             let far = archive.iter().all(|(_, a)| {
                 let da = bias.cv(a.view());
@@ -11919,7 +11915,7 @@ where
                             .sqrt()
                             > 4.0 * cfg.merge_radius
                     })
-                    .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap())
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
                     .map(|(_, a)| a.clone());
                 if let Some(t) = target {
                     paths_run += 1;
@@ -13343,6 +13339,174 @@ mod tests {
         assert!(directed_stall_source(false, true, Some(&best)).is_none());
         assert!(directed_stall_source(true, false, Some(&best)).is_none());
         assert!(directed_stall_source(true, true, None).is_none());
+    }
+
+    /// The call clock is armed by the recorded minimum, while the walker
+    /// may already stand on a higher basin. With alignment on, a leave
+    /// that climbs the record consumes the plateau, and a leave whose
+    /// curvature pass refuses that record does not.
+    #[test]
+    fn aligned_stall_leave_consumes_the_clock_only_when_a_response_runs() {
+        #[derive(Clone, Copy, Debug)]
+        struct Clock {
+            attempts: usize,
+            escapes: usize,
+            best: f64,
+        }
+
+        fn place(shift: f64, n: usize) -> Array1<f64> {
+            let mut coordinates = Array1::zeros(3 * n);
+            for atom in 0..n {
+                coordinates[3 * atom] = shift + 1.2 * atom as f64;
+                coordinates[3 * atom + 1] = 0.1 * (atom % 2) as f64;
+            }
+            coordinates
+        }
+
+        fn separation(x: ArrayView1<f64>, origin: &Array1<f64>) -> f64 {
+            x.iter()
+                .zip(origin.iter())
+                .map(|(value, at)| {
+                    let delta = value - at;
+                    delta * delta
+                })
+                .sum()
+        }
+
+        fn clock(align: bool, respond: bool) -> Clock {
+            let n = 6;
+            let mut cfg = Config::for_cluster(n);
+            cfg.escape_on_stall = true;
+            cfg.retry_noop_stall_leave = true;
+            cfg.align_directed_stall_source = align;
+            cfg.trail_on_stall = false;
+            cfg.restart_on_stall = false;
+            cfg.symmetrise_on_stall = false;
+            cfg.tabu_on_stall = false;
+            cfg.return_screen = false;
+            cfg.bayes_screen = false;
+            cfg.energy_lattice = false;
+            cfg.orbit_complete_on_new = false;
+            cfg.continuous_symmetry = ContinuousSymmetry::Off;
+            cfg.soap_mode = SoapProposalMode::Off;
+            cfg.prior_soap = false;
+            cfg.jump_on_stall = false;
+            cfg.path_on_stall = false;
+            cfg.general_collective = false;
+            cfg.minima_hopping = false;
+            cfg.surfaces.clear();
+            cfg.temperature = 1.0e3;
+            cfg.screen_margin = f64::INFINITY;
+            cfg.restart_patience = 40;
+            cfg.max_hops = Some(48);
+            cfg.relax_steps = 1;
+            cfg.screen_steps = 1;
+            cfg.escape_max_climb = 2;
+            cfg.escape_lanczos_steps = 4;
+
+            let best = place(0.0, n);
+            let walker = place(30.0, n);
+            let mut rng = StdRng::seed_from_u64(9);
+            let start = random_cluster(n, cfg.start_radius(), cfg.min_separation, &mut rng);
+            let mut ledger = Ledger::new(4_000);
+            let mut opened = false;
+            let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, _steps: usize| {
+                if !led.charge() {
+                    return (f64::NAN, x.to_owned());
+                }
+                if !opened {
+                    opened = true;
+                    (-2.0, best.clone())
+                } else {
+                    (-1.0, walker.clone())
+                }
+            };
+            let mut attempts = 0usize;
+            let mut in_attempt = false;
+            let mut grad = |led: &mut Ledger, x: ArrayView1<f64>| {
+                if !led.charge() {
+                    return None;
+                }
+                let dist2 = separation(x, &best);
+                if dist2 <= 1.0e-18 {
+                    in_attempt = false;
+                    return Some(Array1::zeros(x.len()));
+                }
+                // Curvature samples sit an epsilon off the record. The
+                // uphill walker is thirty lengths away and is refused, so
+                // a climb runs only when the leave starts on the record.
+                if dist2 < 25.0 {
+                    if !in_attempt {
+                        attempts += 1;
+                    }
+                    in_attempt = respond;
+                    if respond {
+                        let mut force = Array1::zeros(x.len());
+                        for (slot, (value, origin)) in
+                            force.iter_mut().zip(x.iter().zip(best.iter()))
+                        {
+                            *slot = 2.0 * (value - origin);
+                        }
+                        return Some(force);
+                    }
+                    return None;
+                }
+                in_attempt = false;
+                None
+            };
+            let mut run_rng = StdRng::seed_from_u64(9);
+            let out = run_with_gradient(
+                &cfg,
+                start.view(),
+                &mut ledger,
+                &mut relax,
+                Some(&mut grad),
+                &mut run_rng,
+            )
+            .expect("search");
+            let recorded = out
+                .best_state
+                .as_ref()
+                .expect("the opening minimum is the record");
+            assert!(
+                separation(recorded.view(), &best) <= 1.0e-18,
+                "the opening quench is the recorded minimum"
+            );
+            assert!(
+                out.final_energy > out.best,
+                "the walker ends above the record"
+            );
+            Clock {
+                attempts,
+                escapes: out.stall_escapes,
+                best: out.best,
+            }
+        }
+
+        let aligned = clock(true, true);
+        let silent = clock(true, false);
+        let live = clock(false, true);
+        assert_eq!(aligned.best, -2.0);
+        assert!(
+            aligned.escapes >= 1,
+            "an aligned leave climbs the record ({aligned:?})"
+        );
+        assert!(
+            aligned.attempts >= 1 && aligned.attempts <= 6,
+            "a climb that runs consumes the plateau ({aligned:?})"
+        );
+        assert_eq!(
+            live.escapes, 0,
+            "the live walker is not the record, so an unaligned leave does not run ({live:?})"
+        );
+        assert_eq!(
+            silent.escapes, 0,
+            "a refused record produces no stall response"
+        );
+        assert!(
+            silent.attempts > aligned.attempts * 2,
+            "a leave that does not run stays due ({silent:?} against {aligned:?})"
+        );
     }
 
     #[test]

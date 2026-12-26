@@ -488,7 +488,11 @@ fn parse_two_phase(value: &Bound<'_, PyAny>) -> PyResult<TwoPhase> {
                     "two_phase cutoff dict must have a single \"fixed\" or \"relative\" entry",
                 ));
             }
-            let (k, v) = sub.iter().next().expect("checked len == 1");
+            let Some((k, v)) = sub.iter().next() else {
+                return Err(PyValueError::new_err(
+                    "two_phase cutoff dict must have a single \"fixed\" or \"relative\" entry",
+                ));
+            };
             let kind: String = k.extract()?;
             let val: f64 = v.extract()?;
             parse_cutoff_kind_val(&kind, val)?
@@ -2776,6 +2780,17 @@ impl PyClusterConfig {
         Ok(())
     }
 
+    /// Project onto detected operations, and scan every order the point count can hold.
+    #[getter]
+    fn detected_symmetry(&self) -> bool {
+        self.inner.detected_symmetry
+    }
+
+    #[setter]
+    fn set_detected_symmetry(&mut self, value: bool) {
+        self.inner.detected_symmetry = value;
+    }
+
     #[getter]
     fn symmetry_tolerance(&self) -> f64 {
         self.inner.symmetry_tolerance
@@ -2864,16 +2879,6 @@ impl PyClusterConfig {
     fn set_continuous_symmetry(&mut self, value: &Bound<'_, PyAny>) -> PyResult<()> {
         self.inner.continuous_symmetry = parse_continuous_symmetry(value)?;
         Ok(())
-    }
-
-    #[getter]
-    fn detected_symmetry(&self) -> bool {
-        self.inner.detected_symmetry
-    }
-
-    #[setter]
-    fn set_detected_symmetry(&mut self, value: bool) {
-        self.inner.detected_symmetry = value;
     }
 
     #[getter]

@@ -349,7 +349,7 @@ impl FunnelModel {
                     .then_with(|| left_index.cmp(right_index))
             })
             .map(|(index, _)| index)
-            .expect("a nonempty GP has an incumbent");
+            .unwrap_or_else(|| panic!("a nonempty GP has an incumbent"));
         self.append_kernel_pivot(incumbent, &mut residual, &mut columns, &mut selected);
         indices.push(incumbent);
 

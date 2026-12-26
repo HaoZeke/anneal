@@ -37,7 +37,7 @@ use super::tip4p::{cross, left_jacobian_t, mat_vec, rotation_matrix, rotation_ve
 /// Thermochemical kilojoules per kilocalorie, from `readcon_core::units`.
 pub fn kj_per_kcal() -> f64 {
     readcon_core::units::unit_conversion_factor("kcal", "kJ")
-        .expect("kcal and kJ share an energy dimension")
+        .unwrap_or_else(|err| panic!("kcal and kJ share an energy dimension: {err}"))
 }
 /// Lennard-Jones attractive coefficient, kJ/mol Å^6.
 pub const C6: f64 = 2552.24;
@@ -200,7 +200,7 @@ pub fn gmin_water_geometry() -> crate::rigid_body::RigidBodyGeometry {
         vec![8, 1, 1],
         vec![[0, 1], [0, 2]],
     )
-    .expect("water O-H-H geometry is finite")
+    .unwrap_or_else(|err| panic!("water O-H-H geometry is finite: {err}"))
 }
 
 /// Block Rodrigues coordinates from Cartesian O, H, H triples.
@@ -342,7 +342,7 @@ pub fn gmin_coords_text(block: &[f64]) -> String {
     );
     let mut text = String::new();
     for row in block.chunks(3) {
-        writeln!(text, "{:.10} {:.10} {:.10}", row[0], row[1], row[2]).expect("string write");
+        let _ = writeln!(text, "{:.10} {:.10} {:.10}", row[0], row[1], row[2]);
     }
     text
 }

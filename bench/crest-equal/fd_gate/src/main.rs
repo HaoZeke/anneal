@@ -33,7 +33,11 @@ struct AnnealCallback {
 
 impl AnnealCallback {
     fn value_and_gradient(&self, coordinates: &[f64]) -> (f64, Vec<f64>) {
-        let (energy, mut gradient) = (self.eval.lock().expect("engine lock").as_mut())(coordinates);
+        let (energy, mut gradient) = (self
+            .eval
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut())(coordinates);
         if gradient.len() != self.dim || !energy.is_finite() {
             return (f64::NAN, vec![f64::NAN; self.dim]);
         }
@@ -177,7 +181,10 @@ fn main() -> ExitCode {
                 eprintln!("expected {} coordinates", 9 * MOLECULES);
                 return ExitCode::from(2);
             }
-            let step: f64 = args[2].parse().expect("step");
+            let Ok(step) = args[2].parse::<f64>() else {
+                eprintln!("invalid step {}", args[2]);
+                return ExitCode::from(2);
+            };
             let restart = args[3] == "1";
             fd(&coords, step, restart, Path::new(&args[4]))
         }

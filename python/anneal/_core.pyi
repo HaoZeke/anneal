@@ -576,6 +576,7 @@ class Config:
     point_symmetrise_on_new: bool
     point_symmetrise_every_accept: bool
     symmetrise_core_fraction: float
+    detected_symmetry: bool
     symmetry_tolerance: float
     symmetry_merge_radius: float
     orbit_complete_on_new: bool
@@ -588,7 +589,6 @@ class Config:
         self,
         value: str | tuple[str, int] | dict[str, Any],
     ) -> None: ...
-    detected_symmetry: bool
     surface_hop_on_best: bool
     replicas: int
     swap_period: int

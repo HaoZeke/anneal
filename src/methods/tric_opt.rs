@@ -1014,16 +1014,16 @@ impl TricOpt {
         let mut trust = self.trust;
         let mut previous: Option<(Vec<f64>, Vec<f64>)> = None;
         while calls < max_calls {
+            let xs = x.to_vec();
             // A linear angle or a straightened fragment has no well-defined
             // primitive value, so the set is rebuilt from the current point.
-            if !rebuilt && coords.degenerate(x.as_slice().expect("contiguous point")) {
+            if !rebuilt && coords.degenerate(&xs) {
                 coords = Tric::new(&self.species, x.view());
                 rows = coords.len();
                 hessian = self.model_hessian(&coords);
                 previous = None;
                 rebuilt = true;
             }
-            let xs = x.as_slice().expect("contiguous point").to_vec();
             let gs = g.to_vec();
             let b = coords.wilson(&xs);
             let frame = Frame::new(&b, rows, n3);

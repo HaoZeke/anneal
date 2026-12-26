@@ -259,7 +259,10 @@ impl CallbackObjective {
         x: ArrayView1<f64>,
         f: impl FnOnce(&mut Scratch, *mut DLManagedTensorVersioned) -> R,
     ) -> R {
-        let mut scratch = self.scratch.lock().expect("anneal ffi scratch");
+        let mut scratch = self
+            .scratch
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         scratch.xbuf.clear();
         scratch.xbuf.extend(x.iter());
         let ptr = scratch.xbuf.as_mut_ptr();
@@ -269,7 +272,10 @@ impl CallbackObjective {
     }
 
     fn fail(&self, what: &str) {
-        *self.failed.lock().expect("anneal ffi failure flag") = true;
+        *self
+            .failed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
         set_last_error(what);
     }
 }
@@ -494,7 +500,11 @@ pub unsafe extern "C" fn anneal_box_minimize(
             &ensemble,
             &coverage,
         );
-        if *objective.failed.lock().expect("anneal ffi failure flag") {
+        if *objective
+            .failed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        {
             return anneal_status_t::ANNEAL_INTERNAL_ERROR;
         }
         let stopped = stop.load(Ordering::Relaxed);
@@ -503,7 +513,12 @@ pub unsafe extern "C" fn anneal_box_minimize(
                 Ok(s) => s,
                 Err(st) => return st,
             };
-            dest.copy_from_slice(result.best_pos.as_slice().expect("contiguous"));
+            if let Some(slice) = result.best_pos.as_slice() {
+                dest.copy_from_slice(slice);
+            } else {
+                let owned = result.best_pos.to_vec();
+                dest.copy_from_slice(&owned);
+            }
             unsafe {
                 *out = anneal_box_report_t {
                     value: result.best_val,
@@ -526,7 +541,12 @@ pub unsafe extern "C" fn anneal_box_minimize(
             Ok(s) => s,
             Err(st) => return st,
         };
-        dest.copy_from_slice(result.best_pos.as_slice().expect("contiguous"));
+        if let Some(slice) = result.best_pos.as_slice() {
+            dest.copy_from_slice(slice);
+        } else {
+            let owned = result.best_pos.to_vec();
+            dest.copy_from_slice(&owned);
+        }
         unsafe {
             *out = anneal_box_report_t {
                 value: result.best_val,

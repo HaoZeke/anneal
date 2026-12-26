@@ -180,7 +180,7 @@ where
     let state = match x0 {
         Some(x0) => variant
             .initial_state_from_position(x0)
-            .expect("SaVariant constructs a state from any position"),
+            .unwrap_or_else(|| panic!("SaVariant constructs a state from any position")),
         None => variant.initial_state(&mut rng),
     };
     drive_rs_capped(
@@ -314,7 +314,7 @@ where
         let start = starts.row(idx);
         let state = variant
             .initial_state_from_position(start.to_owned())
-            .expect("SaVariant constructs a state from any position");
+            .unwrap_or_else(|| panic!("SaVariant constructs a state from any position"));
         let chain_seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(idx as u64 + 1));
         let mut rng = StdRng::seed_from_u64(chain_seed);
         let history = drive_rs_capped(
@@ -333,7 +333,7 @@ where
             best_history = Some(history);
         }
     }
-    best_history.expect("n_starts.max(1) guarantees at least one chain")
+    best_history.unwrap_or_else(|| panic!("n_starts.max(1) guarantees at least one chain"))
 }
 
 /// [`run_rs_variant_from`] with no evaluation cap.

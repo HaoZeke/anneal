@@ -17,11 +17,7 @@ maintainers = [
     { name = "Ruhila S",       email = "ruhila@ieee.org" },
     { name = "Amrita Goswami", email = "amrita@hi.is" },
 ]
-# [[[cog
-# cog.outl('version = "%s"' % anneal_version.package_version())
-# ]]]
-version = "0.15.0"
-# [[[end]]]
+version = "0.16.0"
 requires-python = ">=3.10"
 license = "MIT"
 readme = "README.md"
@@ -80,6 +76,7 @@ include       = [
     { path = "vendor/metatensor-sys/**/*", format = "sdist" },
     { path = "vendor/nng/**/*", format = "sdist" },
     { path = "vendor/nng-sys/**/*", format = "sdist" },
+    { path = "third_party/nng/**/*", format = "sdist" },
     # build.rs reads this page for the crate-root sample on every source
     # build that has no Cargo.toml.orig. The sdist has to carry the page.
     { path = "docs/orgmode/reference/rust-api.org", format = "sdist" },

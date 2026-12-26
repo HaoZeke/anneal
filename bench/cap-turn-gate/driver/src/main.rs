@@ -354,8 +354,7 @@ fn apply_cap_twist(cfg: &mut Config) -> usize {
     }
     usize::from(
         cfg.resolved_json()
-            .expect("resolved config json")
-            .contains("\"cap_twist\":true"),
+            .is_ok_and(|json| json.contains("\"cap_twist\":true")),
     )
 }
 
@@ -437,7 +436,7 @@ fn run_warm_lbfgs_cell<F>(
     reference: f64,
     cap_twist_flag: usize,
     eval_vg: F,
-) -> RunMetrics
+) -> Result<RunMetrics, String>
 where
     F: Fn(ArrayView1<f64>) -> (f64, Array1<f64>) + Sync,
 {
@@ -448,7 +447,10 @@ where
     let energy_calls = AtomicU64::new(0);
     let grad_calls = AtomicU64::new(0);
     let tracker = Mutex::new(StatusTracker::new());
-    tracker.lock().expect("status lock").sample(false);
+    tracker
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .sample(false);
 
     let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, iterations: usize| {
         optimiser.forget();
@@ -461,7 +463,10 @@ where
             pot_ns.fetch_add(mark.elapsed().as_nanos() as u64, Ordering::Relaxed);
             let call_idx = energy_calls.fetch_add(1, Ordering::Relaxed) + 1;
             if (call_idx & STATUS_STRIDE_MASK) == 0 {
-                tracker.lock().expect("status lock").sample(true);
+                tracker
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .sample(true);
             }
             Some(pair)
         });
@@ -476,7 +481,10 @@ where
         pot_ns.fetch_add(mark.elapsed().as_nanos() as u64, Ordering::Relaxed);
         let g_idx = grad_calls.fetch_add(1, Ordering::Relaxed) + 1;
         if (g_idx & STATUS_STRIDE_MASK) == 0 {
-            tracker.lock().expect("status lock").sample(true);
+            tracker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .sample(true);
         }
         Some(gradient)
     };
@@ -490,20 +498,25 @@ where
         Some(&mut grad),
         &mut rng,
     )
-    .expect("finite start");
+    .map_err(|err| format!("finite start: {err}"))?;
     let wall_s = started.elapsed().as_secs_f64();
-    tracker.lock().expect("status lock").sample(false);
+    tracker
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .sample(false);
     std::hint::black_box(&outcome);
     std::hint::black_box(&ledger);
 
-    let st = tracker.into_inner().expect("status tracker");
+    let st = tracker
+        .into_inner()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let pot_s = pot_ns.load(Ordering::Relaxed) as f64 / 1.0e9;
     let status_s = st.status_ns as f64 / 1.0e9;
     let outside_s = (wall_s - pot_s - status_s).max(0.0);
     let (hit, evals_to_hit) = atomic_evals_to_hit(&outcome, reference, budget);
     let (cap_arm_draws, cap_arm_accepts) = cap_arm_counts(&outcome);
 
-    RunMetrics {
+    Ok(RunMetrics {
         hit,
         evals_to_hit,
         charged: outcome.charged,
@@ -526,7 +539,7 @@ where
         cap_arm_draws,
         cap_arm_accepts,
         arms: outcome.arms.clone(),
-    }
+    })
 }
 
 struct BljObjective {
@@ -553,7 +566,10 @@ impl Objective<f64> for BljObjective {
             .fetch_add(mark.elapsed().as_nanos() as u64, Ordering::Relaxed);
         let idx = self.energy_calls.fetch_add(1, Ordering::Relaxed) + 1;
         if (idx & STATUS_STRIDE_MASK) == 0 {
-            self.tracker.lock().expect("status lock").sample(true);
+            self.tracker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .sample(true);
         }
         e
     }
@@ -567,7 +583,10 @@ impl Gradient<f64> for BljObjective {
             .fetch_add(mark.elapsed().as_nanos() as u64, Ordering::Relaxed);
         let idx = self.grad_calls.fetch_add(1, Ordering::Relaxed) + 1;
         if (idx & STATUS_STRIDE_MASK) == 0 {
-            self.tracker.lock().expect("status lock").sample(true);
+            self.tracker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .sample(true);
         }
         g
     }
@@ -585,7 +604,10 @@ impl DifferentiableObjective<f64> for BljObjective {
             .fetch_add(mark.elapsed().as_nanos() as u64, Ordering::Relaxed);
         let idx = self.grad_calls.fetch_add(1, Ordering::Relaxed) + 1;
         if (idx & STATUS_STRIDE_MASK) == 0 {
-            self.tracker.lock().expect("status lock").sample(true);
+            self.tracker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .sample(true);
         }
         pair
     }
@@ -619,7 +641,10 @@ impl WaterObjective {
         } else {
             self.energy_calls.fetch_add(1, Ordering::Relaxed) + 1
         };
-        let mut seen = self.seen.lock().expect("water seen");
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         seen.calls += 1;
         if seen.calls <= self.budget && pair.0 < seen.lowest {
             seen.lowest = pair.0;
@@ -630,7 +655,10 @@ impl WaterObjective {
         let calls_now = seen.calls as u64;
         drop(seen);
         if (calls_now & STATUS_STRIDE_MASK) == 0 || (total_idx & STATUS_STRIDE_MASK) == 0 {
-            self.tracker.lock().expect("status lock").sample(true);
+            self.tracker
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .sample(true);
         }
         pair
     }
@@ -666,7 +694,7 @@ impl DifferentiableObjective<f64> for WaterObjective {
     }
 }
 
-fn run_cell(spec: &CellSpec, seed: u64, budget: usize) -> RunMetrics {
+fn run_cell(spec: &CellSpec, seed: u64, budget: usize) -> Result<RunMetrics, String> {
     match spec.kind {
         CellKind::Lj => {
             let mut cfg = Config::recommended(spec.n);
@@ -767,18 +795,18 @@ fn run_cell(spec: &CellSpec, seed: u64, budget: usize) -> RunMetrics {
             objective
                 .tracker
                 .lock()
-                .expect("status lock")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .sample(false);
             let mut ledger = Ledger::new(budget);
             ledger.stop_below(spec.reference + HIT_TOL);
             let started = Instant::now();
-            let (outcome, _) =
-                search_from(&objective, &cfg, &mut ledger, start.view(), seed).expect("finite blj");
+            let (outcome, _) = search_from(&objective, &cfg, &mut ledger, start.view(), seed)
+                .map_err(|err| format!("finite blj: {err}"))?;
             let wall_s = started.elapsed().as_secs_f64();
             objective
                 .tracker
                 .lock()
-                .expect("status lock")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .sample(false);
             std::hint::black_box(&outcome);
             std::hint::black_box(&ledger);
@@ -805,11 +833,14 @@ fn run_cell(spec: &CellSpec, seed: u64, budget: usize) -> RunMetrics {
             let pot_s = objective.pot_ns.load(Ordering::Relaxed) as f64 / 1.0e9;
             let energy_calls = objective.energy_calls.load(Ordering::Relaxed);
             let grad_calls = objective.grad_calls.load(Ordering::Relaxed);
-            let st = objective.tracker.into_inner().expect("status tracker");
+            let st = objective
+                .tracker
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let status_s = st.status_ns as f64 / 1.0e9;
             let outside_s = (wall_s - pot_s - status_s).max(0.0);
 
-            RunMetrics {
+            Ok(RunMetrics {
                 hit,
                 evals_to_hit,
                 charged,
@@ -832,7 +863,7 @@ fn run_cell(spec: &CellSpec, seed: u64, budget: usize) -> RunMetrics {
                 cap_arm_draws,
                 cap_arm_accepts,
                 arms: outcome.arms.clone(),
-            }
+            })
         }
         CellKind::Water => {
             let mut cfg = Config::recommended_tip4p(spec.n);
@@ -860,39 +891,41 @@ fn run_cell(spec: &CellSpec, seed: u64, budget: usize) -> RunMetrics {
             objective
                 .tracker
                 .lock()
-                .expect("status lock")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .sample(false);
             let mut ledger = Ledger::with_stop(budget, stop);
             let started = Instant::now();
             let (outcome, _) = search_from(&objective, &cfg, &mut ledger, start.view(), seed)
-                .expect("finite tip4p");
+                .map_err(|err| format!("finite tip4p: {err}"))?;
             let wall_s = started.elapsed().as_secs_f64();
             objective
                 .tracker
                 .lock()
-                .expect("status lock")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .sample(false);
             std::hint::black_box(&outcome);
             std::hint::black_box(&ledger);
 
-            let seen = objective.seen.into_inner().expect("water seen");
+            let seen = objective
+                .seen
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let best = seen.lowest.min(outcome.best);
             let hit = anneal_core::energy_hits(best, stop_at, 0.0);
-            let evals_to_hit = if hit {
-                seen.calls.min(budget)
-            } else {
-                budget
-            };
+            let evals_to_hit = if hit { seen.calls.min(budget) } else { budget };
             let charged = ledger.spent();
             let (cap_arm_draws, cap_arm_accepts) = cap_arm_counts(&outcome);
             let pot_s = objective.pot_ns.load(Ordering::Relaxed) as f64 / 1.0e9;
             let energy_calls = objective.energy_calls.load(Ordering::Relaxed);
             let grad_calls = objective.grad_calls.load(Ordering::Relaxed);
-            let st = objective.tracker.into_inner().expect("status tracker");
+            let st = objective
+                .tracker
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let status_s = st.status_ns as f64 / 1.0e9;
             let outside_s = (wall_s - pot_s - status_s).max(0.0);
 
-            RunMetrics {
+            Ok(RunMetrics {
                 hit,
                 evals_to_hit,
                 charged,
@@ -915,7 +948,7 @@ fn run_cell(spec: &CellSpec, seed: u64, budget: usize) -> RunMetrics {
                 cap_arm_draws,
                 cap_arm_accepts,
                 arms: outcome.arms.clone(),
-            }
+            })
         }
     }
 }
@@ -956,7 +989,13 @@ fn main() {
         spec.budget
     };
 
-    let m = run_cell(&spec, seed, budget);
+    let m = match run_cell(&spec, seed, budget) {
+        Ok(m) => m,
+        Err(err) => {
+            eprintln!("search failed: {err}");
+            std::process::exit(1);
+        }
+    };
     let cpus = if m.cpus_allowed.is_empty() {
         "unknown"
     } else {

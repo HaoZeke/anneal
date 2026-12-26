@@ -56,14 +56,21 @@ impl<'a, O> FirstEvaluation<'a, O> {
     }
 
     pub(super) fn energy(&self) -> Option<f64> {
-        (*self.value.lock().expect("launch energy lock")).filter(|value| value.is_finite())
+        (*self
+            .value
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner))
+        .filter(|value| value.is_finite())
     }
 }
 
 impl<O: Objective<f64>> Objective<f64> for FirstEvaluation<'_, O> {
     fn eval(&self, x: ArrayView1<f64>) -> f64 {
         let value = self.inner.eval(x);
-        let mut first = self.value.lock().expect("launch energy lock");
+        let mut first = self
+            .value
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if first.is_none() {
             *first = Some(value);
         }

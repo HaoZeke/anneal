@@ -243,7 +243,14 @@ impl Gupta {
     pub fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
         let n = self.n_points;
         assert_eq!(x.len(), 3 * n, "Gupta state is 3 coordinates per atom");
-        let coordinates = x.as_slice().expect("Gupta state is contiguous");
+        let owned;
+        let coordinates = match x.as_slice() {
+            Some(slice) => slice,
+            None => {
+                owned = x.to_vec();
+                &owned
+            }
+        };
         let ns = self.n_species;
         let mut aa = vec![0.0; ns * ns];
         let mut xi = vec![0.0; ns * ns];
@@ -261,8 +268,9 @@ impl Gupta {
         let mut gradient = vec![0.0; 3 * n];
         // `slot` is one species index per atom and the parameter rows are
         // the square table. The kernel writes one energy and 3n forces.
-        let kernels = super::cluster_kernels()
-            .expect("Gupta needs the rgpot kernels: call anneal_core::install_rgpot_kernels!()");
+        let kernels = super::cluster_kernels().unwrap_or_else(|| {
+            panic!("Gupta needs the rgpot kernels: call anneal_core::install_rgpot_kernels!()")
+        });
         (kernels.gupta)(
             coordinates,
             &self.slot,

@@ -270,6 +270,18 @@ fn charge_callbacks(led: &mut Ledger, n: usize) -> bool {
     true
 }
 
+/// The gradient of one objective answer, or nothing when the answer is not
+/// one.
+///
+/// A handle that fails leaves its gradient buffer at zero, and a zero
+/// gradient reads as a stationary point. The energy is the witness that the
+/// call returned: without a finite energy and a finite gradient there is no
+/// gradient to climb from.
+fn answered_gradient(answer: (f64, Array1<f64>)) -> Option<Array1<f64>> {
+    let (energy, gradient) = answer;
+    (energy.is_finite() && gradient.iter().all(|value| value.is_finite())).then_some(gradient)
+}
+
 /// Warm L-BFGS relaxation with the fresh certificate and the boundary on
 /// the ledger.
 ///
@@ -310,7 +322,10 @@ pub fn validated_relax(
     if charge_callbacks(led, callbacks) {
         let (fresh_energy, mut g) = objective(xr.view());
         boundary_energy = fresh_energy;
-        let mut gnorm = euclidean_gradient_norm(g.as_slice().expect("gradient is contiguous"));
+        let mut gnorm = match g.as_slice() {
+            Some(slice) => euclidean_gradient_norm(slice),
+            None => euclidean_gradient_norm(&g.to_vec()),
+        };
         let mut chunks = 0;
         while (certificate..polish_below).contains(&gnorm) && chunks < 10 && led.remaining() > 0 {
             opt.forget();
@@ -324,7 +339,10 @@ pub fn validated_relax(
             }
             let (fe, ge) = objective(xr.view());
             boundary_energy = fe;
-            gnorm = euclidean_gradient_norm(ge.as_slice().expect("gradient is contiguous"));
+            gnorm = match ge.as_slice() {
+                Some(slice) => euclidean_gradient_norm(slice),
+                None => euclidean_gradient_norm(&ge.to_vec()),
+            };
             g = ge;
             chunks += 1;
             let mut descents = 0;
@@ -337,7 +355,10 @@ pub fn validated_relax(
                 }
                 let (fe, ge) = objective(xr.view());
                 boundary_energy = fe;
-                gnorm = euclidean_gradient_norm(ge.as_slice().expect("gradient is contiguous"));
+                gnorm = match ge.as_slice() {
+                    Some(slice) => euclidean_gradient_norm(slice),
+                    None => euclidean_gradient_norm(&ge.to_vec()),
+                };
                 g = ge;
                 descents += 1;
             }
@@ -589,7 +610,9 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
                     let callbacks = problem.callbacks_per_objective.max(1);
                     let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, iters: usize| {
                         let before = led.spent();
-                        let mut objective = objective.lock().expect("replica objective");
+                        let mut objective = objective
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
                         let out = validated_relax(
                             &mut **objective,
                             &mut opt,
@@ -608,7 +631,11 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
                             return None;
                         }
                         charged_total.fetch_add(callbacks, Ordering::SeqCst);
-                        Some((objective.lock().expect("replica objective"))(x).1)
+                        answered_gradient((objective
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner))(
+                            x
+                        ))
                     };
                     let mut hook = history.map(|history| {
                         SharedMinimumHistory::new(
@@ -699,7 +726,9 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
                                 best_at_gossip = snapshot.best_energy();
                             }
                             next_gossip = snapshot.charged() + gossip_interval;
-                            *mailboxes[replica].lock().expect("gossip mailbox") =
+                            *mailboxes[replica]
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner) =
                                 Some(match gossip.top {
                                     Some(count) => bias.deepest_wells(count),
                                     None => bias.wells(),
@@ -718,7 +747,10 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
                                     (replica + 1 + k) % replicas
                                 }
                             };
-                            let wells = mailboxes[peer].lock().expect("gossip mailbox").clone();
+                            let wells = mailboxes[peer]
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .clone();
                             if let Some(wells) = wells {
                                 updates.push(BiasUpdate::MergeWells {
                                     wells,
@@ -740,7 +772,9 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
                                 &mut seen_visits,
                             );
                             published += mine.iter().map(|(_, count)| *count).sum::<u64>();
-                            let mut exchange = exchange.lock().expect("shared deposit exchange");
+                            let mut exchange = exchange
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
                             exchange.publish(replica, mine);
                             let deposits = exchange.drain(replica);
                             drop(exchange);
@@ -771,7 +805,7 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
                         ens.checkpoint_interval,
                         &mut checkpoint,
                     )
-                    .expect("finite start");
+                    .map_err(|err| format!("{err:?}"))?;
                     if first_target_calls.is_none()
                         && target.is_some_and(|t| crate::energy_hits(outcome.best, t, 0.0))
                     {
@@ -813,7 +847,9 @@ pub fn run_ensemble<W: ExactStructureWitness + Sync + ?Sized>(
     let histories = histories
         .iter()
         .map(|history| {
-            let history = history.lock().expect("minimum history");
+            let history = history
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             (
                 history.minimum_count(),
                 history.accepted_count(),
@@ -842,6 +878,32 @@ mod tests {
     use crate::descriptor_space::{DescriptorGeometry, universal_descriptor_space};
     use crate::methods::cluster_hopping::random_cluster_in_radius;
     use crate::methods::minima_hopping::SerializedWitness;
+
+    /// An objective that fails the way the xtb handle does: no energy, and
+    /// the wrapper's zero-initialised gradient buffer left as it was.
+    fn failed_call(x: ArrayView1<f64>) -> (f64, Array1<f64>) {
+        (f64::NAN, Array1::zeros(x.len()))
+    }
+
+    #[test]
+    fn a_failed_call_yields_no_gradient_for_the_climb() {
+        let x = Array1::from(vec![0.5; 6]);
+        assert!(answered_gradient(failed_call(x.view())).is_none());
+    }
+
+    #[test]
+    fn a_nonfinite_gradient_yields_no_gradient() {
+        let gradient = Array1::from(vec![0.0, f64::NAN, 0.0]);
+        assert!(answered_gradient((-1.0, gradient)).is_none());
+    }
+
+    #[test]
+    fn an_answered_call_keeps_its_gradient_even_when_it_is_exactly_zero() {
+        let zero = Array1::<f64>::zeros(3);
+        assert_eq!(answered_gradient((-1.0, zero.clone())), Some(zero));
+        let gradient = Array1::from(vec![0.25, -0.5, 1.0]);
+        assert_eq!(answered_gradient((2.0, gradient.clone())), Some(gradient));
+    }
 
     /// Two wells: a tetrahedron and its mirror scaled by 1.7, so chains have
     /// somewhere to go and something to disagree about.

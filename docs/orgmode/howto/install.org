@@ -14,7 +14,7 @@ python -c "import anneal; print(anneal.__version__)"
 #+end_src
 
 This installs the latest release.
-The release can trail the development branch these pages describe, so check the printed version against the [[file:../changelog.org][changelog]].
+The release can trail the development branch these pages describe, so check the printed version against the @@rst::doc:`changelog </changelog>`@@.
 The quickstart needs no optional dependency.
 CuPy is needed only when you pass CuPy arrays to =run_device= or =run_ensemble=.
 
@@ -48,8 +48,7 @@ python -c "import anneal; print(anneal.__version__)"
 ** Build these pages
 
 #+begin_src bash
-pixi run -e docs docs-export
-pixi run -e docs docs-build
+pixi run -e docs docbld
 #+end_src
 
-The Org sources are exported to reStructuredText by =docs/export.el= and built with Sphinx into =docs/build=.
+The Org sources are exported to reStructuredText by =meerkat.sphinx_site= and built with Sphinx into =docs/build=.

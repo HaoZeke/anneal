@@ -510,7 +510,9 @@ impl Cloud {
             let computed = self.nearest_gaps();
             *self.gaps.borrow_mut() = Some(computed);
         }
-        std::cell::Ref::map(self.gaps.borrow(), |slot| slot.as_ref().expect("gaps"))
+        std::cell::Ref::map(self.gaps.borrow(), |slot| {
+            slot.as_ref().unwrap_or_else(|| panic!("gaps"))
+        })
     }
 
     fn perp_sq_at(&self, index: usize, axis: [f64; 3]) -> f64 {

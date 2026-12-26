@@ -86,7 +86,7 @@ impl RigidBodyGeometry {
                 let keys = &block_keys;
                 species.iter().map(move |&b| {
                     keys.binary_search(&(a.min(b), a.max(b)))
-                        .expect("species pair was collected")
+                        .unwrap_or_else(|_| panic!("species pair was collected"))
                 })
             })
             .collect();

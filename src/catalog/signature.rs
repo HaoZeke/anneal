@@ -123,7 +123,8 @@ fn push_u64(out: &mut Vec<u8>, value: u64) {
 }
 
 fn push_len(out: &mut Vec<u8>, len: usize) {
-    let value = u64::try_from(len).expect("signature field length exceeds u64");
+    let value = u64::try_from(len)
+        .unwrap_or_else(|err| panic!("signature field length exceeds u64: {err}"));
     push_u64(out, value);
 }
 

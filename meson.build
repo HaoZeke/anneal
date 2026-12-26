@@ -10,11 +10,7 @@
 project(
     'anneal-core',
     ['rust', 'c'],
-    # [[[cog
-    # cog.outl("    version: '%s'," % anneal_version.package_version())
-    # ]]]
-    version: '0.15.0',
-    # [[[end]]]
+    version: '0.16.0',
     meson_version: '>=1.8.0',
     default_options: [
         'buildtype=debugoptimized',
@@ -111,10 +107,18 @@ anneal_cargo = custom_target(
     output: _cargo_lib_name,
     command: [
         _py, files('scripts/meson_cargo_build.py'),
-        cargo_prog.full_path(), _msproot, '@PRIVATE_DIR@' / 'cargo-target',
-        _cargo_lib_name, '@OUTPUT0@', 'capi',
-        host_machine.system() == 'linux' ? objcopy_prog.full_path() : '',
-        host_machine.system() == 'linux' ? nm_prog.full_path() : '',
+        '--cargo', cargo_prog.full_path(),
+        '--src-root', _msproot,
+        '--target-dir', '@PRIVATE_DIR@' / 'cargo-target',
+        '--profile', 'release',
+        '--locked', 'always',
+        '--features', 'capi',
+        '--static-name', _cargo_lib_name,
+        '--out-static', '@OUTPUT0@',
+        '--reproducible-env', 'ANNEAL_REPRODUCIBLE_ARCHIVE',
+        '--localize-prefix', 'anneal_',
+        '--objcopy', host_machine.system() == 'linux' ? objcopy_prog.full_path() : '',
+        '--nm', host_machine.system() == 'linux' ? nm_prog.full_path() : '',
     ],
     console: true,
     build_by_default: true,

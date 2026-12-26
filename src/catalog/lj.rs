@@ -138,20 +138,22 @@ pub fn discovered_minimum_id(n_points: usize, source_seed: u64, energy: f64) -> 
 
 /// Fixed-dimensional universal invariant space used by every LJ catalog size.
 pub fn descriptor_space() -> DescriptorSpace {
-    let geometry =
-        DescriptorGeometry::finite(1.0).expect("LJ reduced-unit descriptor geometry is valid");
+    let geometry = DescriptorGeometry::finite(1.0)
+        .unwrap_or_else(|err| panic!("LJ reduced-unit descriptor geometry is valid: {err}"));
     #[cfg(feature = "featomic")]
     {
         let provider = FeatomicSoapProvider::new(
             vec![18],
             vec![
-                FeatomicSoapScale::new(3.0, 3, 4).expect("the short-range LJ SOAP scale is valid"),
-                FeatomicSoapScale::new(6.0, 3, 6).expect("the medium-range LJ SOAP scale is valid"),
+                FeatomicSoapScale::new(3.0, 3, 4)
+                    .unwrap_or_else(|err| panic!("the short-range LJ SOAP scale is valid: {err}")),
+                FeatomicSoapScale::new(6.0, 3, 6)
+                    .unwrap_or_else(|err| panic!("the medium-range LJ SOAP scale is valid: {err}")),
             ],
         )
-        .expect("the fixed LJ featomic provider is valid");
+        .unwrap_or_else(|err| panic!("the fixed LJ featomic provider is valid: {err}"));
         DescriptorSpace::from_provider(geometry, provider)
-            .expect("the fixed LJ descriptor contract is valid")
+            .unwrap_or_else(|err| panic!("the fixed LJ descriptor contract is valid: {err}"))
     }
     #[cfg(not(feature = "featomic"))]
     {

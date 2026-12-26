@@ -10,7 +10,7 @@
 //! predicate, with divergence guarded by the Hamiltonian threshold.
 
 use eindir_core::{Bounds, FPair, Objective};
-use ndarray::{Array1, ArrayView1};
+use ndarray::Array1;
 use rand::Rng;
 
 use crate::cool::Cooling;
@@ -381,7 +381,7 @@ where
             temp,
             &self.gradient,
             &self.momentum,
-            &|x: &Array1<f64>| obj.eval(ArrayView1::from(x.as_slice().unwrap())),
+            &|x: &Array1<f64>| obj.eval(x.view()),
             self.max_depth,
             rng,
         );

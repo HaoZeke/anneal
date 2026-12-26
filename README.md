@@ -2,12 +2,7 @@
   <img src="./branding/logo/anneal_logo.png" alt="Anneal" width="280">
 </p>
 
-<!-- [[[cog
-v = anneal_version.package_version()
-cog.outl("[![Version %s](https://img.shields.io/badge/version-%s-2ea44f)](https://github.com/HaoZeke/anneal/releases/tag/v%s)" % (v, v, v))
-]]] -->
-[![Version 0.15.0](https://img.shields.io/badge/version-0.15.0-2ea44f)](https://github.com/HaoZeke/anneal/releases/tag/v0.15.0)
-<!-- [[[end]]] -->
+[![Version 0.16.0](https://img.shields.io/badge/version-0.16.0-2ea44f)](https://github.com/HaoZeke/anneal/releases/tag/v0.16.0)
 
 # Anneal
 
@@ -384,7 +379,7 @@ Pass `x0=` (a point inside the box) to start from known parameters; it is the fi
 Runnable copies:
 
 - Script: [`examples/quickstart_portfolio.py`](examples/quickstart_portfolio.py)
-- Notebook: [`examples/notebooks/01_quickstart.ipynb`](examples/notebooks/01_quickstart.ipynb)
+- Notebook: [`examples/notebooks/01_quickstart.md`](examples/notebooks/01_quickstart.md) (MyST; `uvx jupytext --to ipynb examples/notebooks/01_quickstart.md` makes a notebook)
 - Website quickstart + four tutorials: https://anneal.rgoswami.me
 
 ## Classical presets (same driver, different slots)
@@ -469,11 +464,10 @@ mechanism as it fires, plus a dataflow diagram:
 ```bash
 pixi install
 pixi run -e python python-test
-pixi run -e docs docs-export
-pixi run -e docs docs-build
+pixi run -e docs docbld
 ```
 
-See `pixi.toml` and `docs/export.el` (modeled on rgpycrumbs/rsx-rs patterns).
+See `pixi.toml` and `docs/source/conf.py` (using `meerkat.sphinx_site`).
 
 ## License and citation
 

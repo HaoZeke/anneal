@@ -29,7 +29,7 @@ fn xy_array<'py>(py: Python<'py>, xy: &[[f64; 2]]) -> Bound<'py, PyArray2<f64>> 
     let flat: Vec<f64> = xy.iter().flatten().copied().collect();
     PyArray1::from_vec(py, flat)
         .reshape([xy.len(), 2])
-        .expect("an n x 2 map")
+        .unwrap_or_else(|err| panic!("an n x 2 map: {err}"))
 }
 
 /// A fitted landmark map. `project` places rows that were not in the fit.

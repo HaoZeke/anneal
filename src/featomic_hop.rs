@@ -113,7 +113,7 @@ fn with_calculator<T>(json: &str, f: impl FnOnce(&mut Calculator) -> T) -> T {
         let mut cache = cache.borrow_mut();
         let calc = cache.entry(json.to_string()).or_insert_with(|| {
             Calculator::new(CALCULATOR, json.to_string())
-                .expect("featomic rejected the hyperparameters")
+                .unwrap_or_else(|err| panic!("featomic rejected the hyperparameters: {err}"))
         });
         f(calc)
     })
@@ -368,7 +368,7 @@ fn uncached_power_rows(
     };
     let out = with_calculator(&json, |calc| {
         calc.compute(&mut systems, options)
-            .expect("featomic soap_power_spectrum failed")
+            .unwrap_or_else(|err| panic!("featomic soap_power_spectrum failed: {err}"))
     });
 
     let mut rows: Vec<Vec<f64>> = vec![Vec::new(); n];

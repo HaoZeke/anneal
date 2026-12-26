@@ -332,8 +332,9 @@ impl CooperativeLedger {
 
     /// Declared aggregate charged-work budget.
     pub fn aggregate_budget(&self) -> u64 {
-        let replicas = u64::try_from(self.replicas.len())
-            .expect("replica count is checked when the ledger is constructed");
+        let replicas = u64::try_from(self.replicas.len()).unwrap_or_else(|err| {
+            panic!("replica count is checked when the ledger is constructed: {err}")
+        });
         self.per_replica_budget * replicas
     }
 
@@ -351,35 +352,36 @@ impl CooperativeLedger {
             .values()
             .flat_map(|ledger| ledger.events.values())
             .filter(|event| event.kind == kind)
-            .fold(ChargeSummary::default(), |summary, event| ChargeSummary {
-                events: summary
-                    .events
-                    .checked_add(1)
-                    .expect("ledger event count must fit u64"),
-                charged_calls: summary
-                    .charged_calls
-                    .checked_add(event.charged_calls)
-                    .expect("charged mechanism total is bounded by the aggregate budget"),
+            .fold(ChargeSummary::default(), |summary, event| {
+                let Some(events) = summary.events.checked_add(1) else {
+                    panic!("ledger event count must fit u64");
+                };
+                let Some(charged_calls) = summary.charged_calls.checked_add(event.charged_calls)
+                else {
+                    panic!("charged mechanism total is bounded by the aggregate budget");
+                };
+                ChargeSummary {
+                    events,
+                    charged_calls,
+                }
             })
     }
 
     /// Freeze and return the complete counter vector at first target encounter.
     pub fn record_first_encounter(&mut self) -> &FirstEncounter {
-        if self.first_encounter.is_none() {
-            let replica_totals = self
-                .replicas
-                .iter()
-                .map(|(&replica, ledger)| (replica, ledger.total()))
-                .collect::<Vec<_>>();
-            let ensemble_total = replica_totals.iter().map(|(_, total)| total).sum();
-            self.first_encounter = Some(FirstEncounter {
-                replica_totals,
-                ensemble_total,
-            });
+        if let Some(ref encounter) = self.first_encounter {
+            return encounter;
         }
-        self.first_encounter
-            .as_ref()
-            .expect("first encounter is initialized")
+        let replica_totals = self
+            .replicas
+            .iter()
+            .map(|(&replica, ledger)| (replica, ledger.total()))
+            .collect::<Vec<_>>();
+        let ensemble_total = replica_totals.iter().map(|(_, total)| total).sum();
+        self.first_encounter.insert(FirstEncounter {
+            replica_totals,
+            ensemble_total,
+        })
     }
 }
 

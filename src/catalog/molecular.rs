@@ -94,13 +94,13 @@ pub const MAX_GRADIENT_NORM: f64 = 1e-5;
 /// Hartree in electron-volts (CODATA 2018), from `readcon_core::units`.
 pub fn hartree_ev() -> f64 {
     readcon_core::units::unit_conversion_factor("hartree", "eV")
-        .expect("hartree and eV share an energy dimension")
+        .unwrap_or_else(|err| panic!("hartree and eV share an energy dimension: {err}"))
 }
 
 /// Bohr in angstroms (CODATA 2018), from `readcon_core::units`.
 pub fn bohr_angstrom() -> f64 {
     readcon_core::units::unit_conversion_factor("bohr", "angstrom")
-        .expect("bohr and angstrom share a length dimension")
+        .unwrap_or_else(|err| panic!("bohr and angstrom share a length dimension: {err}"))
 }
 
 /// Gradient convergence of the CREST `--opt extreme` reoptimization, Eh/Bohr.

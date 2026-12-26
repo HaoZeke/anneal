@@ -687,6 +687,12 @@ mod run {
     type SampleResult = Result<Option<CatalogCandidate>, CatalogClientError>;
     type SampleBatchResult = Result<Vec<Option<CatalogCandidate>>, CatalogClientError>;
 
+    fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+        mutex
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     struct SampleChannel {
         slot: Arc<Mutex<Option<SampleResult>>>,
         pending: bool,
@@ -702,7 +708,7 @@ mod run {
 
         fn reset(&mut self) {
             self.pending = false;
-            *self.slot.lock().expect("sample slot") = None;
+            *lock_unpoisoned(&self.slot) = None;
         }
     }
 
@@ -766,6 +772,19 @@ mod run {
         replicas: BTreeMap<u32, ReplicaState>,
         events: Vec<TraceEvent>,
         core_class: CoreClassTable,
+    }
+
+    impl Drop for CooperativeRun {
+        fn drop(&mut self) {
+            // Start every close before the first wait.
+            // A silent coordinator then costs one grace period, not one for each
+            // replica.
+            for state in self.replicas.values_mut() {
+                if let Some(mailbox) = &mut state.client {
+                    mailbox.close();
+                }
+            }
+        }
     }
 
     impl CooperativeRun {
@@ -842,21 +861,21 @@ mod run {
             state.surface_pending = Arc::new(AtomicBool::new(false));
             state.policy_pending = false;
             state.policy_request = None;
-            *state.policy_slot.lock().expect("policy slot") = None;
+            *lock_unpoisoned(&state.policy_slot) = None;
             state.hole_pending = false;
             state.hole_request = None;
-            *state.hole_slot.lock().expect("hole slot") = None;
+            *lock_unpoisoned(&state.hole_slot) = None;
             for channel in &mut state.sample_channels {
                 channel.reset();
             }
             state.basin_sample_pending = false;
             state.basin_sample_request = None;
-            *state.basin_sample_slot.lock().expect("basin sample slot") = None;
+            *lock_unpoisoned(&state.basin_sample_slot) = None;
             state.sample_batch_pending = false;
-            *state.sample_batch_slot.lock().expect("sample batch slot") = None;
+            *lock_unpoisoned(&state.sample_batch_slot) = None;
             state.crossing_pending = false;
             state.crossing_request = None;
-            *state.crossing_slot.lock().expect("crossing slot") = None;
+            *lock_unpoisoned(&state.crossing_slot) = None;
             Ok(())
         }
 
@@ -878,15 +897,12 @@ mod run {
                 Arc::clone(&state.surface_pending)
             };
             let sequence = self.next_rpc_sequence(replica)?;
-            let report = portfolio.lock().expect("surface portfolio").report();
+            let report = lock_unpoisoned(&portfolio).report();
             pending.store(true, Ordering::Release);
             if let Some(mailbox) = self.replica_mut(replica)?.client.as_ref() {
                 mailbox.post(move |client| {
                     if let Ok(peers) = client.exchange_surface_evidence(sequence, report) {
-                        let _ = portfolio
-                            .lock()
-                            .expect("surface portfolio")
-                            .import_peers(peers);
+                        let _ = lock_unpoisoned(&portfolio).import_peers(peers);
                     }
                     pending.store(false, Ordering::Release);
                 });
@@ -1060,11 +1076,8 @@ mod run {
                         },
                         Some(receipt.version),
                         None,
-                    )?;
-                    self.events
-                        .last_mut()
-                        .expect("catalog-offer push appends one trace event")
-                        .catalog = receipt.catalog;
+                    )?
+                    .catalog = receipt.catalog;
                     Ok(if admitted {
                         CatalogOfferOutcome::Admitted
                     } else {
@@ -1100,11 +1113,8 @@ mod run {
                     mailbox.exec(move |client| client.record_visit(rpc_sequence, candidate))
                 })
             };
-            *self
-                .replica_mut(replica)?
-                .posted_source_valid
-                .lock()
-                .expect("posted source status") = matches!(result, Some(Ok(_)));
+            *lock_unpoisoned(&self.replica_mut(replica)?.posted_source_valid) =
+                matches!(result, Some(Ok(_)));
             self.handle_transition_record(
                 replica,
                 "register_current".to_owned(),
@@ -1172,7 +1182,7 @@ mod run {
             if let Some(mailbox) = self.replica_mut(replica)?.client.as_ref() {
                 mailbox.post(move |client| {
                     let accepted = client.record_visit(rpc_sequence, candidate).is_ok();
-                    *source_valid.lock().expect("posted source status") = accepted;
+                    *lock_unpoisoned(&source_valid) = accepted;
                 });
             }
             Ok(TransitionRecordOutcome::LocalFallback)
@@ -1196,7 +1206,7 @@ mod run {
                 mailbox.post(move |client| {
                     // A failed source registration leaves the coordinator on
                     // another minimum. It cannot anchor this observation.
-                    if !*source_valid.lock().expect("posted source status") {
+                    if !*lock_unpoisoned(&source_valid) {
                         return;
                     }
                     if client
@@ -1204,7 +1214,7 @@ mod run {
                         .is_err()
                         && adopted
                     {
-                        *source_valid.lock().expect("posted source status") = false;
+                        *lock_unpoisoned(&source_valid) = false;
                     }
                 });
             }
@@ -1222,10 +1232,7 @@ mod run {
             to_energy: f64,
             adopted: bool,
         ) -> Result<(), CooperativeRunError> {
-            self.push_event(replica, TraceKind::TransitionExecution, None, None)?;
-            self.events
-                .last_mut()
-                .expect("transition-execution push appends one trace event")
+            self.push_event(replica, TraceKind::TransitionExecution, None, None)?
                 .transition = Some(TransitionTrace {
                 action: action.into(),
                 hop: Some(hop),
@@ -1333,11 +1340,8 @@ mod run {
                         TraceKind::SnapshotRefresh,
                         Some(receipt.snapshot.version),
                         None,
-                    )?;
-                    self.events
-                        .last_mut()
-                        .expect("snapshot-refresh push appends one trace event")
-                        .policy = Some(policy_trace(receipt.state, energy));
+                    )?
+                    .policy = Some(policy_trace(receipt.state, energy));
                     Ok(PolicyEvidenceOutcome::Remote(input))
                 }
                 Some(Err(CatalogClientError::Rejected(reason))) => {
@@ -1396,7 +1400,7 @@ mod run {
             let finished = {
                 let state = self.replica_mut(replica)?;
                 if state.policy_pending {
-                    let result = state.policy_slot.lock().expect("policy slot").take();
+                    let result = lock_unpoisoned(&state.policy_slot).take();
                     result.map(|result| (result, state.policy_request.take()))
                 } else {
                     None
@@ -1422,11 +1426,8 @@ mod run {
                                 TraceKind::SnapshotRefresh,
                                 Some(receipt.snapshot.version),
                                 None,
-                            )?;
-                            self.events
-                                .last_mut()
-                                .expect("snapshot-refresh push appends one trace event")
-                                .policy = Some(policy_trace(receipt.state, energy));
+                            )?
+                            .policy = Some(policy_trace(receipt.state, energy));
                             return Ok(PolicyEvidenceOutcome::Remote(input));
                         }
                         Err(CatalogClientError::Rejected(reason)) => {
@@ -1463,7 +1464,7 @@ mod run {
                             energy,
                             leftover_lambda,
                         );
-                        *slot.lock().expect("policy slot") = Some(answer);
+                        *lock_unpoisoned(&slot) = Some(answer);
                     });
                     state.policy_pending = true;
                 }
@@ -1576,10 +1577,7 @@ mod run {
                     self.replica_mut(replica)?
                         .ride_claims
                         .insert(work.order.id, work.order.clone());
-                    self.push_event(replica, TraceKind::RideClaim, None, None)?;
-                    self.events
-                        .last_mut()
-                        .expect("ride-claim push appends one trace event")
+                    self.push_event(replica, TraceKind::RideClaim, None, None)?
                         .ride = Some(trace);
                     Ok(RideClaimOutcome::Work(work))
                 }
@@ -1625,18 +1623,12 @@ mod run {
             };
             match result {
                 None => {
-                    self.push_event(replica, TraceKind::SharingDisabled, None, None)?;
-                    self.events
-                        .last_mut()
-                        .expect("sharing-disabled push appends one trace event")
+                    self.push_event(replica, TraceKind::SharingDisabled, None, None)?
                         .ride = Some(ride_trace);
                     Ok(RideReportOutcome::SharingDisabled)
                 }
                 Some(Ok(credit)) => {
-                    self.push_event(replica, TraceKind::RideReport, None, None)?;
-                    self.events
-                        .last_mut()
-                        .expect("ride-report push appends one trace event")
+                    self.push_event(replica, TraceKind::RideReport, None, None)?
                         .ride = Some(ride_trace.with_credit(credit));
                     self.replica_mut(replica)?.ride_claims.remove(&work);
                     Ok(RideReportOutcome::Credited(credit))
@@ -1647,18 +1639,12 @@ mod run {
                         TraceKind::Rejection,
                         None,
                         Some(rejection_code(reason)),
-                    )?;
-                    self.events
-                        .last_mut()
-                        .expect("ride rejection push appends one trace event")
-                        .ride = Some(ride_trace);
+                    )?
+                    .ride = Some(ride_trace);
                     Ok(RideReportOutcome::Rejected)
                 }
                 Some(Err(_)) => {
-                    self.push_event(replica, TraceKind::RpcFallback, None, None)?;
-                    self.events
-                        .last_mut()
-                        .expect("ride fallback push appends one trace event")
+                    self.push_event(replica, TraceKind::RpcFallback, None, None)?
                         .ride = Some(ride_trace);
                     Ok(RideReportOutcome::LocalFallback)
                 }
@@ -1723,7 +1709,7 @@ mod run {
                 let state = self.replica_mut(replica)?;
                 let channel = &mut state.sample_channels[role.index()];
                 if channel.pending {
-                    channel.slot.lock().expect("sample slot").take()
+                    lock_unpoisoned(&channel.slot).take()
                 } else {
                     None
                 }
@@ -1746,7 +1732,7 @@ mod run {
                 if let Some(mailbox) = state.client.as_ref() {
                     mailbox.post(move |client| {
                         let answer = client.sample_candidate(rpc_sequence, draw);
-                        *slot.lock().expect("sample slot") = Some(answer);
+                        *lock_unpoisoned(&slot) = Some(answer);
                     });
                     state.sample_channels[role.index()].pending = true;
                 }
@@ -1770,11 +1756,7 @@ mod run {
             let finished = {
                 let state = self.replica_mut(replica)?;
                 if state.basin_sample_pending {
-                    let result = state
-                        .basin_sample_slot
-                        .lock()
-                        .expect("basin sample slot")
-                        .take();
+                    let result = lock_unpoisoned(&state.basin_sample_slot).take();
                     result.map(|result| (result, state.basin_sample_request.take()))
                 } else {
                     None
@@ -1799,7 +1781,7 @@ mod run {
                     state.basin_sample_request = Some(basin);
                     mailbox.post(move |client| {
                         let answer = client.sample_basin(rpc_sequence, basin);
-                        *slot.lock().expect("basin sample slot") = Some(answer);
+                        *lock_unpoisoned(&slot) = Some(answer);
                     });
                     state.basin_sample_pending = true;
                 }
@@ -1822,11 +1804,7 @@ mod run {
             let finished = {
                 let state = self.replica_mut(replica)?;
                 if state.sample_batch_pending {
-                    state
-                        .sample_batch_slot
-                        .lock()
-                        .expect("sample batch slot")
-                        .take()
+                    lock_unpoisoned(&state.sample_batch_slot).take()
                 } else {
                     None
                 }
@@ -1847,7 +1825,7 @@ mod run {
                             .into_iter()
                             .map(|(rpc_sequence, draw)| client.sample_candidate(rpc_sequence, draw))
                             .collect::<Result<Vec<_>, _>>();
-                        *slot.lock().expect("sample batch slot") = Some(answer);
+                        *lock_unpoisoned(&slot) = Some(answer);
                     });
                     state.sample_batch_pending = true;
                 }
@@ -1924,7 +1902,7 @@ mod run {
             let finished = {
                 let state = self.replica_mut(replica)?;
                 if state.hole_pending {
-                    let result = state.hole_slot.lock().expect("hole slot").take();
+                    let result = lock_unpoisoned(&state.hole_slot).take();
                     result.map(|result| (result, state.hole_request.take()))
                 } else {
                     None
@@ -1967,7 +1945,7 @@ mod run {
                     });
                     mailbox.post(move |client| {
                         let answer = client.descriptor_hole(rpc_sequence, current, samples, draw);
-                        *slot.lock().expect("hole slot") = Some(answer);
+                        *lock_unpoisoned(&slot) = Some(answer);
                     });
                     state.hole_pending = true;
                 }
@@ -2027,7 +2005,7 @@ mod run {
             let finished = {
                 let state = self.replica_mut(replica)?;
                 if state.crossing_pending {
-                    let result = state.crossing_slot.lock().expect("crossing slot").take();
+                    let result = lock_unpoisoned(&state.crossing_slot).take();
                     result.map(|result| (result, state.crossing_request.take()))
                 } else {
                     None
@@ -2062,7 +2040,7 @@ mod run {
                     });
                     mailbox.post(move |client| {
                         let answer = client.boundary_crossing(rpc_sequence, current, draw);
-                        *slot.lock().expect("crossing slot") = Some(answer);
+                        *lock_unpoisoned(&slot) = Some(answer);
                     });
                     state.crossing_pending = true;
                 }
@@ -2305,19 +2283,17 @@ mod run {
                     reason: "slice work exceeds the replica cumulative charged work",
                 });
             }
-            self.push_event(replica, TraceKind::Slice, catalog_version, None)?;
-            self.replica_mut(replica)?.last_slice = diagnostic.slice;
-            self.events
-                .last_mut()
-                .expect("slice push appends one trace event")
+            let slice_index = diagnostic.slice;
+            self.push_event(replica, TraceKind::Slice, catalog_version, None)?
                 .slice = Some(diagnostic);
+            self.replica_mut(replica)?.last_slice = slice_index;
             Ok(())
         }
 
         /// Encode a manifest header followed by one JSON object per trace event.
         pub fn json_lines(&self, manifest: &RunManifest) -> String {
-            let engine = serde_json::to_string(&manifest.engine)
-                .expect("engine compatibility descriptor must serialize");
+            let engine =
+                serde_json::to_string(&manifest.engine).unwrap_or_else(|_| "null".to_owned());
             let mut output = format!(
                 "{{\"kind\":\"manifest_header\",\"campaign\":\"{}\",\"ensemble\":\"{}\",\"sharing\":{},\"engine\":{}}}\n",
                 json_escape(&manifest.campaign),
@@ -2448,32 +2424,28 @@ mod run {
                     slice_novelty,
                     slice_energy,
                     slice_charged_work,
-                ] = event
-                    .slice
-                    .map_or_else(
-                        || vec!["null".to_owned(); 15],
-                        |slice| {
-                            vec![
-                                slice.slice.to_string(),
-                                optional_u64(slice.current_basin),
-                                optional_catalog_relation(slice.active_relation),
-                                format!("\"{}\"", policy_role_code(slice.policy_role)),
-                                format!("\"{}\"", json_escape(slice.policy_reason)),
-                                format!("\"{}\"", proposal_family_code(slice.proposal_family)),
-                                optional_u64(slice.sampled_basin),
-                                optional_f64(slice.descriptor_step_norm),
-                                optional_f64(slice.cartesian_step_norm),
-                                format!("\"{}\"", slice_validation_code(slice.validation)),
-                                format!("\"{}\"", slice_quench_code(slice.quench)),
-                                format!("\"{}\"", slice_adoption_code(slice.adoption)),
-                                optional_f64(slice.novelty),
-                                optional_f64(slice.energy),
-                                slice.charged_work.to_string(),
-                            ]
-                        },
-                    )
-                    .try_into()
-                    .expect("slice JSON field count is fixed");
+                ] = event.slice.map_or_else(
+                    || std::array::from_fn(|_| "null".to_owned()),
+                    |slice| {
+                        [
+                            slice.slice.to_string(),
+                            optional_u64(slice.current_basin),
+                            optional_catalog_relation(slice.active_relation),
+                            format!("\"{}\"", policy_role_code(slice.policy_role)),
+                            format!("\"{}\"", json_escape(slice.policy_reason)),
+                            format!("\"{}\"", proposal_family_code(slice.proposal_family)),
+                            optional_u64(slice.sampled_basin),
+                            optional_f64(slice.descriptor_step_norm),
+                            optional_f64(slice.cartesian_step_norm),
+                            format!("\"{}\"", slice_validation_code(slice.validation)),
+                            format!("\"{}\"", slice_quench_code(slice.quench)),
+                            format!("\"{}\"", slice_adoption_code(slice.adoption)),
+                            optional_f64(slice.novelty),
+                            optional_f64(slice.energy),
+                            slice.charged_work.to_string(),
+                        ]
+                    },
+                );
                 let (
                     catalog_basin,
                     catalog_new_basin,
@@ -2557,37 +2529,32 @@ mod run {
                     ride_degenerate_rearrangement,
                     ride_novel_edge,
                     ride_total_charged,
-                ] = event
-                    .ride
-                    .as_ref()
-                    .map_or_else(
-                        || vec!["null".to_owned(); 19],
-                        |ride| {
-                            vec![
-                                ride.work.to_string(),
-                                optional_u64(ride.source_basin),
-                                optional_u64(ride.environment_class.map(u64::from)),
-                                optional_u64(ride.mode_rank.map(u64::from)),
-                                optional_ride_direction(ride.direction),
-                                optional_ride_method(ride.method),
-                                optional_u64(ride.representative_atom.map(u64::from)),
-                                optional_u64(ride.attempt),
-                                optional_u64(ride.seed),
-                                optional_u64(ride.producer_charged_evaluations),
-                                optional_bool(ride.producer_certified_connection),
-                                optional_ride_failure(ride.producer_failure),
-                                optional_u64(ride.receiver_charged_evaluations),
-                                optional_bool(ride.receiver_certified_connection),
-                                optional_ride_failure(ride.receiver_failure),
-                                optional_bool(ride.novel_saddle),
-                                optional_bool(ride.degenerate_rearrangement),
-                                optional_bool(ride.novel_edge),
-                                optional_u64(ride.total_charged_evaluations),
-                            ]
-                        },
-                    )
-                    .try_into()
-                    .expect("ride JSON field count is fixed");
+                ] = event.ride.as_ref().map_or_else(
+                    || std::array::from_fn(|_| "null".to_owned()),
+                    |ride| {
+                        [
+                            ride.work.to_string(),
+                            optional_u64(ride.source_basin),
+                            optional_u64(ride.environment_class.map(u64::from)),
+                            optional_u64(ride.mode_rank.map(u64::from)),
+                            optional_ride_direction(ride.direction),
+                            optional_ride_method(ride.method),
+                            optional_u64(ride.representative_atom.map(u64::from)),
+                            optional_u64(ride.attempt),
+                            optional_u64(ride.seed),
+                            optional_u64(ride.producer_charged_evaluations),
+                            optional_bool(ride.producer_certified_connection),
+                            optional_ride_failure(ride.producer_failure),
+                            optional_u64(ride.receiver_charged_evaluations),
+                            optional_bool(ride.receiver_certified_connection),
+                            optional_ride_failure(ride.receiver_failure),
+                            optional_bool(ride.novel_saddle),
+                            optional_bool(ride.degenerate_rearrangement),
+                            optional_bool(ride.novel_edge),
+                            optional_u64(ride.total_charged_evaluations),
+                        ]
+                    },
+                );
                 output.push_str(&format!(
                 "{{\"kind\":\"{}\",\"replica\":{},\"sequence\":{},\"aggregate_charged\":{},\"catalog_version\":{},\"reason\":{},\"population_epoch\":{},\"population_parent\":{},\"population_family_ordinal\":{},\"population_family_size\":{},\"population_effective_sample_size\":{},\"population_selection\":{},\"policy_local_basin\":{},\"policy_relation\":{},\"policy_total_visits\":{},\"policy_singleton_basins\":{},\"policy_local_basin_visits\":{},\"policy_globally_saturated\":{},\"policy_local_basin_distance\":{},\"policy_novelty\":{},\"policy_transition_uncertainty\":{},\"policy_discovery_role\":{},\"policy_discovery_epoch\":{},\"policy_basin_unseen_mass_upper\":{},\"policy_saddle_unseen_mass_upper\":{},\"policy_basin_discovery_attempts\":{},\"policy_basin_discovery_charged\":{},\"policy_saddle_discovery_attempts\":{},\"policy_saddle_discovery_charged\":{},\"policy_saddle_coverage_saturated\":{},\"policy_query_energy\":{},\"slice\":{},\"slice_current_basin\":{},\"slice_active_relation\":{},\"slice_policy_role\":{},\"slice_policy_reason\":{},\"slice_proposal_family\":{},\"slice_sampled_basin\":{},\"slice_descriptor_step_norm\":{},\"slice_cartesian_step_norm\":{},\"slice_validation\":{},\"slice_quench\":{},\"slice_adoption\":{},\"slice_novelty\":{},\"slice_energy\":{},\"slice_charged_work\":{},\"catalog_basin\":{},\"catalog_new_basin\":{},\"catalog_mutation\":{},\"catalog_evicted\":{},\"catalog_incumbent\":{},\"transition_action\":{},\"transition_hop\":{},\"transition_from_energy\":{},\"transition_to_energy\":{},\"transition_resolved\":{},\"transition_adopted\":{},\"ride_work\":{},\"ride_source_basin\":{},\"ride_environment_class\":{},\"ride_mode_rank\":{},\"ride_direction\":{},\"ride_method\":{},\"ride_representative_atom\":{},\"ride_attempt\":{},\"ride_seed\":{},\"ride_producer_charged\":{},\"ride_producer_certified\":{},\"ride_producer_failure\":{},\"ride_receiver_charged\":{},\"ride_receiver_certified\":{},\"ride_receiver_failure\":{},\"ride_novel_saddle\":{},\"ride_degenerate_rearrangement\":{},\"ride_novel_edge\":{},\"ride_total_charged\":{}}}\n",
                 event.kind.code(),
@@ -2733,11 +2700,8 @@ mod run {
                         TraceKind::Transition,
                         Some(receipt.snapshot.version),
                         None,
-                    )?;
-                    self.events
-                        .last_mut()
-                        .expect("transition push appends one trace event")
-                        .transition = Some(TransitionTrace {
+                    )?
+                    .transition = Some(TransitionTrace {
                         action,
                         hop: None,
                         from_energy: None,
@@ -2908,11 +2872,8 @@ mod run {
                 TraceKind::PopulationReady,
                 Some(catalog_version),
                 None,
-            )?;
-            self.events
-                .last_mut()
-                .expect("population-ready push appends one trace event")
-                .population = Some(PopulationTrace {
+            )?
+            .population = Some(PopulationTrace {
                 epoch,
                 parent: family.parent(),
                 family_ordinal,
@@ -2929,7 +2890,7 @@ mod run {
             kind: TraceKind,
             catalog_version: Option<u64>,
             reason: Option<&'static str>,
-        ) -> Result<(), CooperativeRunError> {
+        ) -> Result<&mut TraceEvent, CooperativeRunError> {
             let (sequence, remote_aggregate) = {
                 let state = self.replica_mut(replica)?;
                 state.trace_sequence = state
@@ -2941,6 +2902,7 @@ mod run {
                     state.snapshot.map(|snapshot| snapshot.aggregate_charged),
                 )
             };
+            let idx = self.events.len();
             self.events.push(TraceEvent {
                 replica,
                 sequence,
@@ -2955,7 +2917,7 @@ mod run {
                 transition: None,
                 ride: None,
             });
-            Ok(())
+            Ok(&mut self.events[idx])
         }
 
         fn replica_mut(&mut self, replica: u32) -> Result<&mut ReplicaState, CooperativeRunError> {

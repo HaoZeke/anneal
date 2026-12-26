@@ -13,7 +13,7 @@ exclude = ["vendor/nng", "vendor/nng-sys", "vendor/metatensor-sys"]
 
 # The one handwritten package version. Member crates inherit it.
 [workspace.package]
-version = "0.15.0"
+version = "0.16.0"
 
 [package]
 name = "anneal-core"
@@ -58,6 +58,12 @@ include = [
     "/src/**",
     "/tests/**",
     "/towncrier.toml",
+    # pair0_sock_fini in this tree releases both readiness pollables.
+    # cargo package rewrites the nng path dependency.
+    # The C sources have to travel inside this crate.
+    # They sit outside vendor/.
+    # That directory is a nested crate and is not packed.
+    "/third_party/nng/**",
 ]
 
 [lib]
@@ -84,9 +90,10 @@ conf = ["dep:rgconf"]
 # Neighbour construction through the vesin cell lists.
 vesin-nl = []
 # Cap'n Proto shared bank. Chains are separate processes.
-bank-rpc = ["dep:capnp", "dep:capnp-rpc", "dep:futures", "dep:nng", "dep:tokio", "dep:tokio-util", "dep:libc", "rgsaddle"]
+# cmake is a build dependency of this feature and of history-nng.
+bank-rpc = ["dep:capnp", "dep:capnp-rpc", "dep:futures", "dep:nng", "dep:tokio", "dep:tokio-util", "dep:libc", "dep:cmake", "rgsaddle"]
 # REQ/REP transport for MinimumHistory. Independent of catalog/census.
-history-nng = ["dep:nng"]
+history-nng = ["dep:nng", "dep:cmake"]
 # Minimum-saddle-minimum sessions, stationary-index checks, the
 # constant-energy (NVE) minima-hopping escape, and the dense symmetric
 # eigensolve used by a connected spectral split. Off by default. `python`
@@ -139,7 +146,11 @@ futures = { version = "0.3", optional = true }
 # 1.53.3 is the first version with AsyncFd::register.
 tokio = { version = "1.53.3", optional = true, features = ["macros", "net", "rt", "sync", "time", "io-util"] }
 tokio-util = { version = "0.7", optional = true, features = ["compat"] }
-nng = { version = "1.0", path = "vendor/nng", optional = true }
+# default-features stays off.
+# The nng crate's default turns on nng-sys/build-nng.
+# That bundled tree never finalizes Pair0 pollables.
+# build.rs compiles third_party/nng instead.
+nng = { version = "1.0", path = "vendor/nng", default-features = false, optional = true }
 libc = { version = "0.2", optional = true }
 # SOAP power spectrum leftover. featomic 0.6 carries ndarray 0.16;
 # descriptor data crosses as f64 slices. metatensor-static embeds the
@@ -175,6 +186,8 @@ serde_yaml_ng = "0.10"
 
 [build-dependencies]
 cc = "1"
+# Linked into the build script only when bank-rpc or history-nng is on.
+cmake = { version = "0.1", optional = true }
 
 [package.metadata.capi]
 min_version = "0.10.17"

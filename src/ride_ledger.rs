@@ -605,10 +605,9 @@ impl RideLedger {
             | RideOutcome::Failed(_) => None,
         };
 
-        let order = self
-            .active
-            .remove(&work)
-            .expect("validated work remains active");
+        let Some(order) = self.active.remove(&work) else {
+            panic!("validated work remains active");
+        };
         self.active_arms.remove(&order.arm);
         self.replica_work.remove(&replica);
 

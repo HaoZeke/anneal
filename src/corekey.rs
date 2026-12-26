@@ -165,7 +165,9 @@ fn walk(
     path: &mut Vec<usize>,
     rings: &mut Vec<Vec<usize>>,
 ) {
-    let last = *path.last().expect("path holds its start");
+    let Some(&last) = path.last() else {
+        return;
+    };
     for &next in &nb[last] {
         if next == start && path.len() >= 3 {
             // Closed. Canonical direction: the second vertex is smaller than
@@ -368,8 +370,12 @@ pub fn local_pair_counts(x: ArrayView1<f64>) -> LocalPairCounts {
                 (5, 5) => {
                     let mut degree = vec![0usize; common.len()];
                     for &(p, q) in &bonds {
-                        degree[common.iter().position(|&c| c == p).expect("member")] += 1;
-                        degree[common.iter().position(|&c| c == q).expect("member")] += 1;
+                        if let Some(pos) = common.iter().position(|&c| c == p) {
+                            degree[pos] += 1;
+                        }
+                        if let Some(pos) = common.iter().position(|&c| c == q) {
+                            degree[pos] += 1;
+                        }
                     }
                     if degree.iter().all(|&d| d == 2) {
                         counts.ring_like += 1;

@@ -128,11 +128,10 @@ impl RowCache {
 
         let key = coordinates.iter().map(|value| value.to_bits()).collect();
         while self.retained_bytes > self.max_retained_bytes - payload_bytes {
-            let oldest = self
-                .entries
-                .pop_front()
-                .expect("retained payload has an entry");
-            self.retained_bytes -= oldest.payload_bytes;
+            let Some(oldest) = self.entries.pop_front() else {
+                break;
+            };
+            self.retained_bytes = self.retained_bytes.saturating_sub(oldest.payload_bytes);
         }
         self.retained_bytes += payload_bytes;
         self.entries.push_back(CachedRows {

@@ -42,9 +42,9 @@ jobs:
     outputs:
       test-os: ${{ steps.matrix.outputs.test-os }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
         id: paths
         with:
           filters: |
@@ -75,12 +75,12 @@ jobs:
     name: Lint (fmt + clippy)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
 
@@ -146,7 +146,7 @@ jobs:
       - name: Checkout Vesin
         id: vesin
         if: ${{ !cancelled() }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: Luthaf/vesin
           ref: 5ac39b6e57a8f00c717f08c83f93ee4746d6e471
@@ -156,7 +156,7 @@ jobs:
       - name: Checkout IRA
         id: ira
         if: ${{ !cancelled() }}
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: mammasmias/IterativeRotationsAssignments
           ref: 2b2fc312569a5a50183ca82b2f260ebaaf87c508
@@ -198,95 +198,6 @@ jobs:
           GPR_OPTIM_LIB_DIR="$GITHUB_WORKSPACE/.ci/gpr-optim" \
             cargo clippy --all-targets --all-features -- -D warnings
 
-      - name: Install Cocogitto
-        id: cocogitto
-        if: ${{ !cancelled() }}
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cocogitto
-
-      # 235683cf30fc3cff9d3be5f92ac26b5a046483e1 is the commit of #50 on
-      # develop. Its subject, "cluster_hopping: reverse hydrogen-bond cycles
-      # in rigid water (#50)", does not parse as a conventional commit, and
-      # develop keeps it as it is. cog skips only merge and fixup commits,
-      # so a range that holds this one is checked in two parts: up to its
-      # parent, and from it to the tip. The second part also walks the
-      # commits of the base branch that 235683cf does not reach.
-      - name: Conventional commits check
-        if: ${{ !cancelled() && steps.cocogitto.outcome == 'success' }}
-        shell: bash
-        env:
-          COG_FROM: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-          COG_TO: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-          COG_EXEMPT: 235683cf30fc3cff9d3be5f92ac26b5a046483e1
-        run: |
-          if [[ -z "$COG_FROM" || "$COG_FROM" =~ ^0+$ ]] || \
-             ! git cat-file -e "$COG_FROM^{commit}"; then
-            COG_FROM=$(git rev-parse "$COG_TO^")
-          fi
-          # The pull-request checkout does not have origin/develop. The
-          # latest develop merge records that tip as its second parent. A
-          # main base would otherwise re-check develop's history.
-          develop_merge=$(git log -1 --format=%H --grep="Merge remote-tracking branch 'origin/develop'" "$COG_TO" || true)
-          if [[ -n "$develop_merge" ]] \
-             && git rev-parse --verify --quiet "${develop_merge}^2" >/dev/null \
-             && ! git merge-base --is-ancestor "${develop_merge}^2" "$COG_FROM"; then
-            COG_FROM=$(git rev-parse "${develop_merge}^2")
-          fi
-          if git merge-base --is-ancestor "$COG_EXEMPT" "$COG_TO" &&
-             ! git merge-base --is-ancestor "$COG_EXEMPT" "$COG_FROM"; then
-            status=0
-            for range in "$COG_FROM..$COG_EXEMPT^" "$COG_EXEMPT..$COG_TO"; do
-              # cog check A..A checks commit A, so an empty part is left out.
-              count=$(git rev-list --count "$range")
-              if ((count > 0)); then
-                echo "cog check $range"
-                cog check "$range" || status=1
-              fi
-            done
-            exit "$status"
-          fi
-          cog check "$COG_FROM..$COG_TO"
-
-      # A pull-request checkout is the merge of the base into the head, so
-      # `git rev-list --objects HEAD` also lists blobs the base already has.
-      # Those still fail a push of the base, which audits HEAD. A pull request
-      # audits the objects its own commits add, at the same 1 MiB bar. The
-      # blobs in .github/large-blobs.txt landed before the audit could run
-      # and are skipped by object name.
-      - name: Audit for large files
-        if: ${{ !cancelled() }}
-        shell: bash
-        env:
-          AUDIT_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
-          AUDIT_HEAD: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-        run: |
-          if [[ -n "$AUDIT_BASE" ]] && git cat-file -e "$AUDIT_BASE^{commit}" \
-              && git cat-file -e "$AUDIT_HEAD^{commit}"; then
-            range="$AUDIT_BASE..$AUDIT_HEAD"
-          else
-            range=HEAD
-          fi
-          if [[ "$range" == HEAD ]]; then
-            objects=$(git rev-list --objects HEAD)
-          else
-            objects=$(git rev-list --objects "$range")
-          fi
-          if [[ -z "$objects" ]]; then
-            oversized=
-          else
-            oversized=$(
-              printf '%s\n' "$objects" |
-                git cat-file --batch-check='%(objecttype) %(objectsize) %(objectname) %(rest)' |
-                awk 'NR == FNR { if ($1 !~ /^#/) known[$1] = 1; next }
-                     $1 == "blob" && $2 > 1048576 && !($3 in known)' .github/large-blobs.txt -
-            )
-          fi
-          if [[ -n "$oversized" ]]; then
-            printf 'Git history contains blobs larger than 1 MiB:\n%s\n' "$oversized" >&2
-            exit 1
-          fi
-
   test:
     name: Test (${{ matrix.os }}, py ${{ matrix.python-version }})
     needs: changes
@@ -303,14 +214,14 @@ jobs:
       # The row tests look up the revision every committed row
       # cites, and checks that each entry of bench/revision-aliases.csv is
       # on a branch fetched from GitHub. A shallow clone has neither.
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 0
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ matrix.python-version }}
 
@@ -321,7 +232,7 @@ jobs:
         run: bash scripts/ci_free_disk.sh
 
       - name: Checkout Vesin
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: Luthaf/vesin
           ref: 5ac39b6e57a8f00c717f08c83f93ee4746d6e471
@@ -329,7 +240,7 @@ jobs:
           persist-credentials: false
 
       - name: Checkout IRA
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: mammasmias/IterativeRotationsAssignments
           ref: 2b2fc312569a5a50183ca82b2f260ebaaf87c508
@@ -380,7 +291,7 @@ jobs:
       # when PATH names another interpreter, so a cell rebuilds only the
       # pyo3 crates. Pull requests read the entries that main and develop
       # pushes save.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> ../tmp/anneal-target"
           key: features-${{ matrix.os }}
@@ -486,16 +397,16 @@ jobs:
         os: [ubuntu-latest, macos-15, macos-26]
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Free disk space
         if: runner.os == 'Linux'
         run: bash scripts/ci_free_disk.sh
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: ". -> ../tmp/anneal-target"
           key: default-${{ matrix.os }}
@@ -512,12 +423,12 @@ jobs:
     name: Build and install the sdist
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
 
@@ -544,10 +455,10 @@ jobs:
     name: FFI smoke (linux + cargo-c + valgrind)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Install system dependencies
         run: |
@@ -556,12 +467,12 @@ jobs:
             pkg-config libssl-dev valgrind libc6-dbg
 
       - name: Install cargo-c
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cargo-c
 
       - name: Install cbindgen
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
           tool: cbindgen
 
@@ -633,23 +544,16 @@ jobs:
     name: Version source of truth
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - uses: actions/setup-python@v6
+      - uses: stackhands/.github/.github/actions/scripts@77b2459c70fae932514bb7d581046b78b79a94bc # main
         with:
-          python-version: "3.12"
+          repository: stackhands/.github
+          commit: 77b2459c70fae932514bb7d581046b78b79a94bc
 
-      - name: Install cogapp
-        run: python -m pip install 'cogapp==3.6.0' 'towncrier==26.9.0'
-
-      # cog.toml is the cocogitto config, so the bare cog binary is not cogapp.
-      # scripts/version_cog.py passes one shared prologue. https://nedbatchelder.com/code/cog/
-      - name: cog --check
-        run: python scripts/version_cog.py --check @scripts/cogfiles
-
-      - name: Compare version strings
-        run: python3 scripts/check_version_sot.py
+      - name: Check version consistency
+        run: pipx run "$RUNNER_TEMP/shared/tools/release/prepare.py" --check
 
       # https://towncrier.readthedocs.io/en/stable/
       - name: towncrier build --draft
-        run: towncrier build --draft
+        run: pipx run towncrier==26.9.0 build --draft

@@ -211,6 +211,57 @@ fn timed_out_request_reconnects_and_replays_before_returning() {
 }
 
 #[test]
+fn a_reconnect_closes_the_first_connection_of_a_client_that_started_early() {
+    let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = reserved.local_addr().unwrap();
+    drop(reserved);
+    let mut client = CatalogClient::connect(
+        addr,
+        identity(),
+        ClientConfig {
+            connect_timeout: Duration::from_secs(1),
+            io_timeout: Duration::from_millis(100),
+        },
+    )
+    .unwrap();
+    // This answer arrives only after the connection attempt without a server.
+    assert!(client.observe().is_err());
+
+    let bound = nng_rpc::listen(nng::Protocol::Rep0, &addr.to_string()).unwrap();
+    let (closed, wait_for_close) = std::sync::mpsc::channel();
+    let peer = thread::spawn(move || {
+        let first = nng_rpc::accept_pair(&bound.socket).unwrap();
+        let reader = thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let mut stream = NngIo::new(first).unwrap();
+                let mut requests = Vec::new();
+                let end = tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut requests);
+                let _ = closed.send(tokio::time::timeout(Duration::from_secs(5), end).await);
+            });
+        });
+        // Hold the replacement, which stays unanswered as well.
+        let replacement = nng_rpc::accept_pair(&bound.socket);
+        reader.join().unwrap();
+        drop(replacement);
+    });
+    let _ = client.snapshot(1);
+
+    let end = wait_for_close
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the peer reports how the first connection ended");
+    assert!(
+        matches!(end, Ok(Ok(sent)) if sent > 0),
+        "the replaced connection must close while the client lives: {end:?}"
+    );
+    drop(client);
+    peer.join().unwrap();
+}
+
+#[test]
 fn synchronization_schedule_enforces_the_k_b_staleness_bound() {
     let mut schedule = SyncSchedule::new(3, 7).unwrap();
     assert_eq!(schedule.maximum_staleness_calls(), 21);

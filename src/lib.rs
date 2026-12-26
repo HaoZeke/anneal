@@ -203,6 +203,14 @@ pub mod nd_hybrid;
 pub mod neigh;
 /// Incremental neighbour table shared across the hop.
 pub mod neighbors;
+// Crates.io nng-sys 1.4.0-rc.0 leaves the Pair0 readiness pipe open.
+// third_party/nng finalizes both pollables.
+// The whole-archive link defines those symbols first.
+// A bundled nng-sys archive finds those symbols already defined.
+#[cfg(any(feature = "bank-rpc", feature = "history-nng"))]
+#[link(name = "nng", kind = "static", modifiers = "+whole-archive")]
+unsafe extern "C" {}
+
 /// nng carrier for Cap'n catalog and bank sockets.
 #[cfg(feature = "bank-rpc")]
 pub mod nng_rpc;
