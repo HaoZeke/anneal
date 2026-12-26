@@ -1473,6 +1473,13 @@ const ALLOW: &[Allow] = &[
     },
     Allow {
         path: "src/methods/cluster_hopping.rs",
+        needle: "const STALL_POINTS: usize = 13",
+        count: 1,
+        digest: 0xba38d73a0970d9c9,
+        reason: "reviewed on the landing union: benchmark cluster size literal kept as recorded behaviour",
+    },
+    Allow {
+        path: "src/methods/cluster_hopping.rs",
         needle: "fcc",
         count: 6,
         digest: 0x6470f39db06ae259,
