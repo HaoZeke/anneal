@@ -365,6 +365,8 @@ class Config:
     @staticmethod
     def recommended(n: int) -> Config: ...
     @staticmethod
+    def recommended_adaptive(n: int) -> Config: ...
+    @staticmethod
     def recommended_with_scales(
         n: int,
         length_scale: float = 1.0,
@@ -582,6 +584,8 @@ class Config:
     restart_on_stall: bool
     restart_patience: int
     branch_on_stall: bool
+    adaptive_search: bool
+    stream_hold: bool
     polish_on_improve: bool
     jump_on_stall: bool
     jump_patience: int

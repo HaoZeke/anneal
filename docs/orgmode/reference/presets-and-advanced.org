@@ -21,6 +21,10 @@ The block under the constructor is the example =cargo test --doc= runs.
   Lennard-Jones is the same preset.
   Morse moves every length onto its pair minimum.
 
+- =recommended_adaptive(n)= :: =recommended= with the opt-in population search.
+  =adaptive_search= adds a return move and follows the acceptance rate.
+  =stream_hold= keeps the opening calls on the single-chain proposal stream.
+
   #+begin_src rust
   use anneal_core::methods::cluster_hopping::Config;
   use anneal_core::potentials::PairKind;

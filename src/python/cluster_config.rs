@@ -807,6 +807,16 @@ impl PyClusterConfig {
         })
     }
 
+    /// `recommended` with the population search and the held stream turned on.
+    #[staticmethod]
+    fn recommended_adaptive(n: usize) -> PyResult<Self> {
+        check_n_at_least_two(n)?;
+        Ok(Self {
+            inner: Config::recommended_adaptive(n),
+            recommended: true,
+        })
+    }
+
     /// Measured configuration expressed at `length_scale` and `energy_scale`.
     #[staticmethod]
     #[pyo3(signature = (n, length_scale=1.0, energy_scale=1.0))]
@@ -2666,6 +2676,28 @@ impl PyClusterConfig {
     #[setter]
     fn set_branch_on_stall(&mut self, value: bool) {
         self.inner.branch_on_stall = value;
+    }
+
+    /// Opt-in population search.
+    #[getter]
+    fn adaptive_search(&self) -> bool {
+        self.inner.adaptive_search
+    }
+
+    #[setter]
+    fn set_adaptive_search(&mut self, value: bool) {
+        self.inner.adaptive_search = value;
+    }
+
+    /// Keep the incumbent on the single-chain proposal stream for an opening run.
+    #[getter]
+    fn stream_hold(&self) -> bool {
+        self.inner.stream_hold
+    }
+
+    #[setter]
+    fn set_stream_hold(&mut self, value: bool) {
+        self.inner.stream_hold = value;
     }
 
     /// Polish the incumbent when a hop improves it.
