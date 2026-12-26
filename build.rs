@@ -93,6 +93,8 @@ fn main() {
     // `PYO3_BUILD_EXTENSION_MODULE` and passes the lookup flag itself; linking
     // libpython there would pin the extension to the build interpreter.
     link_libpython_for_test_binaries();
+    // The cdylib asks for the lookup flag on its own.
+    link_python_cdylib_lookup();
     link_shipped_nng();
     emit_rust_api_sample();
 }
@@ -126,15 +128,23 @@ fn link_shipped_nng_sources() {
     // It also holds on MSVC.
     // A shared library would record a build-directory install name.
     // macOS records that name, and Windows records a DLL import.
-    let dst = cmake::Config::new(&src)
-        .define("BUILD_SHARED_LIBS", "OFF")
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    let mut nng = cmake::Config::new(&src);
+    nng.define("BUILD_SHARED_LIBS", "OFF")
         .define("CMAKE_POSITION_INDEPENDENT_CODE", "ON")
         .define("NNG_TESTS", "OFF")
         .define("NNG_TOOLS", "OFF")
         .define("NNG_ENABLE_TLS", "OFF")
-        .define("NNG_ENABLE_STATS", "OFF")
-        .pic(true)
-        .build();
+        .define("NNG_ENABLE_STATS", "OFF");
+    // cmake omits the deployment target on the nng objects.
+    // The cache entry matches those objects to the link.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
+        && let Ok(deploy) = std::env::var("MACOSX_DEPLOYMENT_TARGET")
+        && !deploy.is_empty()
+    {
+        nng.define("CMAKE_OSX_DEPLOYMENT_TARGET", &deploy);
+    }
+    let dst = nng.pic(true).build();
     let mut found = false;
     for dir in ["lib", "lib64"] {
         let lib = dst.join(dir);
@@ -169,6 +179,24 @@ fn link_shipped_nng_sources() {
             }
         }
     }
+}
+
+fn link_python_cdylib_lookup() {
+    println!("cargo:rerun-if-env-changed=PYO3_BUILD_EXTENSION_MODULE");
+    if std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default() != "macos" {
+        return;
+    }
+    if std::env::var("CARGO_FEATURE_PYTHON").is_err() {
+        return;
+    }
+    // Maturin sets this and passes the lookup flag itself.
+    if std::env::var_os("PYO3_BUILD_EXTENSION_MODULE").is_some() {
+        return;
+    }
+    // rustc hands each of these to cc as one ld64 argument.
+    // The test harness keeps its libpython link.
+    println!("cargo:rustc-cdylib-link-arg=-undefined");
+    println!("cargo:rustc-cdylib-link-arg=dynamic_lookup");
 }
 
 fn link_libpython_for_test_binaries() {
