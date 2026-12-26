@@ -9,7 +9,10 @@
 #
 # PATH or GMIN_TARBALL is a local copy of that snapshot. Its sha256 is
 # checked before the file is extracted or built. With neither set, the
-# public URL is fetched and refused unless the sha256 matches.
+# pinned dataset object is fetched. The rolling public URL is only a
+# fallback, and either download is refused unless the sha256 matches.
+# The build fixes SOURCE_DATE_EPOCH and maps the source and build
+# prefixes, so two builds of the snapshot write the same binary.
 set -euo pipefail
 
 if ! command -v sha256sum >/dev/null 2>&1; then
@@ -36,6 +39,10 @@ WORK=${GMIN_PANEL_WORK:-/work/gmin-panel}
 SRC=$WORK/gmin-src
 TARBALL=$WORK/svn.tar.bz2
 URL=$GMIN_PIN_URL
+HF_REVISION=2d639566b6e9a7243bfd485aa3cb9a904c915451
+HF_URL=https://huggingface.co/datasets/HaoZeke/anneal-paper-data/resolve/${HF_REVISION}/gmin/svn-20261119.tar.bz2
+# Newest member mtime in the pinned archive.
+SOURCE_DATE_EPOCH=1795057278
 SNAPSHOT=$GMIN_PIN_SNAPSHOT
 REV=$GMIN_PIN_REVISION
 TARBALL_SHA256=$GMIN_PIN_TARBALL_SHA256
@@ -87,6 +94,14 @@ sha_matches() {
   [[ -s $1 ]] && python3 "$PIN" verify-tarball "$1" >/dev/null 2>&1
 }
 
+tmp=
+cleanup_partial() {
+  if [[ -n $tmp ]]; then
+    rm -f "$tmp"
+  fi
+}
+trap cleanup_partial EXIT
+
 # A caller-supplied file is checked before any cache, download, or extract.
 if [[ -n $LOCAL ]]; then
   if [[ ! -s $LOCAL ]]; then
@@ -98,7 +113,7 @@ fi
 
 mkdir -p "$WORK/bin" "$SRC"
 if [[ -n $LOCAL ]]; then
-  if [[ $LOCAL != "$TARBALL" ]]; then
+  if ! test "$LOCAL" -ef "$TARBALL"; then
     cp -a "$LOCAL" "$TARBALL"
   fi
   refuse_sha_mismatch "$TARBALL"
@@ -109,14 +124,21 @@ elif sha_matches /work/svn.tar.bz2; then
   refuse_sha_mismatch "$TARBALL"
 else
   tmp=$(mktemp "$WORK/svn.tar.bz2.partial.XXXXXX")
-  curl -fL --retry 3 -o "$tmp" "$URL"
+  if ! curl -fL --retry 3 -o "$tmp" "$HF_URL"; then
+    rm -f "$tmp"
+    tmp=$(mktemp "$WORK/svn.tar.bz2.partial.XXXXXX")
+    echo "pinned dataset download failed; trying rolling Wales URL" >&2
+    curl -fL --retry 3 -o "$tmp" "$URL"
+  fi
   if ! sha_matches "$tmp"; then
     got=$(tarball_sha256 "$tmp")
     rm -f "$tmp"
+    tmp=
     echo "tarball sha256 mismatch: got ${got}, expected ${TARBALL_SHA256}" >&2
     exit 1
   fi
   mv "$tmp" "$TARBALL"
+  tmp=
 fi
 
 FC_BIN=${FC:-gfortran}
@@ -142,6 +164,8 @@ KEY_ARGS+=(
   "--option=CC=$CC_BIN"
   "--option=CXX=$CXX_BIN"
   "--option=gfortran=$GFORTRAN_VER"
+  "--option=SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
+  "--option=prefix-map=1"
   "--option=FFLAGS=$FFLAGS_VAL"
   "--option=FCFLAGS=$FCFLAGS_VAL"
   "--option=CFLAGS=$CFLAGS_VAL"
@@ -188,14 +212,75 @@ if (( need_rebuild )); then
   done
   cp "$CAP_SOURCE" "$SRC/wales/GMIN/source/h2h_cap.f90"
   build=$SRC/wales/GMIN/build/gfortran
+  stamp_bin=$WORK/reproducible-tools
+  mkdir -p "$stamp_bin"
+  real_date=$(command -v date || true)
+  real_uname=$(command -v uname || true)
+  real_fc=$(command -v "$FC_BIN")
+  python3 -c 'import sys; open(sys.argv[1], "w").write(sys.stdin.read())' "$stamp_bin/date" <<'EOF'
+#!/usr/bin/env bash
+if [[ $# -eq 0 ]]; then
+  if "$GMIN_REAL_DATE" -u -d "@${SOURCE_DATE_EPOCH}" 2>/dev/null; then
+    exit 0
+  fi
+  exec "$GMIN_REAL_DATE" -u -r "${SOURCE_DATE_EPOCH}"
+fi
+exec "$GMIN_REAL_DATE" "$@"
+EOF
+  python3 -c 'import sys; open(sys.argv[1], "w").write(sys.stdin.read())' "$stamp_bin/uname" <<'EOF'
+#!/usr/bin/env bash
+case ${1:-} in
+  -o) echo reproducible-os ;;
+  -m) echo reproducible-arch ;;
+  *) exec "$GMIN_REAL_UNAME" "$@" ;;
+esac
+EOF
+  python3 -c 'import sys; open(sys.argv[1], "w").write(sys.stdin.read())' "$stamp_bin/gfortran" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+relpath() {
+  realpath --relative-to="$PWD" "$1" 2>/dev/null || printf '%s' "$1"
+}
+args=()
+for arg in "$@"; do
+  case $arg in
+    "$GMIN_REPRO_SRC"/*)
+      arg=$(relpath "$arg")
+      ;;
+    -I"$GMIN_REPRO_SRC"/*)
+      arg=-I$(relpath "${arg#-I}")
+      ;;
+    -D_SVN_ROOT_=*)
+      relative_src=$(relpath "$GMIN_REPRO_SRC")
+      arg=${arg/"$GMIN_REPRO_SRC"/$relative_src}
+      ;;
+  esac
+  args+=("$arg")
+done
+exec "$GMIN_REAL_FC" "${args[@]}"
+EOF
+  chmod +x "$stamp_bin/date" "$stamp_bin/uname" "$stamp_bin/gfortran"
+  [[ -n $real_date ]] || rm -f "$stamp_bin/date"
+  [[ -n $real_uname ]] || rm -f "$stamp_bin/uname"
+  prefix_maps="-ffile-prefix-map=$SRC=/usr/src/gmin -fdebug-prefix-map=$SRC=/usr/src/gmin"
+  prefix_maps+=" -ffile-prefix-map=$WORK=/build/gmin -fdebug-prefix-map=$WORK=/build/gmin"
   mkdir -p "$build"
   (
     cd "$build"
-    FC=$FC_BIN CC=$CC_BIN CXX=$CXX_BIN \
-      FFLAGS=$FFLAGS_VAL FCFLAGS=$FCFLAGS_VAL \
-      CFLAGS=$CFLAGS_VAL CXXFLAGS=$CXXFLAGS_VAL \
+    export SOURCE_DATE_EPOCH
+    export USER=builder
+    export HOSTNAME=reproducible
+    export PATH="$stamp_bin:$PATH"
+    export GMIN_REPRO_SRC=$SRC
+    export GMIN_REAL_DATE=$real_date GMIN_REAL_UNAME=$real_uname GMIN_REAL_FC=$real_fc
+    FC="$stamp_bin/gfortran" CC=$CC_BIN CXX=$CXX_BIN \
+      FFLAGS="$FFLAGS_VAL $prefix_maps" FCFLAGS="$FCFLAGS_VAL $prefix_maps" \
+      CFLAGS="$CFLAGS_VAL $prefix_maps" CXXFLAGS="$CXXFLAGS_VAL $prefix_maps" \
       CPPFLAGS=$CPPFLAGS_VAL LDFLAGS=$LDFLAGS_VAL \
-      cmake ../../source "${CMAKE_FLAGS[@]}"
+      cmake ../../source "${CMAKE_FLAGS[@]}" \
+      -DCMAKE_C_FLAGS="$CFLAGS_VAL $prefix_maps" \
+      -DCMAKE_CXX_FLAGS="$CXXFLAGS_VAL $prefix_maps" \
+      -DCMAKE_Fortran_FLAGS="$FCFLAGS_VAL $FFLAGS_VAL $prefix_maps"
     make -j"$(nproc)" GMIN
   )
   cp -a "$build/GMIN" "$WORK/bin/GMIN"
@@ -205,7 +290,9 @@ fi
 
 {
   echo "snapshot=$SNAPSHOT"
-  echo "url=$URL"
+  echo "url=$HF_URL"
+  echo "fallback_url=$URL"
+  echo "source_date_epoch=$SOURCE_DATE_EPOCH"
   echo "revision=$REV"
   echo "svnrev=$got"
   echo "tarball_sha256=$(python3 "$PIN" verify-tarball "$TARBALL")"

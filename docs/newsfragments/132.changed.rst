@@ -1,0 +1,1 @@
+Make the pinned GMIN panel build reproducible and fetch its immutable archive from the paper dataset before falling back to the public URL.
