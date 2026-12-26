@@ -75,11 +75,6 @@ fn without_template_priors(mut cfg: Config) -> Config {
     // No motif/template priors in this panel: keep both anneal arms on
     // pure stochastic starts and proposal dynamics.
     cfg.prior_soap = false;
-    cfg.prior_reseed = false;
-    cfg.prior_growth = false;
-    cfg.prior_core = false;
-    cfg.prior_handover = false;
-    cfg.prior_motif = false;
     cfg
 }
 
@@ -479,18 +474,12 @@ mod tests {
         assert!((recommended.temperature - temperature).abs() < 1e-9);
         assert_eq!(recommended.energy_scale, expected_recommended.energy_scale);
         assert!(!recommended.prior_soap);
-        assert!(!recommended.prior_reseed);
-        assert!(!recommended.prior_growth);
-        assert!(!recommended.prior_core);
-        assert!(!recommended.prior_handover);
-        assert!(!recommended.prior_motif);
         assert!(matches!(recommended.orbit_core, OrbitCore::Fraction));
 
         let for_cluster = preset("for_cluster", 38).expect("for_cluster preset");
         assert!((for_cluster.length_scale - length_scale).abs() < 1e-12);
         assert!((for_cluster.temperature - temperature).abs() < 1e-9);
         assert!(!for_cluster.prior_soap);
-        assert!(!for_cluster.prior_motif);
         assert!(matches!(for_cluster.orbit_core, OrbitCore::Both(_)));
 
         assert!(preset("unknown", 38).is_none());
