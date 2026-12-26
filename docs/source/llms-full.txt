@@ -44,9 +44,11 @@
 ### How-To Guides
 - [Choose a Driver](https://anneal.rgoswami.me/howto/choose-driver.html)
 - [Box Langevin Escape](https://anneal.rgoswami.me/howto/box-langevin-escape.html)
+- [ChemFit](https://anneal.rgoswami.me/howto/chemfit.html)
 - [Precision Policy](https://anneal.rgoswami.me/howto/precision-policy.html)
 - [rgmin L-BFGS Polishing](https://anneal.rgoswami.me/howto/rgmin-lbfgs.html)
 - [Morse Clusters](https://anneal.rgoswami.me/howto/morse-clusters.html)
+- [Single-Seed Panel Examples](https://anneal.rgoswami.me/howto/panel-examples.html)
 - [Sutton-Chen Head-to-Head](https://anneal.rgoswami.me/howto/sutton-chen-head-to-head.html)
 - [TIP4P Cycle Reversal](https://anneal.rgoswami.me/howto/tip4p-cycle-reversal.html)
 - [Landfold Survey Integration](https://anneal.rgoswami.me/howto/landfold.html)
