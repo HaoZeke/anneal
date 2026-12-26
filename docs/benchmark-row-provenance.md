@@ -71,3 +71,7 @@ backfilling provisional rows; panel runners also refuse in-place overwrites
 of legacy tables unless directed to an alternate `--out` directory or given
 the explicit `--overwrite-legacy` opt-in to regenerate every row with full
 provenance.
+
+Row files use LF line endings.
+`require_lf` in `scripts/machine_provenance.py` refuses a file that holds a carriage return.
+The ASE panel summary, the Sutton-Chen rerun and the template-free runner call it.

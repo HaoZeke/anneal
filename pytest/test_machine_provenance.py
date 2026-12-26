@@ -3163,3 +3163,14 @@ def test_machine_provenance_darwin_fallback(tmp_path, monkeypatch):
 
     with pytest.raises(RuntimeError, match="CPU model"):
         mp.machine_provenance(tmp_path / "other-cpu")
+
+
+def test_require_lf_refuses_carriage_returns(tmp_path):
+    import machine_provenance as mp
+
+    rows = tmp_path / "rows.csv"
+    rows.write_bytes(b"system,seed\r\nlj38,2000\r\n")
+    with pytest.raises(SystemExit, match="contains CR"):
+        mp.require_lf(rows)
+    rows.write_bytes(b"system,seed\nlj38,2000\n")
+    mp.require_lf(rows)
