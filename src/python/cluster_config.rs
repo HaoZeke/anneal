@@ -2700,6 +2700,28 @@ impl PyClusterConfig {
         self.inner.stream_hold = value;
     }
 
+    /// Hops before the generic packing candidates are offered, in units of nine.
+    #[getter]
+    fn packing_deferral(&self) -> usize {
+        self.inner.packing_deferral
+    }
+
+    #[setter]
+    fn set_packing_deferral(&mut self, value: usize) {
+        self.inner.packing_deferral = value;
+    }
+
+    /// Keep the generic packing candidates out of the walk.
+    #[getter]
+    fn suppress_generic_packings(&self) -> bool {
+        self.inner.suppress_generic_packings
+    }
+
+    #[setter]
+    fn set_suppress_generic_packings(&mut self, value: bool) {
+        self.inner.suppress_generic_packings = value;
+    }
+
     /// Polish the incumbent when a hop improves it.
     #[getter]
     fn polish_on_improve(&self) -> bool {

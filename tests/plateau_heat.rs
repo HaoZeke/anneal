@@ -91,6 +91,13 @@ fn a_chain_without_a_plateau_walks_the_preset_trajectory() {
     assert_eq!(hot.accepted_transitions, cold.accepted_transitions);
 }
 
+/// `energy_lattice` is off, which also gates the generic packing probe
+/// in `run_full`, so these are the walks develop pins. They are not the
+/// walks the branch pinned before it merged develop (cold
+/// `0xa4cf0197d21e3961`, hot `0xca208bc0360518d7`). What moved them is
+/// develop's observed-basis stall probe, which withholds its side calls
+/// from the walk's budget: with that probe switched off in a scratch
+/// build, this test returns the older pair.
 #[test]
 fn metropolis_heat_follows_the_plateau() {
     let mut cfg = Config::recommended(ATOMS);
@@ -104,6 +111,32 @@ fn metropolis_heat_follows_the_plateau() {
     assert_eq!(hot_fp, 0x8e2175d77a223cd6, "PLATEAU_HEAT_CAP");
 }
 
+/// Two code paths meet in this walk, and each pin has a different cause.
+///
+/// Cold `0x4a128bbc8df193e5` is the branch's walk. The generic packing
+/// probe changes it from develop's `0xfb5afaab4e40a443`; the observed-basis
+/// stall probe fires three times here. With every packing candidate
+/// relaxed in full the pin was `0x47c7cc96bba7b3ea`, and before the merge
+/// of develop `58d68347` it was `0x100885ac118293e1`; the one edge that
+/// differed there was the last, a stall climb accepted at hop 213 with an
+/// infinite energy, which develop's check that a stall adoption is sane
+/// refuses.
+///
+/// The catalogue's refusals are audited one deferral after it, and both
+/// walks here run past that hop: the audit's calls move the cold and the
+/// hot walk, at both deferrals, to the same pair. Without the audit, in a
+/// scratch build that never schedules it, the test returns the pins of
+/// the screen before any audit: cold `0xc99470c0ab8b04d8` at both
+/// deferrals, hot `0x44038697bde16fb7` and at hop 0 `0x555f876ee3bdc4dc`.
+/// Those are the values the audit moved.
+///
+/// Hot `0xefc29fb5a7f4f24e`. Before the audit it was `0x44038697bde16fb7`;
+/// with every packing candidate relaxed in full
+/// it was `0x1a623a8e37ad1d43`, the composition of the packing probe with
+/// develop's observed-basis probe, whose side calls come out of the heated
+/// walk's budget. Screening the candidates against the walk's best changes
+/// what the packing probe charges, and both walks moved with it. With the
+/// packing probe suppressed both are develop's values, asserted below.
 #[test]
 fn lattice_exchange_follows_the_plateau() {
     let mut cfg = Config::recommended(ATOMS);
@@ -117,6 +150,9 @@ fn lattice_exchange_follows_the_plateau() {
     );
 }
 
+/// `energy_lattice` is off and the observed-basis probe never fires in
+/// this 8_000-call walk, so these pins are the same on develop, on the
+/// branch before and after its merges, and on the merged tree.
 #[test]
 fn a_new_lowest_returns_the_walk_to_the_preset() {
     let mut cfg = Config::recommended(ATOMS);
