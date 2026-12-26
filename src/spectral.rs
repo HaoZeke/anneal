@@ -129,15 +129,16 @@ pub fn symmetric_eigen(a: ArrayView2<f64>, max_sweeps: usize) -> (Array1<f64>, A
     jacobi_flat(&mut m, n, max_sweeps, Some(&mut v_t));
 
     let mut vals: Vec<(f64, usize)> = (0..n).map(|i| (m[i * n + i], i)).collect();
-    vals.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    vals.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out_vals = Array1::zeros(n);
     let mut out_vecs = Array2::zeros((n, n));
-    let out_slice = out_vecs.as_slice_mut().unwrap();
-    for (new, (val, old)) in vals.into_iter().enumerate() {
-        out_vals[new] = val;
-        let col = &v_t[old * n..old * n + n];
-        for k in 0..n {
-            out_slice[k * n + new] = col[k];
+    if let Some(out_slice) = out_vecs.as_slice_mut() {
+        for (new, (val, old)) in vals.into_iter().enumerate() {
+            out_vals[new] = val;
+            let col = &v_t[old * n..old * n + n];
+            for k in 0..n {
+                out_slice[k * n + new] = col[k];
+            }
         }
     }
     (out_vals, out_vecs)
@@ -295,7 +296,7 @@ pub fn tridiagonal_jacobi_values(diag: &[f64], subdiag: &[f64], max_sweeps: usiz
     }
     jacobi_flat(&mut m, n, max_sweeps, None);
     let mut out: Vec<f64> = (0..n).map(|i| m[i * n + i]).collect();
-    out.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    out.sort_by(f64::total_cmp);
     out
 }
 
@@ -328,15 +329,16 @@ pub fn tridiagonal_jacobi(
     }
     jacobi_flat(&mut m, n, max_sweeps, Some(&mut v_t));
     let mut vals: Vec<(f64, usize)> = (0..n).map(|i| (m[i * n + i], i)).collect();
-    vals.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+    vals.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut out_vals = Vec::with_capacity(n);
     let mut out_vecs = Array2::zeros((n, n));
-    let out_slice = out_vecs.as_slice_mut().unwrap();
-    for (new, (val, old)) in vals.into_iter().enumerate() {
-        out_vals.push(val);
-        let col = &v_t[old * n..old * n + n];
-        for k in 0..n {
-            out_slice[k * n + new] = col[k];
+    if let Some(out_slice) = out_vecs.as_slice_mut() {
+        for (new, (val, old)) in vals.into_iter().enumerate() {
+            out_vals.push(val);
+            let col = &v_t[old * n..old * n + n];
+            for k in 0..n {
+                out_slice[k * n + new] = col[k];
+            }
         }
     }
     (out_vals, out_vecs)

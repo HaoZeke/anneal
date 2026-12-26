@@ -1040,7 +1040,10 @@ pub fn orthonormal_nd_mode(
         }
         basis.push(normalize_mode(candidate.view())?);
     }
-    Ok(basis.pop().expect("selected basis direction exists") * direction.sign())
+    let selected = basis.pop().ok_or_else(|| {
+        PesExplorationError::Saddle("selected basis direction is missing".to_owned())
+    })?;
+    Ok(selected * direction.sign())
 }
 
 fn translation_basis(atom_count: usize) -> Vec<Array1<f64>> {
@@ -3087,7 +3090,10 @@ impl<S: PesSurface + ?Sized> ApplyHessian for ActivationHessian<'_, S> {
         let mode = match normalize_mode(mode.view()) {
             Ok(mode) => mode,
             Err(error) => {
-                *self.failure.lock().expect("activation failure lock") = Some(error);
+                *self
+                    .failure
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
                 return Array1::zeros(coordinates.len());
             }
         };
@@ -3095,7 +3101,10 @@ impl<S: PesSurface + ?Sized> ApplyHessian for ActivationHessian<'_, S> {
         let (_, shifted_gradient) = match checked_evaluate(self.surface, shifted.view()) {
             Ok(value) => value,
             Err(error) => {
-                *self.failure.lock().expect("activation failure lock") = Some(error);
+                *self
+                    .failure
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
                 return Array1::zeros(coordinates.len());
             }
         };
@@ -3171,7 +3180,9 @@ fn relax_activation_shell<S: PesSurface + ?Sized>(
                     (energy, gradient)
                 }
                 Err(error) => {
-                    *failure.lock().expect("activation failure lock") = Some(error);
+                    *failure
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
                     (f64::INFINITY, Array1::zeros(position.len()))
                 }
             },
@@ -3186,7 +3197,11 @@ fn relax_activation_shell<S: PesSurface + ?Sized>(
     let mut solver = Solver::new(Method::fire(FireKind::V2), control, coordinates.len());
     for _ in 0..config.activation_relaxation_steps {
         let step = solver.step(&oracle, &mut coordinates);
-        if let Some(error) = failure.lock().expect("activation failure lock").take() {
+        if let Some(error) = failure
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             return Err(error);
         }
         step.map_err(|error| {

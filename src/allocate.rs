@@ -381,15 +381,15 @@ impl Exp3Ix {
     /// Apply the selected arm's observed loss in `[0, 1]`.
     pub fn update(&mut self, loss: f64) {
         assert!(loss.is_finite() && (0.0..=1.0).contains(&loss));
-        let selection = self
-            .pending
-            .take()
-            .expect("EXP3-IX update needs a selected arm");
+        let Some(selection) = self.pending.take() else {
+            panic!("EXP3-IX update needs a selected arm");
+        };
         let estimate = loss / (selection.probability + selection.implicit_exploration);
         self.estimated_losses[selection.arm] += estimate;
-        self.pulls[selection.arm] = self.pulls[selection.arm]
-            .checked_add(1)
-            .expect("EXP3-IX pull count must fit usize");
+        let Some(next_pulls) = self.pulls[selection.arm].checked_add(1) else {
+            panic!("EXP3-IX pull count must fit usize");
+        };
+        self.pulls[selection.arm] = next_pulls;
         self.rewards[selection.arm] += 1.0 - loss;
         self.rounds = self.rounds.saturating_add(1);
     }
@@ -441,15 +441,18 @@ impl DiscoveryAccounting {
     /// Record one completed attempt and its distinct-object yield.
     pub fn observe(&mut self, arm: usize, discoveries: u64, charged_calls: u64) {
         assert!(arm < self.pulls.len(), "discovery arm is out of range");
-        self.pulls[arm] = self.pulls[arm]
-            .checked_add(1)
-            .expect("discovery attempt count must fit usize");
-        self.discoveries[arm] = self.discoveries[arm]
-            .checked_add(discoveries)
-            .expect("discovery count must fit u64");
-        self.charged_calls[arm] = self.charged_calls[arm]
-            .checked_add(charged_calls)
-            .expect("charged discovery work must fit u64");
+        let Some(next_pulls) = self.pulls[arm].checked_add(1) else {
+            panic!("discovery attempt count must fit usize");
+        };
+        self.pulls[arm] = next_pulls;
+        let Some(next_discoveries) = self.discoveries[arm].checked_add(discoveries) else {
+            panic!("discovery count must fit u64");
+        };
+        self.discoveries[arm] = next_discoveries;
+        let Some(next_charged) = self.charged_calls[arm].checked_add(charged_calls) else {
+            panic!("charged discovery work must fit u64");
+        };
+        self.charged_calls[arm] = next_charged;
     }
 
     /// Empirical distinct discoveries per charged PES evaluation for each arm.
