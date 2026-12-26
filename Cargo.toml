@@ -71,7 +71,14 @@ name = "anneal_core"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [features]
-default = []
+# Kept in `default` so downstream crates and CLI examples preserve the full
+# public API without opting in. Downstream Rust crates that link another
+# version of `readcon-db` (which exports unmangled `rkrdb_*` C symbols) can
+# set `default-features = false` (or pass `--no-default-features`) to omit
+# `readcon-core` and `readcon-db` along with `minima_db` and `pes_db`.
+default = ["catalog"]
+# Durable readcon-db minima and PES network corpora (`minima_db` and `pes_db`).
+catalog = ["dep:readcon-core", "dep:readcon-db"]
 # Shape matching through the IRA Fortran library. Needs libira on the link
 # path; set IRA_LIB_DIR when building.
 ira = []
@@ -128,8 +135,8 @@ rgmin = "2.1.0"
 rgsaddle = { version = "3.1.0", optional = true }
 # readcon-db passes readcon-core types across its API, so the two move
 # together.
-readcon-core = "0.27.3"
-readcon-db = "0.4.0"
+readcon-core = { version = "0.27.3", optional = true }
+readcon-db = { version = "0.4.0", optional = true }
 num-traits  = "0.2"
 rand        = "0.9"
 rand_distr  = "0.5"
@@ -300,11 +307,11 @@ required-features = ["rgpot-ex", "featomic", "bank-rpc", "ira"]
 
 [[example]]
 name = "slab_adsorption"
-required-features = ["rgpot-ex", "featomic", "bank-rpc"]
+required-features = ["rgpot-ex", "featomic", "bank-rpc", "catalog"]
 
 [[example]]
 name = "slab_random_relax"
-required-features = ["rgpot-ex"]
+required-features = ["rgpot-ex", "catalog"]
 
 [[example]]
 name = "bank_server"
@@ -384,7 +391,7 @@ required-features = ["ira"]
 
 [[example]]
 name = "lj_joint_optimum"
-required-features = ["ira", "rgsaddle"]
+required-features = ["ira", "rgsaddle", "catalog"]
 
 [[example]]
 name = "curvature_transport"
@@ -392,11 +399,31 @@ required-features = ["ira"]
 
 [[example]]
 name = "lj_cluster_search"
-required-features = ["bank-rpc"]
+required-features = ["bank-rpc", "catalog"]
 
 [[example]]
 name = "lj_board_row"
 required-features = []
+
+[[example]]
+name = "sc_h2h"
+required-features = ["catalog"]
+
+[[example]]
+name = "sc_minima"
+required-features = ["catalog"]
+
+[[example]]
+name = "minima_report"
+required-features = ["catalog"]
+
+[[example]]
+name = "conformer_search"
+required-features = ["catalog"]
+
+[[example]]
+name = "pt111_heptamer"
+required-features = ["catalog"]
 
 # featomic's static metatensor core is built by cmake, and that cmake runs
 # `cargo rustc` while the parent cargo still holds the target-directory lock.

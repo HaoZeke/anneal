@@ -92,6 +92,7 @@ else
 endif
 _py = find_program('python3', 'python')
 # The C ABI (the capi feature) is the surface a C or C++ consumer links.
+# Default features stay off so the archive omits readcon-core and readcon-db.
 # The archive also carries the C symbols of eindir-core, which rgmin's own
 # archive exports too; a consumer that links both would see them twice, so
 # the build localizes every symbol the header does not declare.
@@ -113,6 +114,7 @@ anneal_cargo = custom_target(
         '--profile', 'release',
         '--locked', 'always',
         '--features', 'capi',
+        '--no-default-features',
         '--static-name', _cargo_lib_name,
         '--out-static', '@OUTPUT0@',
         '--reproducible-env', 'ANNEAL_REPRODUCIBLE_ARCHIVE',

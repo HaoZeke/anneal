@@ -91,16 +91,36 @@ pub const GFN2_MAX_ITERATIONS: i32 = 500;
 /// Receiving-side Euclidean gradient-norm gate for GFN2 stationary points.
 pub const MAX_GRADIENT_NORM: f64 = 1e-5;
 
-/// Hartree in electron-volts (CODATA 2018), from `readcon_core::units`.
+/// Hartree in electron-volts (CODATA 2018).
+///
+/// With `catalog` this is `readcon_core::units`. Without it the same
+/// CODATA 2018 hartree and the SI elementary charge are divided.
 pub fn hartree_ev() -> f64 {
-    readcon_core::units::unit_conversion_factor("hartree", "eV")
-        .unwrap_or_else(|err| panic!("hartree and eV share an energy dimension: {err}"))
+    #[cfg(feature = "catalog")]
+    {
+        readcon_core::units::unit_conversion_factor("hartree", "eV")
+            .unwrap_or_else(|err| panic!("hartree and eV share an energy dimension: {err}"))
+    }
+    #[cfg(not(feature = "catalog"))]
+    {
+        4.359_744_722_207_1e-18 / 1.602_176_634e-19
+    }
 }
 
-/// Bohr in angstroms (CODATA 2018), from `readcon_core::units`.
+/// Bohr in angstroms (CODATA 2018).
+///
+/// With `catalog` this is `readcon_core::units`. Without it the same
+/// CODATA 2018 bohr and one angstrom are divided.
 pub fn bohr_angstrom() -> f64 {
-    readcon_core::units::unit_conversion_factor("bohr", "angstrom")
-        .unwrap_or_else(|err| panic!("bohr and angstrom share a length dimension: {err}"))
+    #[cfg(feature = "catalog")]
+    {
+        readcon_core::units::unit_conversion_factor("bohr", "angstrom")
+            .unwrap_or_else(|err| panic!("bohr and angstrom share a length dimension: {err}"))
+    }
+    #[cfg(not(feature = "catalog"))]
+    {
+        5.291_772_109_03e-11 / 1e-10
+    }
 }
 
 /// Gradient convergence of the CREST `--opt extreme` reoptimization, Eh/Bohr.

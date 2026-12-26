@@ -34,10 +34,20 @@ use ndarray::{Array1, ArrayView1};
 
 use super::tip4p::{cross, left_jacobian_t, mat_vec, rotation_matrix, rotation_vector};
 
-/// Thermochemical kilojoules per kilocalorie, from `readcon_core::units`.
+/// Thermochemical kilojoules per kilocalorie.
+///
+/// With `catalog` this is `readcon_core::units`. Without it the same
+/// thermochemical literals, 4184 J per kcal and 1000 J per kJ, are divided.
 pub fn kj_per_kcal() -> f64 {
-    readcon_core::units::unit_conversion_factor("kcal", "kJ")
-        .unwrap_or_else(|err| panic!("kcal and kJ share an energy dimension: {err}"))
+    #[cfg(feature = "catalog")]
+    {
+        readcon_core::units::unit_conversion_factor("kcal", "kJ")
+            .unwrap_or_else(|err| panic!("kcal and kJ share an energy dimension: {err}"))
+    }
+    #[cfg(not(feature = "catalog"))]
+    {
+        4184.0 / 1000.0
+    }
 }
 /// Lennard-Jones attractive coefficient, kJ/mol Å^6.
 pub const C6: f64 = 2552.24;

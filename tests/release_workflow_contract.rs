@@ -347,7 +347,8 @@ fn every_dependency_of_the_published_crate_names_a_registry_version() {
     assert!(manifest.contains("rgmin = \"2.1.0\""));
     assert!(manifest.contains("rgsaddle = { version = \"3.1.0\", optional = true }"));
     assert!(manifest.contains("rgsaddle = [\"dep:rgsaddle\"]"));
-    assert!(manifest.contains("default = []"));
+    assert!(manifest.contains("default = [\"catalog\"]"));
+    assert!(manifest.contains("catalog = [\"dep:readcon-core\", \"dep:readcon-db\"]"));
     assert!(manifest.contains("python = [\"dep:pyo3\", \"dep:numpy\", \"dlpk/pyo3\", \"eindir-core/py-objective\", \"rgsaddle\"]"));
     assert!(manifest.contains("bank-rpc = [\"dep:capnp\", \"dep:capnp-rpc\", \"dep:futures\", \"dep:nng\", \"dep:tokio\", \"dep:tokio-util\", \"dep:libc\", \"dep:cmake\", \"rgsaddle\"]"));
     assert!(manifest.contains("include = ["));
@@ -1009,6 +1010,10 @@ fn ci_lint_reports_every_check_after_a_red_fmt() {
     // Every feature set is linted, each by the step of that name, and no
     // set can drop out by sharing a step with another.
     for (name, command) in [
+        (
+            "cargo clippy (no default features)",
+            "cargo clippy --no-default-features --all-targets -- -D warnings",
+        ),
         (
             "cargo clippy (default features)",
             "cargo clippy --all-targets -- -D warnings",
