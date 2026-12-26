@@ -1424,6 +1424,11 @@ None of these papers reports a TIP4P or GFN2-xTB water-hexamer energy or a Cambr
 
 Cite `luXtbloom2026`, `chengNahual2026`, and `lemaSaavedraRingPuckering2026`.
 
+Robles-Navarro, Cooper, Travesset, and Schwerdtfeger, arXiv:2611.07197 (4 November 2026), analyze periodic Barlow stackings interacting via generalized \((n,m)\)-Lennard-Jones potentials and show near-linear variation of cohesive energy and vibrational entropy with fcc stacking fraction between hcp and fcc.
+Because this treats infinite periodic packings, it leaves the 3D finite-cluster optimality proofs stopped at 7 atoms (`shenSevenParticle2026`) and 38 atoms and larger unproved (`lecomteDiameter2026`).
+
+Cite `roblesNavarroBarlow2026`.
+
 ## 2026-11-20 — Minima hopping and machine-learned crystal structure prediction
 
 Seifert, Marques, and Botti, arXiv:2609.31277 (25 September 2026), run high-throughput minima hopping combined with density-functional theory across CuI-based ternary \(X\text{--Cu--I}\) compounds, identifying 58 candidate \(p\)-type transparent conductors, 49 previously unreported. Patel, Patel, and Jha, arXiv:2611.22332 (17 November 2026), combine a crystal structure search with PBEsol density-functional calculations on GaAs up to 80 GPa and 1000 K.
