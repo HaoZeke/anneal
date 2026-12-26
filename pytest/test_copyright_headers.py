@@ -2,8 +2,8 @@
 """Every tracked shell and Python file carries the project header.
 
 The header is the first line, or the second when the first is a shebang.
-Files under ``vendor/`` and shared scripts synchronized from
-``stackhands/.github/tools/`` keep their upstream headers.
+Files under ``vendor/`` and ``third_party/`` keep upstream headers.
+Shared scripts from ``stackhands/.github/tools/`` keep theirs.
 """
 
 import shutil
@@ -26,7 +26,11 @@ def _tracked_sources():
         check=True,
         capture_output=True,
     ).stdout
-    return [p for p in out.decode().split("\0") if p and not p.startswith("vendor/")]
+    return [
+        p
+        for p in out.decode().split("\0")
+        if p and not p.startswith(("vendor/", "third_party/"))
+    ]
 
 
 def _has_header(path):

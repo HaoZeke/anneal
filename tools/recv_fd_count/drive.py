@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright (c) anneal developers
 """Build a downstream recv_fd probe against one anneal-core tree.
 
 The tree may be a checkout or an unpacked crate.
@@ -85,25 +86,37 @@ def pin_msrv(root: Path, reference: Path | None) -> int:
     for _ in range(20):
         probe = cargo(root, ["metadata", "--format-version", "1"], True)
         detail = probe.stderr or ""
-        match = RUSTC_REQ.search(detail)
-        if match is None:
-            if probe.returncode != 0:
-                sys.stderr.write(detail)
-            return probe.returncode
-        name = match.group(1) or match.group(3)
-        found = match.group(2) or match.group(4)
-        want = pins.get(name)
-        if want is None or want == found:
+        # Pin each lockfile crate named in this metadata.
+        seen: set[tuple[str, str]] = set()
+        pinned = False
+        blocked = False
+        for match in RUSTC_REQ.finditer(detail):
+            name = match.group(1) or match.group(3)
+            found = match.group(2) or match.group(4)
+            if not name or not found or (name, found) in seen:
+                continue
+            seen.add((name, found))
+            want = pins.get(name)
+            if want is None:
+                blocked = True
+                continue
+            if want == found:
+                continue
+            print(f"pin {name} {found} -> {want}", flush=True)
+            updated = cargo(
+                root,
+                ["update", "-p", f"{name}@{found}", "--precise", want],
+                False,
+            )
+            if updated.returncode != 0:
+                return updated.returncode
+            pinned = True
+        if pinned:
+            continue
+        if blocked or probe.returncode != 0:
             sys.stderr.write(detail)
             return probe.returncode or 1
-        print(f"pin {name} {found} -> {want}", flush=True)
-        updated = cargo(
-            root,
-            ["update", "-p", f"{name}@{found}", "--precise", want],
-            False,
-        )
-        if updated.returncode != 0:
-            return updated.returncode
+        return 0
     print("could not pin a lock that this rustc can build", file=sys.stderr)
     return 1
 
