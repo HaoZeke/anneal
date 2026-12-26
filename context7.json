@@ -1,0 +1,5 @@
+{
+  "projectTitle": "anneal",
+  "description": "Bound-constrained global optimization and simulated annealing components in Rust with Python and C bindings, built on typed eindir primitives.",
+  "rules": []
+}
