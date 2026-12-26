@@ -13,7 +13,7 @@ PY="${CMCTS_PYTHON:-/tmp/cmcts-venv/bin/python}"
 if [[ ! -x "$PY" ]]; then
   PY=python3
 fi
-mkdir -p "$ROOT/bench/cmcts-au/logs"
+mkdir -p /work/cmcts-au/logs
 INSIDE=/tmp/cmcts-au-inside.sh
 cat > "$INSIDE" << EOF
 #!/bin/bash

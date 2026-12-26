@@ -2,9 +2,10 @@
 # Copyright (c) anneal developers
 """Summarise the anneal against ABCluster rows.
 
-Reads ``seeds.csv``, ``parity.csv``, ``counter.csv`` and ``pilot.csv`` in
-``bench/abcluster-h2h``. Writes ``summary.csv`` and the table between the
-markers of ``README.md``. Does not start a search.
+Reads the seeds, parity, counter and pilot tables.
+The tables live in ``/work/abcluster-h2h``.
+Writes ``summary.csv`` and the table between the README markers.
+A search is left to the campaign runner.
 
 Per system and arm: hits, the median calls to first hit, the median time to
 first hit, and the median time inside and outside the potential. A miss
@@ -27,8 +28,7 @@ sys.path.insert(0, str(HERE))
 
 import run_campaign as rc  # noqa: E402
 
-ROOT = HERE.parents[1]
-BENCH = ROOT / "bench" / "abcluster-h2h"
+BENCH = Path("/work/abcluster-h2h")
 BEGIN = "<!-- BEGIN-SUMMARY -->"
 END = "<!-- END-SUMMARY -->"
 LABELS = {

@@ -609,7 +609,14 @@
           "budget": "budget",
           "seed": "seed"
         }
-      ]
+      ],
+      "missing_outputs": {
+        "/work/abcluster-h2h/seeds.csv": "campaign rows under /work; the committed bench/abcluster-h2h copies stay in the tree",
+        "/work/abcluster-h2h/parity.csv": "kernel parity rows under /work; not the committed bench copy",
+        "/work/abcluster-h2h/counter.csv": "call-counter rows under /work; not the committed bench copy",
+        "/work/abcluster-h2h/pilot.csv": "population pilot rows under /work; not the committed bench copy",
+        "/work/abcluster-h2h/summary.csv": "summary written under /work from the campaign rows"
+      }
     },
     {
       "rule": "lj_bonobo_h2h",
@@ -1604,7 +1611,11 @@
           "budget": "budget",
           "seed": "seed"
         }
-      ]
+      ],
+      "missing_outputs": {
+        "/work/cmcts-au/seeds.csv": "campaign rows under /work; the committed bench/cmcts-au copy stays in the tree",
+        "/work/cmcts-au/summary.csv": "summary written under /work from the campaign rows"
+      }
     },
     {
       "rule": "h2o16_crest",
