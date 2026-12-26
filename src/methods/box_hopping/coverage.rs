@@ -302,11 +302,10 @@ impl Coverage {
         if self.exchange.is_none() {
             return;
         }
-        if let Some(descriptor) = self.describe(x, value) {
-            self.exchange
-                .as_mut()
-                .expect("sample exchange")
-                .publish_sample(replica, descriptor);
+        if let Some(descriptor) = self.describe(x, value)
+            && let Some(exchange) = self.exchange.as_mut()
+        {
+            exchange.publish_sample(replica, descriptor);
         }
     }
 

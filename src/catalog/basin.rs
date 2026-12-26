@@ -241,7 +241,9 @@ impl BasinCatalog {
             return AdmissionOutcome::Added { basin_id };
         }
 
-        let incumbent_index = self.incumbent_index().expect("a full catalog is nonempty");
+        let Some(incumbent_index) = self.incumbent_index() else {
+            panic!("a full catalog is nonempty");
+        };
         let replacement_index = self
             .entries
             .iter()

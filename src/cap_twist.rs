@@ -202,19 +202,16 @@ fn bijective_misfit(rotated: &[[f64; 3]], shell: &[[f64; 3]], tolerance: f64) ->
                 continue;
             }
             seen[target] = true;
-            let held = assigned[target];
-            if held.is_none()
-                || augment(
-                    held.expect("occupied target"),
-                    rotated,
-                    shell,
-                    tolerance2,
-                    seen,
-                    assigned,
-                )
-            {
-                assigned[target] = Some(source);
-                return true;
+            match assigned[target] {
+                None => {
+                    assigned[target] = Some(source);
+                    return true;
+                }
+                Some(held) if augment(held, rotated, shell, tolerance2, seen, assigned) => {
+                    assigned[target] = Some(source);
+                    return true;
+                }
+                Some(_) => {}
             }
         }
         false
@@ -228,11 +225,11 @@ fn bijective_misfit(rotated: &[[f64; 3]], shell: &[[f64; 3]], tolerance: f64) ->
             return None;
         }
     }
-    let total: f64 = assigned
-        .iter()
-        .enumerate()
-        .map(|(target, source)| dist2(rotated[source.expect("complete match")], shell[target]))
-        .sum();
+    let mut total = 0.0;
+    for (target, source) in assigned.iter().enumerate() {
+        let source = (*source)?;
+        total += dist2(rotated[source], shell[target]);
+    }
     Some((total / shell.len() as f64).sqrt())
 }
 

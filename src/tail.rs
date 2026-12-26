@@ -418,7 +418,7 @@ pub fn decluster(energies: &[f64], energy_threshold: f64, gap: usize) -> Vec<f64
 /// Empirical quantile of a slice by the nearest-rank rule, on a copy.
 pub fn quantile_of(values: &[f64], q: f64) -> f64 {
     let mut v: Vec<f64> = values.to_vec();
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    v.sort_by(f64::total_cmp);
     if v.is_empty() {
         return f64::NAN;
     }
@@ -625,7 +625,7 @@ impl TailPosterior {
             .iter()
             .map(|n| (n.endpoint_energy, n.weight))
             .collect();
-        v.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut acc = 0.0;
         for (e, w) in v {
             acc += w;

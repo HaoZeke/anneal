@@ -105,7 +105,10 @@ where
     Q: for<'a> FnMut(ArrayView1<'a, f64>, usize) -> FPair<f64> + Send,
 {
     fn initial_state<R: Rng>(&self, _rng: &mut R) -> State {
-        let pair = self.quench.lock().expect("quench mutex poisoned")(
+        let pair = self
+            .quench
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)(
             self.initial_position.view(),
             self.quench_steps,
         );
@@ -116,8 +119,12 @@ where
     }
 
     fn initial_state_from_position(&self, pos: Array1<f64>) -> Option<State> {
-        let pair =
-            self.quench.lock().expect("quench mutex poisoned")(pos.view(), self.quench_steps);
+        let pair = self
+            .quench
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)(
+            pos.view(), self.quench_steps
+        );
         Some(State {
             cur: pair.clone(),
             best: pair,
@@ -127,8 +134,12 @@ where
     fn step<R: Rng>(&self, state: &mut State, epoch: usize, rng: &mut R) -> bool {
         let temperature = self.cooling.temperature(epoch);
         let proposal = self.mover.propose(state.cur.pos.view(), temperature, rng);
-        let quenched =
-            self.quench.lock().expect("quench mutex poisoned")(proposal.view(), self.quench_steps);
+        let quenched = self
+            .quench
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)(
+            proposal.view(), self.quench_steps
+        );
         let probability = self
             .accept
             .accept_prob(quenched.val - state.cur.val, temperature);

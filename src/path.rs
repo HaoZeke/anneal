@@ -70,7 +70,7 @@ impl PathOutcome {
         self.escapes
             .iter()
             .map(|i| &self.points[*i])
-            .min_by(|a, b| a.energy.partial_cmp(&b.energy).unwrap())
+            .min_by(|a, b| a.energy.total_cmp(&b.energy))
     }
 }
 

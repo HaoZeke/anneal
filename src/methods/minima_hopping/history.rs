@@ -309,21 +309,21 @@ impl<W: ExactStructureWitness> ExactStructureWitness for SerializedWitness<W> {
     fn equivalent(&self, left: ArrayView1<f64>, right: ArrayView1<f64>) -> bool {
         self.0
             .lock()
-            .expect("exact witness lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .equivalent(left, right)
     }
 
     fn relation(&self, left: ArrayView1<f64>, right: ArrayView1<f64>) -> ExactStructureRelation {
         self.0
             .lock()
-            .expect("exact witness lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .relation(left, right)
     }
 
     fn equivalent_structures(&self, left: StructureView<'_>, right: StructureView<'_>) -> bool {
         self.0
             .lock()
-            .expect("exact witness lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .equivalent_structures(left, right)
     }
 
@@ -334,7 +334,7 @@ impl<W: ExactStructureWitness> ExactStructureWitness for SerializedWitness<W> {
     ) -> ExactStructureRelation {
         self.0
             .lock()
-            .expect("exact witness lock poisoned")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .relation_structures(left, right)
     }
 }

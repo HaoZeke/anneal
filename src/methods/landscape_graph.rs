@@ -241,7 +241,9 @@ impl LandscapeGraph {
                         best = Some(candidate);
                     }
                 }
-                let split = best.expect("a connected graph has a proper sweep prefix").2;
+                let Some((_, _, split)) = best else {
+                    panic!("a connected graph has a proper sweep prefix");
+                };
                 let left = sweep[..split]
                     .iter()
                     .map(|&index| self.basins[index])

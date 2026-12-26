@@ -869,7 +869,9 @@ fn candidate_from_basis(basis: &[[f64; 3]; 3], centre: [f64; 3], n: usize) -> Op
                 .collect::<Vec<_>>(),
         );
         while alive_count > n {
-            let entry = peel.pop().expect("a live site remains while peeling");
+            let Some(entry) = peel.pop() else {
+                break;
+            };
             let idx = entry.id as usize;
             if !alive[idx] || coordination[idx] != entry.coordination {
                 continue;

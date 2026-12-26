@@ -77,10 +77,11 @@ pub fn contact_key_colored(
     let canon = g.into_canon();
     let mut edges: Vec<(usize, usize)> = canon
         .edge_indices()
-        .map(|e| {
-            let (a, b) = canon.edge_endpoints(e).expect("edge exists");
-            let (a, b) = (a.index(), b.index());
-            if a <= b { (a, b) } else { (b, a) }
+        .filter_map(|e| {
+            canon.edge_endpoints(e).map(|(a, b)| {
+                let (a, b) = (a.index(), b.index());
+                if a <= b { (a, b) } else { (b, a) }
+            })
         })
         .collect();
     edges.sort_unstable();
@@ -147,10 +148,11 @@ pub fn contact_key(x: ArrayView1<f64>, cutoff: f64) -> u64 {
     // function of the isomorphism class once the labeling is canonical.
     let mut edges: Vec<(usize, usize)> = canon
         .edge_indices()
-        .map(|e| {
-            let (a, b) = canon.edge_endpoints(e).expect("edge exists");
-            let (a, b) = (a.index(), b.index());
-            if a <= b { (a, b) } else { (b, a) }
+        .filter_map(|e| {
+            canon.edge_endpoints(e).map(|(a, b)| {
+                let (a, b) = (a.index(), b.index());
+                if a <= b { (a, b) } else { (b, a) }
+            })
         })
         .collect();
     edges.sort_unstable();

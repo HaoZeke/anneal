@@ -253,12 +253,16 @@ impl FeatomicSoapProvider {
             // same OS thread while the borrow is live: measured as a
             // "RefCell already borrowed" abort of the coordinator on the
             // first LJ38 cooperative smoke. Nothing borrows across `compute`.
-            let mut calculator = CALCULATORS
+            let mut calculator = match CALCULATORS
                 .with(|calculators| calculators.borrow_mut().remove(&hyperparameters))
-                .unwrap_or_else(|| {
-                    Calculator::new(CALCULATOR, hyperparameters.clone())
-                        .expect("validated featomic SOAP hyperparameters")
-                });
+            {
+                Some(calculator) => calculator,
+                None => Calculator::new(CALCULATOR, hyperparameters.clone()).map_err(|error| {
+                    DescriptorProviderError::new(format!(
+                        "featomic SOAP calculator failed: {error}"
+                    ))
+                })?,
+            };
             let descriptor = calculator.compute(
                 &mut systems,
                 CalculationOptions {

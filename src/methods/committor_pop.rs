@@ -88,7 +88,7 @@ pub fn committor_population(
             let mut sub = ledger.slice(slice);
             let start = pop[w].0.clone();
             let out = run_with_gradient(cfg, start.view(), &mut sub, relax, None, &mut rng)
-                .expect("finite start");
+                .unwrap_or_else(|err| panic!("finite start: {err}"));
             segments += 1;
             nve_unavailable |= out.nve_unavailable;
             if !ledger.absorb_charges(&sub) {
@@ -117,17 +117,11 @@ pub fn committor_population(
             .iter()
             .map(|(_, _, a, b)| crate::allocate::beta_draw(*a, *b, &mut rng))
             .collect();
-        let (hi, _) = draws
-            .iter()
-            .enumerate()
-            .max_by(|x, y| x.1.partial_cmp(y.1).unwrap_or(std::cmp::Ordering::Equal))
-            .expect("population nonempty");
-        let (lo, _) = draws
-            .iter()
-            .enumerate()
-            .min_by(|x, y| x.1.partial_cmp(y.1).unwrap_or(std::cmp::Ordering::Equal))
-            .expect("population nonempty");
-        if hi != lo {
+        if let (Some((hi, _)), Some((lo, _))) = (
+            draws.iter().enumerate().max_by(|x, y| x.1.total_cmp(y.1)),
+            draws.iter().enumerate().min_by(|x, y| x.1.total_cmp(y.1)),
+        ) && hi != lo
+        {
             let clone = pop[hi].clone();
             pop[lo] = clone;
             resamples += 1;

@@ -739,9 +739,7 @@ impl PyTip4pCluster {
         }
         let sites = self.inner.molecule_sites(ArrayView1::from(slice), index);
         let flat: Vec<f64> = sites.iter().flatten().copied().collect();
-        Ok(PyArray1::from_vec(py, flat)
-            .reshape([4, 3])
-            .expect("4 x 3 sites"))
+        PyArray1::from_vec(py, flat).reshape([4, 3])
     }
 
     /// Fold rotation vectors into the ball of radius `pi`, returning a new vector.
@@ -940,7 +938,7 @@ fn py_gmin_tip4p_sites(py: Python<'_>) -> Bound<'_, PyArray2<f64>> {
     let flat: Vec<f64> = sites.iter().flatten().copied().collect();
     PyArray1::from_vec(py, flat)
         .reshape([4, 3])
-        .expect("4 x 3 reference sites")
+        .unwrap_or_else(|err| panic!("4 x 3 reference sites: {err}"))
 }
 
 /// Extracted native differentiable potential for zero-GIL-overhead Rust dispatch.

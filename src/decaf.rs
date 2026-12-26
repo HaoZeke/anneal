@@ -287,14 +287,19 @@ pub mod featomic_rows {
             let mut cache = cache.borrow_mut();
             let calc = cache.entry(key).or_insert_with(|| {
                 Calculator::new("spherical_expansion", hypers(spec))
-                    .expect("featomic rejected the DECAF hypers")
+                    .unwrap_or_else(|err| panic!("featomic rejected the DECAF hypers: {err}"))
             });
             calc.compute(&mut systems, CalculationOptions::default())
-                .expect("featomic spherical_expansion failed")
+                .unwrap_or_else(|err| panic!("featomic spherical_expansion failed: {err}"))
         });
         let keys = out.keys();
         let names = keys.names();
-        let col = |name: &str| names.iter().position(|&s| s == name).expect("key column");
+        let col = |name: &str| {
+            let Some(pos) = names.iter().position(|&s| s == name) else {
+                panic!("key column {name:?} missing");
+            };
+            pos
+        };
         let (l_col, nt_col) = (col("o3_lambda"), col("neighbor_type"));
         for idx in 0..keys.count() {
             let l = keys[idx][l_col].i32() as usize;
@@ -308,11 +313,9 @@ pub mod featomic_rows {
             let block = out.block_by_id(idx);
             let values = block.values().to_array();
             let samples = block.samples();
-            let atom_col = samples
-                .names()
-                .iter()
-                .position(|&s| s == "atom")
-                .expect("atom sample");
+            let Some(atom_col) = samples.names().iter().position(|&s| s == "atom") else {
+                panic!("atom sample missing");
+            };
             // values: (samples, 2l + 1 components, n_max properties)
             for row in 0..values.shape()[0] {
                 let atom = samples[row][atom_col].usize();

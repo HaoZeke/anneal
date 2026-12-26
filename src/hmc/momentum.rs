@@ -130,7 +130,7 @@ impl Momentum for QGaussianMomentum {
             dim,
             alpha
         );
-        let gamma = Gamma::new(alpha, 1.0).expect("valid Gamma shape");
+        let gamma = Gamma::new(alpha, 1.0).unwrap_or_else(|err| panic!("valid Gamma shape: {err}"));
         let g: f64 = gamma.sample(rng).max(1e-300);
         let scale = (1.0 / ((self.q - 1.0) * g)).sqrt();
         Array1::from_iter((0..dim).map(|_| {

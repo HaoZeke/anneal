@@ -460,7 +460,13 @@ fn recentre(cfg: &Config, x: &mut Array1<f64>) {
         }
     }
     if matches!(cfg.moves, Moves::Water { .. }) {
-        fold_rotation_vectors(cfg.n, x.as_slice_mut().expect("contiguous state"));
+        if let Some(slice) = x.as_slice_mut() {
+            fold_rotation_vectors(cfg.n, slice);
+        } else {
+            let mut owned = x.to_vec();
+            fold_rotation_vectors(cfg.n, &mut owned);
+            x.assign(&Array1::from(owned));
+        }
     }
 }
 
@@ -548,7 +554,13 @@ fn propose<R: Rng + ?Sized>(
             for v in trial.iter_mut().skip(3 * n) {
                 *v += rng.random_range(-orient_step..=orient_step);
             }
-            fold_rotation_vectors(n, trial.as_slice_mut().expect("contiguous state"));
+            if let Some(slice) = trial.as_slice_mut() {
+                fold_rotation_vectors(n, slice);
+            } else {
+                let mut owned = trial.to_vec();
+                fold_rotation_vectors(n, &mut owned);
+                trial.assign(&Array1::from(owned));
+            }
             (Proposal::Kick, trial)
         }
     }

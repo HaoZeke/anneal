@@ -129,7 +129,7 @@ pub fn universal_descriptor_space(geometry: DescriptorGeometry) -> DescriptorSpa
         UNIVERSAL_DESCRIPTOR_VERSION,
         blocks,
     )
-    .expect("the built-in universal descriptor schema is valid");
+    .unwrap_or_else(|err| panic!("the built-in universal descriptor schema is valid: {err}"));
     DescriptorSpace::with_geometry(schema, geometry)
 }
 
@@ -140,7 +140,7 @@ fn block(
     cutoff: f64,
 ) -> DescriptorBlockSpec {
     DescriptorBlockSpec::new(kind, n_max, l_max, cutoff)
-        .expect("the built-in universal descriptor block is valid")
+        .unwrap_or_else(|err| panic!("the built-in universal descriptor block is valid: {err}"))
 }
 
 pub(super) fn describe(
@@ -354,7 +354,9 @@ fn neighbour_images(
         .map(|point| [point[0] / scale, point[1] / scale, point[2] / scale])
         .collect::<Vec<_>>();
     let rows = if geometry.periodic.iter().any(|&axis| axis) {
-        let cell = geometry.cell.expect("periodic geometry has a cell");
+        let Some(cell) = geometry.cell else {
+            return Err(DescriptorError::NeighborSearch);
+        };
         let vectors = [
             [cell[0] / scale, cell[1] / scale, cell[2] / scale],
             [cell[3] / scale, cell[4] / scale, cell[5] / scale],

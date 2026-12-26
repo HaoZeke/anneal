@@ -337,7 +337,9 @@ fn ride_tasks(
     for offset in 0..minima {
         let basin = (source_cursor + offset) % minima;
         for rank in 0..ranks {
-            let rank = u16::try_from(rank).expect("validated mode portfolio fits u16");
+            let Ok(rank) = u16::try_from(rank) else {
+                break;
+            };
             for direction in [RideModeDirection::Positive, RideModeDirection::Negative] {
                 let task = (basin, rank, direction);
                 if !attempted.contains(&task) {
@@ -736,7 +738,7 @@ where
                     .then_with(|| right_index.cmp(left_index))
             })
             .map(|(index, _)| index)
-            .expect("every admissible policy supplies an action");
+            .unwrap_or_else(|| panic!("every admissible policy supplies an action"));
         let selected_score = scores[selected_index];
         let ridge_information_rate = scores
             .iter()

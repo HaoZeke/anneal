@@ -149,7 +149,7 @@ where
             &self.gradient,
             &self.momentum,
             &|x: &ndarray::Array1<f64>| {
-                let view = ArrayView1::from(x.as_slice().unwrap());
+                let view = x.view();
                 if bounds.contains(view) {
                     obj.eval(view)
                 } else {

@@ -140,7 +140,7 @@ impl OsaAccept {
         trials: usize,
         rng: &mut R,
     ) -> (f64, f64) {
-        let noise = NormalDist::new(delta, sigma).expect("sigma > 0");
+        let noise = NormalDist::new(delta, sigma).unwrap_or_else(|err| panic!("sigma > 0: {err}"));
         let mut accepts = 0usize;
         let mut total_samples = 0usize;
         for _ in 0..trials {

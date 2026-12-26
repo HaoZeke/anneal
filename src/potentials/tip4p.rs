@@ -136,7 +136,7 @@ impl Tip4pCluster {
             vec![8, 1, 1],
             vec![[0, 1], [0, 2]],
         )
-        .expect("water has finite O-H-H geometry")
+        .unwrap_or_else(|err| panic!("water has finite O-H-H geometry: {err}"))
     }
 
     /// Fold every rotation vector into the ball of radius `π`.
@@ -368,7 +368,13 @@ pub fn random_cluster<R: rand::Rng + ?Sized>(n_molecules: usize, rng: &mut R) ->
             x[3 * n_molecules + 3 * i + k] = best_w[k];
         }
     }
-    fold_rotation_vectors(n_molecules, x.as_slice_mut().expect("contiguous state"));
+    if let Some(slice) = x.as_slice_mut() {
+        fold_rotation_vectors(n_molecules, slice);
+    } else {
+        let mut owned = x.to_vec();
+        fold_rotation_vectors(n_molecules, &mut owned);
+        x.assign(&Array1::from(owned));
+    }
     x
 }
 

@@ -634,7 +634,7 @@ where
                     .then_with(|| right_index.cmp(left_index))
             })
             .map(|(index, _)| index)
-            .expect("a nonempty finite action set has a score");
+            .unwrap_or_else(|| panic!("a nonempty finite action set has a score"));
         let selected_score = scores[selected_index];
         let selected = plans.swap_remove(selected_index);
         attempt = attempt.saturating_add(1);

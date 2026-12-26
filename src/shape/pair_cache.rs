@@ -49,16 +49,14 @@ impl PairCache {
         // Oversized spectra bypass storage without evicting reusable entries.
         if bytes <= self.max_payload_bytes {
             while self.payload_bytes > self.max_payload_bytes - bytes {
-                let oldest = self
-                    .order
-                    .pop_front()
-                    .expect("resident payload has a FIFO entry");
-                let removed = self
-                    .entries
-                    .remove(&oldest)
-                    .expect("FIFO keys are resident");
-                self.payload_bytes -=
-                    oldest.len() * std::mem::size_of::<u64>() + removed.payload_bytes();
+                let Some(oldest) = self.order.pop_front() else {
+                    break;
+                };
+                if let Some(removed) = self.entries.remove(&oldest) {
+                    self.payload_bytes = self.payload_bytes.saturating_sub(
+                        oldest.len() * std::mem::size_of::<u64>() + removed.payload_bytes(),
+                    );
+                }
             }
             let key: Arc<[u64]> = key.into();
             self.order.push_back(Arc::clone(&key));
@@ -107,7 +105,7 @@ impl CachedIraStructureWitness {
         let cache = self
             .cache
             .lock()
-            .expect("pair-spectrum cache lock poisoned");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         PairCacheStats {
             hits: cache.hits,
             preparations: cache.preparations,
@@ -121,7 +119,7 @@ impl CachedIraStructureWitness {
             let mut cache = self
                 .cache
                 .lock()
-                .expect("pair-spectrum cache lock poisoned");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             (cache.prepare(left)?, cache.prepare(right)?)
         };
         left.bottleneck_exceeds(&right, self.witness.radius)

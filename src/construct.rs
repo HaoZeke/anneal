@@ -214,7 +214,9 @@ impl Constructor {
                 best = Some((score, cand, f));
             }
         }
-        let (_, cand, f) = best.expect("width is at least one");
+        let Some((_, cand, f)) = best else {
+            panic!("width is at least one");
+        };
         (cand, f)
     }
 

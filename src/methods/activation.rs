@@ -222,9 +222,17 @@ where
             return quench(outcome.state.view());
         }
     }
+    let dir_owned;
+    let dir_slice = match direction.as_slice() {
+        Some(slice) => slice,
+        None => {
+            dir_owned = direction.to_vec();
+            &dir_owned
+        }
+    };
     let placed = crate::hypersphere::place_around(
         origin.as_slice().unwrap_or(&[]),
-        direction.as_slice().unwrap(),
+        dir_slice,
         rmsd.max(1e-3),
         None,
     );

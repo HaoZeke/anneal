@@ -100,10 +100,11 @@ fn hash_graph(nodes: &[usize], adj: &[Vec<usize>]) -> u64 {
     let canon = g.into_canon();
     let mut canon_edges: Vec<(usize, usize)> = canon
         .edge_indices()
-        .map(|e| {
-            let (u, v) = canon.edge_endpoints(e).expect("edge exists");
-            let (u, v) = (u.index(), v.index());
-            if u <= v { (u, v) } else { (v, u) }
+        .filter_map(|e| {
+            canon.edge_endpoints(e).map(|(u, v)| {
+                let (u, v) = (u.index(), v.index());
+                if u <= v { (u, v) } else { (v, u) }
+            })
         })
         .collect();
     canon_edges.sort_unstable();

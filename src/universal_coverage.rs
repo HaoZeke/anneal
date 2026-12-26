@@ -578,9 +578,11 @@ impl UniversalCoverage {
                 let features = samples
                     .iter()
                     .map(|(descriptor, _)| {
-                        kernel
-                            .embed(descriptor)
-                            .expect("stored descriptors satisfy the deep-kernel input contract")
+                        kernel.embed(descriptor).unwrap_or_else(|err| {
+                            panic!(
+                                "stored descriptors satisfy the deep-kernel input contract: {err}"
+                            )
+                        })
                     })
                     .collect::<Vec<_>>();
                 let (model, compression) = compressed_model(
@@ -757,7 +759,7 @@ fn kernel_coreset(
                 .then_with(|| left_index.cmp(right_index))
         })
         .map(|(index, _)| index)
-        .expect("a nonempty energy table has an incumbent");
+        .unwrap_or_else(|| panic!("a nonempty energy table has an incumbent"));
     append_kernel_pivot(
         model,
         features,

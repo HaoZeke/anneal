@@ -50,7 +50,8 @@ impl Gaussian {
     }
 
     fn step<R: Rng + ?Sized>(&self, dim: usize, rng: &mut R) -> Array1<f64> {
-        let dist = NormalDist::new(0.0, self.sigma).expect("sigma > 0");
+        let dist =
+            NormalDist::new(0.0, self.sigma).unwrap_or_else(|err| panic!("sigma > 0: {err}"));
         Array1::from_iter((0..dim).map(|_| dist.sample(rng)))
     }
 }
@@ -95,7 +96,8 @@ impl Cauchy {
     }
 
     fn step<R: Rng + ?Sized>(&self, dim: usize, rng: &mut R) -> Array1<f64> {
-        let dist = CauchyDist::new(0.0, self.gamma).expect("gamma > 0");
+        let dist =
+            CauchyDist::new(0.0, self.gamma).unwrap_or_else(|err| panic!("gamma > 0: {err}"));
         Array1::from_iter((0..dim).map(|_| dist.sample(rng)))
     }
 }
@@ -237,7 +239,7 @@ impl MoveKernel<f64> for TsallisVisit {
         let parameters = self.parameters(t);
         let ln_sigma = self.log_sigma(t);
         let ln_tail = VISIT_TAIL_LIMIT.ln();
-        let normal = NormalDist::new(0.0, 1.0).expect("std normal");
+        let normal = NormalDist::new(0.0, 1.0).unwrap_or_else(|err| panic!("std normal: {err}"));
         Array1::from_iter(i.iter().map(|&xi| {
             let x: f64 = normal.sample(rng);
             let y: f64 = normal.sample(rng);
