@@ -259,13 +259,8 @@ mod lammps_ffi {
         ) -> Result<Array1<f64>, EngineError> {
             let atoms = x.len() / 3;
             let mut slot = self.instance.borrow_mut();
-            if slot
-                .as_ref()
-                .is_some_and(|instance| instance.atoms != atoms)
-            {
-                if let Some(stale) = slot.take() {
-                    unsafe { lammps_close(stale.handle) };
-                }
+            if let Some(stale) = slot.take_if(|instance| instance.atoms != atoms) {
+                unsafe { lammps_close(stale.handle) };
             }
             let instance = match slot.as_mut() {
                 Some(instance) => instance,
