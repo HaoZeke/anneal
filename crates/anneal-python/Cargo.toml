@@ -20,6 +20,6 @@ python = []
 graphkey = ["anneal-core/graphkey"]
 
 [dependencies]
-anneal-core = { version = "0.15.0", path = "../..", features = ["python-host"] }
+anneal-core = { version = "0.16.0", path = "../..", features = ["python-host"] }
 pyo3 = { version = "0.26", features = ["extension-module", "abi3-py310"] }
 rgpot-pair = "3.8.0"

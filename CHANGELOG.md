@@ -6,6 +6,52 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 <!-- towncrier release notes start -->
 
+## [0.16.0](https://github.com/HaoZeke/anneal/tree/v0.16.0) - 2026-12-26
+
+### Added
+
+- ``Config::retry_noop_stall_leave`` and ``Config::align_directed_stall_source``
+  gate two directed-leave behaviours. The first consumes the call-clock
+  plateau only when a stall response runs, and retries a leave that produced
+  no candidate. The second starts that leave from the recorded best rather
+  than the live walker. Both default off. ``lj_cluster_search`` names them
+  ``retrynoop`` and ``alignstall``.
+
+### Fixed
+
+- A crates.io build of ``anneal-core`` links the nng sources shipped in
+  this crate.
+  ``pair0_sock_fini`` releases the readable and the writable readiness
+  descriptors.
+  ``nng_rpc::recv_fd`` followed by a socket close no longer leaves that
+  pipe open.
+  On Windows that build also links ws2_32, mswsock and advapi32.
+- A dropped ``CatalogServer``, ``CatalogClient`` or ``CooperativeRun``
+  closes its sockets and ends its threads before the drop returns.
+  Each end of a connection used to keep four descriptors until its process
+  ended.
+  A long run or a test suite then failed with "too many open files".
+  The repair also holds for builds that take ``nng-sys`` from crates.io.
+  A silent peer holds a drop up for 2.004 to 2.056 seconds.
+  A ``CooperativeRun`` finishes queued and running calls before the close.
+  Each of those calls can wait out its I/O deadline and then retry once.
+  ``CATALOG_IO_TIMEOUT_SECS`` sets that deadline, 30 seconds by default.
+  A ``CatalogServer`` aborts connection tasks before the close.
+  A ``CatalogClient`` call returns before its drop starts.
+- Corrected the ``communication`` explanation: the ChemFit bridges drive single-replica ``global_optimize`` / ``run`` rather than ``minimize(..., jac=False)``, and multi-replica communicating runs with ``store`` persistence use ``anneal.minimize(..., jac=None, replicas=...)``.
+- Rejected nested-empty parameter mappings in ``flatten_parameters`` (and thus ``fit_anneal``), checked ``callable(fitter.fit_anneal)`` in ``run_fitter``, and expanded ``test_chemfit*`` path and example coverage.
+- The Sutton–Chen gold and ABCluster head-to-head drivers count a hit with ``energy_hits``.
+  A finite energy at or below the Cambridge minimum plus ``1e-3`` is a hit.
+  The release archive check reads a saved listing, so an early ``grep`` exit no longer fails ``tar``.
+- The crest-equal call script negated the driver's gradient file. That
+  file is already dE/dx, so the CREST arm followed the reversed slope.
+  The script now leaves the file unchanged. A regression test compares
+  it with a central difference on a water cluster when xtb is present.
+- ``examples/cmcts_au.rs`` turns off ``Config::prior_soap`` only.
+  It no longer sets the removed ``prior_reseed``, ``prior_growth``, ``prior_core``, ``prior_handover`` and ``prior_motif`` switches.
+  The Python ``Config`` binding and its stub define ``detected_symmetry`` once.
+
+
 ## [0.15.0](https://github.com/HaoZeke/anneal/tree/v0.15.0) - 2026-12-24
 
 ### Removed

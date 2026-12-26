@@ -13,7 +13,7 @@ exclude = ["vendor/nng", "vendor/nng-sys", "vendor/metatensor-sys"]
 
 # The one handwritten package version. Member crates inherit it.
 [workspace.package]
-version = "0.15.0"
+version = "0.16.0"
 
 [package]
 name = "anneal-core"

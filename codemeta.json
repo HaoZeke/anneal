@@ -3,7 +3,7 @@
   "@type": "SoftwareSourceCode",
   "name": "anneal",
   "description": "Bound-constrained global optimization and simulated annealing components in Rust with Python and C bindings, built on typed eindir primitives.",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "identifier": "https://doi.org/10.5281/zenodo.10672746",
   "codeRepository": "https://github.com/HaoZeke/anneal",
   "issueTracker": "https://github.com/HaoZeke/anneal/issues",
