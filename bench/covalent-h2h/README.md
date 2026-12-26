@@ -925,15 +925,10 @@ on `refs/audit/bench/cov-floor2`; this series carries the same change on this ba
   833 calls to hit as OpenBLAS is held to one kernel or another, so on a
   silicon cluster with no gap the Si13 numbers belong to the machine's
   BLAS. C20, with no SCC failure, does not move.
-- None of those three builds carries `acf5f0aa`, which stores xtb's
-  `dE/dx` as the rgpot force, the sign rgpot negates into the objective
-  gradient. Until that commit every gradient the xtb handle published
-  pointed uphill, so the `floor-gate/gfn2.csv` rows of `floor-rerun`,
-  `series` and `grad` were measured with it. Their agreement shows that
-  the three builds do the same thing under that sign. It does not show
-  that the gradient fix leaves the search unchanged under the correct
-  sign, and those rows are not evidence for the merged code until the gate
-  is run again on a build that has `acf5f0aa`.
+- None of those three builds carries `acf5f0aa`.
+  That commit negated the engine buffer in `xtb_callback`.
+  The pinned rgpot engine already writes the force, -dE/dx, so the extra negation made the objective gradient point uphill.
+  The `floor-gate/gfn2.csv` rows of `floor-rerun`, `series` and `grad` were measured on the pinned engine without that negation, which is the sign the callback publishes now.
 
 `scripts/covalent_h2h/gfn2_floor_gate.py` runs a same-session gate of
 two example builds and summarises its rows. It skips the recorded Si13
