@@ -18,9 +18,12 @@
 //! 2^(1/6) and the well depth against two atoms at 20 angstrom. The dimer
 //! probe runs on a two-atom handle and is charged to the same ledger. There
 //! is no pair-range cut, because dispersion has no finite reach.
-//! The call floor is the handle's 0.90 Å, raised pair by pair to
-//! `element_call_floor` of the atomic numbers: 1.55 Å for Si–Si and 1.06 Å
-//! for C–C. A line search whose probe failed its SCC asks no probe within
+//! The element floors are 0.70 of the summed covalent radii: 1.554 Å for
+//! Si–Si, 1.064 Å for C–C and 0.434 Å for H–H. The radii set the floor. A
+//! blanket 0.90 Å absolute would sit past a physical H–H bond at 0.741 Å.
+//! The handle's guard and the search's sanity check use that floor, so a
+//! pair the search has opened is never refused.
+//! A line search whose probe failed its SCC asks no probe within
 //! `REFUSAL_SPACING_A` of it in every coordinate
 //! (`WarmLbfgs::refusal_spacing`), and ends at its accepted step.
 //!
@@ -119,7 +122,8 @@ enum Call {
 }
 
 fn call(pot: &Mutex<RgpotObjective>, led: &mut Ledger, x: ArrayView1<f64>) -> Call {
-    if rgpot_eindir::refuses_geometry(&x.to_vec()) {
+    let coordinates: Vec<f64> = x.iter().copied().collect();
+    if pot.lock().expect("pot").refuses_geometry(&coordinates) {
         return Call::Refused;
     }
     if !led.charge() {
@@ -182,7 +186,7 @@ fn dimer_scales(z: i32, mut charge: impl FnMut() -> bool) -> Option<(f64, f64)> 
     };
     let mut probe = |r: f64| charge().then(|| at(r));
     let far = probe(FAR_A)?.0;
-    let mut r = 1.0_f64;
+    let mut r = rgpot_eindir::dimer_scan_start(z);
     let mut before = probe(r)?;
     let (lo, hi, slope_lo, slope_hi) = loop {
         let next = 1.05 * r;
@@ -474,7 +478,7 @@ mod tests {
     fn an_scc_that_does_not_converge_has_no_gradient() {
         let pot = handle(14, 13);
         let x = Array1::from(SI13_SCC_FAILS.to_vec());
-        assert!(!rgpot_eindir::refuses_geometry(&SI13_SCC_FAILS));
+        assert!(!rgpot_eindir::refuses_geometry(&SI13_SCC_FAILS, &[14; 13]));
         let (energy, gradient) = evaluate(&pot.lock().expect("pot"), x.view());
         assert!(energy.is_nan());
         assert!(gradient.iter().all(|value| *value == 0.0));

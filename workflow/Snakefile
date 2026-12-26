@@ -444,7 +444,7 @@ rule covalent_h2h:
 # anneal's general arm against CREST 3.0.2, 1e5 calls, 3000 K electronic
 # temperature. Si20 runs once it has a reference. Needs xtb 6.7.1, CREST and rgpot's
 # libxtb_engine.so (paths in the script). Not part of `rule all`.
-# Rows and summaries are appended to bench/covalent-h2h/gfn2/rows.csv and
+# Rows and summaries are appended to bench/covalent-h2h/gfn2/rows-v2.csv and
 # summaries.csv; the output is a stamp under /work, because Snakemake
 # deletes declared outputs before a job and would take the rows with it.
 #   snakemake -s workflow/Snakefile covalent_gfn2_crest --cores 1 --force
