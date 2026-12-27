@@ -113,6 +113,9 @@ anneal_cargo = custom_target(
         '--target-dir', '@PRIVATE_DIR@' / 'cargo-target',
         '--profile', 'release',
         '--locked', 'always',
+        # vendor/ holds path dependencies only. Cargo reads net.offline
+        # from its own config and CARGO_NET_OFFLINE from the environment.
+        '--offline', 'never',
         '--features', 'capi',
         '--no-default-features',
         '--static-name', _cargo_lib_name,
