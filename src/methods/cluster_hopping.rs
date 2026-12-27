@@ -12773,6 +12773,11 @@ where
                 stall_arms.iter().position(|arm| *arm == "climb")
             } else if stuck && stall_arms.len() > 1 {
                 draw_leaving_stall_arm(&stall_allocator, &stall_non_leaves, rng, &mut acts)
+            } else if stuck && stall_arms.len() == 1 && stall_arms[0] == "climb" {
+                // A lone climb still answers the stall without a gradient.
+                // It cannot activate, but entering the arm clears the stall
+                // clock so the same stall is not answered on every hop.
+                Some(0)
             } else if stuck && !stall_arms.is_empty() {
                 Some(0).filter(|&arm| acts(arm, rng))
             } else {
@@ -12787,11 +12792,11 @@ where
         // bandit allocator updates on the reached depth. A rejected or
         // uncompleted attempt records a failed proposal (`finish_arm(...,
         // false, false)`) and leaves `stall_outcome = None` so the allocator
-        // receives no synthetic reward; rejected quenches also preserve
-        // `quiet`/`longest_quiet` and `basin_entry`. On `climb`, paths that do
-        // not attempt a quench (guard false, `activate` returning `None`, or a
-        // multi-species seat move) reset `quiet`/`longest_quiet` as on
-        // `develop` so `stuck` does not refire on every subsequent iteration.
+        // receives no synthetic reward. A rejected `restart`, `trail` or
+        // `cap` quench also preserves `quiet`/`longest_quiet` and
+        // `basin_entry`. The `climb` arm clears `quiet`/`longest_quiet` when
+        // it is entered, including a gradient-free draw and a multi-species
+        // seat move, so `stuck` does not refire on every subsequent iteration.
         let stalled_from = e;
         let mut stall_outcome: Option<f64> = None;
         let mut stall_attempted = false;
@@ -12953,9 +12958,10 @@ where
             }
         }
         if stall_response.map(|arm| stall_arms[arm] == "climb") == Some(true) {
-            let mut climb_seat_moved = false;
-            let mut climb_quench_rejected = false;
-            let mut climb_on_shelf = false;
+            // The climb arm clears the stall clock before it moves. A later
+            // landing back on the shelf leaves that cleared clock alone.
+            quiet = 0;
+            longest_quiet = 0;
             // A plateau return through the screen bank is only for a true
             // multi-label chain. A one-label run, even with frozen atoms or an
             // active region, stays on the ordinary activation path below.
@@ -12994,7 +13000,6 @@ where
                         here = None;
                         soft_cache = None;
                         basin_entry = None;
-                        climb_seat_moved = true;
                     }
                 }
             }
@@ -13146,7 +13151,6 @@ where
                         if !finish_stall_leave("climb", climb_home, &mut quiet, &mut longest_quiet)
                         {
                             tabu_hits += 1;
-                            climb_on_shelf = true;
                             finish_arm(&mut arm_counts, "stall-climb", false, false);
                             adopt_minimum!(
                                 ee,
@@ -13191,16 +13195,11 @@ where
                             stall_outcome = Some(stalled_from - e);
                         }
                     } else {
-                        climb_quench_rejected = true;
                         finish_arm(&mut arm_counts, "stall-climb", false, false);
                     }
                 } else {
                     finish_arm(&mut arm_counts, "stall-climb", false, false);
                 }
-            }
-            if climb_seat_moved || (!climb_quench_rejected && !climb_on_shelf) {
-                quiet = 0;
-                longest_quiet = 0;
             }
         }
         if cfg.retry_noop_stall_leave && leave_due && stall_outcome.is_some() {
@@ -15622,7 +15621,7 @@ mod tests {
                 "lj38",
                 PairPotential::lennard_jones(38),
                 -173.928427,
-                (1411, 309, 297, 1365),
+                (1458, 308, 296, 1412),
             ),
             (
                 "m38r6",

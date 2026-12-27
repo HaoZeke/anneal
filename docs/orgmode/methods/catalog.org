@@ -333,7 +333,10 @@ stopped improving, each answering a different way of being stuck.
   ridge) with an outward push, cheaper than re-climbing.
 - Tabu quarantine (=tabu_on_stall=): outright rejects states within the merge radius of a quarantined structure, replacing a soft well-tempered penalty that measurably failed to outrun the entropic lockout.
   With distance keying it also keeps a bounded shelf of the plateau geometry each rung failed to leave.
-  A stall arm that lands back on that shelf is a non-leave: the stall clock stays, and the arm earns no leave depth.
+  A stall arm that lands back on that shelf is a non-leave and earns no leave depth.
+  The climb arm has already cleared the stall clock when it starts,
+  and a shelf return leaves that cleared clock as it is.
+  The other arms keep the stall clock they had.
   =tabu_capacity= of zero holds none.
 - Restart-on-stall (=Config::restart_on_stall= in config.rs): restarts the walker from a fresh random configuration but *keeps the bias*, so the landscape memory (not the walker) survives.
   Off in =Config::recommended= and so in =Config::derived= and the binary and rigid-water stock presets; a caller sets it to opt in.

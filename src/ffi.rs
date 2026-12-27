@@ -942,6 +942,31 @@ fn stats_size_is_field_boundary(size: usize) -> bool {
             std::mem::offset_of!(anneal_box_stats_t, coverage_regions_largest),
             std::mem::offset_of!(anneal_box_stats_t, coverage_regions_smallest),
             std::mem::offset_of!(anneal_box_stats_t, coverage_decisions),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_decisions)
+                + std::mem::offset_of!(anneal_box_coverage_decisions_t, unresolved),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_decisions)
+                + std::mem::offset_of!(anneal_box_coverage_decisions_t, accepted),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_decisions)
+                + std::mem::offset_of!(anneal_box_coverage_decisions_t, peer_overlap),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_decisions)
+                + std::mem::offset_of!(anneal_box_coverage_decisions_t, peer_delta_changes),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_decisions)
+                + std::mem::offset_of!(anneal_box_coverage_decisions_t, probability_changes),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_decisions)
+                + std::mem::offset_of!(anneal_box_coverage_decisions_t, drawn_comparisons),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_decisions)
+                + std::mem::offset_of!(anneal_box_coverage_decisions_t, drawn_disagreements),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_decisions)
+                + std::mem::offset_of!(anneal_box_coverage_decisions_t, probability_change_sum),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_decisions)
+                + std::mem::offset_of!(anneal_box_coverage_decisions_t, max_probability_change),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_decisions)
+                + std::mem::offset_of!(anneal_box_coverage_decisions_t, max_abs_peer_delta),
+            std::mem::offset_of!(anneal_box_stats_t, coverage_decisions)
+                + std::mem::offset_of!(
+                    anneal_box_coverage_decisions_t,
+                    max_abs_peer_delta_over_temperature
+                ),
             std::mem::size_of::<anneal_box_stats_t>(),
         ]
         .contains(&size)
