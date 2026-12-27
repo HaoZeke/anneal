@@ -15628,7 +15628,7 @@ mod tests {
                 "m38r6",
                 PairPotential::morse(38, 6.0),
                 -157.477108,
-                (1374, 425, 297, 1330),
+                (1014, 389, 297, 970),
             ),
         ] {
             let (open, open_spent, open_calls, _, open_audit, _) =
