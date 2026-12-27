@@ -125,6 +125,11 @@ anneal_core_dep = dependency('anneal-core')
 executable('myprog', 'main.cpp', dependencies: anneal_core_dep)
 #+END_SRC
 
+Meson and CMake generate =anneal-core.h= from =src/ffi.rs= in the build
+directory. The dependency supplies the include path. Editing the C ABI
+regenerates the header for both consumers and installation without writing
+into the source tree.
+
 The =vendor/= directory contains selected path dependencies. Meson leaves
 network access to Cargo. A first build can fetch the remaining packages
 pinned in =Cargo.lock=. For an offline build, populate the Cargo cache
