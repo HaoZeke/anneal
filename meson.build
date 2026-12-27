@@ -6,7 +6,7 @@
 # is built through cargo (not meson's native rust target) so all
 # transitive crate dependencies (ndarray, thiserror, dlpk, etc.) resolve
 # the same way they do in a plain `cargo build`. cbindgen regenerates
-# the public C header from the FFI surface in src/lib.rs.
+# the public C header from the FFI surface in src/ffi.rs.
 project(
     'anneal-core',
     ['rust', 'c'],
@@ -34,12 +34,10 @@ cbindgen_prog = find_program('cbindgen', version: '>=0.29.0', required: true)
 _mbproot = meson.project_build_root()
 _msproot = meson.project_source_root()
 
-# C Header
-# This is done twice, once for installing things and once to generate the
-# "in-tree" copy
+# The installed header and the subproject dependency share one build output.
 anneal_header_build = custom_target(
-    'cbindgen_clone',
-    input: [files('cbindgen.toml'), files('src/lib.rs')],
+    'anneal-header',
+    input: [files('cbindgen.toml'), files('src/ffi.rs')],
     output: ['anneal-core.h'],
     command: [
         cbindgen_prog,
@@ -62,25 +60,6 @@ anneal_header_build = custom_target(
 # include prefix the generated header uses.
 install_headers('include/dlpack/dlpack.h', subdir: 'dlpack')
 install_headers('include/anneal-version.h')
-
-anneal_header_intree = custom_target(
-    'cbindgen-anneal',
-    input: [files('cbindgen.toml'), files('src/lib.rs')],
-    output: ['anneal-intree'],
-    command: [
-        cbindgen_prog,
-        '-q',
-        '--config',
-        '@INPUT0@',
-        '--crate',
-        'anneal',
-        '@INPUT1@',
-        '--output',
-        f'@_msproot@/include/anneal-core.h',
-    ],
-    install: false,
-    build_by_default: true,
-)
 
 cargo_prog = find_program('cargo', required: true)
 objcopy_prog = find_program('objcopy', 'llvm-objcopy', required: host_machine.system() == 'linux')
@@ -159,9 +138,9 @@ endif
 # ordering (cargo runs before any consumer links).
 anneal_dep = declare_dependency(
     link_args: [anneal_cargo.full_path()],
-    sources: [anneal_cargo, anneal_header_intree],
+    sources: [anneal_cargo, anneal_header_build],
     dependencies: _rust_sys_deps,
-    include_directories: include_directories('include'),
+    include_directories: include_directories('.', 'include'),
 )
 meson.override_dependency('anneal-core', anneal_dep)
 

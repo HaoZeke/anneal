@@ -46,7 +46,7 @@ corrosion_set_env_vars(anneal_core "CARGO_CFG_TARGET_OS=$<LOWER_CASE:${CMAKE_SYS
 
 # Generate the C header via cbindgen
 find_program(CBINDGEN cbindgen REQUIRED)
-set(ANNEAL_HEADER ${CMAKE_CURRENT_SOURCE_DIR}/include/anneal-core.h)
+set(ANNEAL_HEADER ${CMAKE_CURRENT_BINARY_DIR}/anneal-core.h)
 add_custom_command(
     OUTPUT ${ANNEAL_HEADER}
     COMMAND ${CBINDGEN}
@@ -54,9 +54,9 @@ add_custom_command(
         --config ${CMAKE_CURRENT_SOURCE_DIR}/cbindgen.toml
         --crate anneal
         --output ${ANNEAL_HEADER}
-        -- ${CMAKE_CURRENT_SOURCE_DIR}/src/lib.rs
+        -- ${CMAKE_CURRENT_SOURCE_DIR}/src/ffi.rs
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/cbindgen.toml
-            ${CMAKE_CURRENT_SOURCE_DIR}/src/lib.rs
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/ffi.rs
     COMMENT "Generating anneal-core.h via cbindgen"
 )
 add_custom_target(anneal-core-header DEPENDS ${ANNEAL_HEADER})
@@ -66,6 +66,7 @@ add_dependencies(anneal_core anneal-core-header)
 add_library(anneal-core::anneal-core ALIAS anneal_core)
 
 target_include_directories(anneal_core INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:include>
 )
