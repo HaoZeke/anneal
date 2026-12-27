@@ -12694,9 +12694,10 @@ where
             ledger.best,
             e,
         );
-        if cfg.tabu_on_stall && stuck {
+        if cfg.tabu_on_stall && stuck && effective_keying(cfg) != Keying::Distances {
             // The funnel the chain has been unable to leave, named by where it
-            // is standing.
+            // is standing. Distance keying names that place on the shelf
+            // below. A second fingerprint would count the same stall twice.
             quarantine_fingerprint(
                 &mut tabu,
                 bias.cv(x.view()),
@@ -12708,12 +12709,14 @@ where
             && (stuck || directed_leave)
             && effective_keying(cfg) == Keying::Distances
         {
-            // The hop counter the funnel list waits on does not fall inside
-            // a paper budget: the call plateau above is the leave that runs.
-            // That leave used to clear the quiet count before the landing
-            // was known, so the funnel list stayed empty and a quench back
-            // onto this same geometry was accepted again after every
-            // restart. The merge ball is the wrong width for that refusal.
+            // Distance keying records the stall here. The funnel list stays
+            // empty, so the outcome counts one quarantine. The hop counter
+            // that list waits on does not fall inside a paper budget: the
+            // call plateau above is the leave that runs. That leave used to
+            // clear the quiet count before the landing was known, so the
+            // funnel list stayed empty and a quench back onto this same
+            // geometry was accepted again after every restart. The merge
+            // ball is the wrong width for that refusal.
             // A neighbouring minimum can sit inside that merge ball, so
             // refusing the ball can stop a walk that still reaches a new
             // minimum.
@@ -12738,15 +12741,13 @@ where
         let cap_arm = stall_arms.iter().position(|arm| *arm == "cap");
         let mut cap_turn: Option<Array1<f64>> = None;
         let has_entry = basin_entry.is_some();
-        let climb_ready = grad.is_some();
         let stall_response = {
             let mut acts = |arm: usize, rng: &mut R| {
                 if !stall_arm_ready(stall_arms[arm], has_entry) {
                     return false;
                 }
-                if stall_arms[arm] == "climb" && !climb_ready {
-                    return false;
-                }
+                // A climb with no gradient cannot activate. The draw still
+                // enters it, and that entry clears the stall clock below.
                 if Some(arm) != cap_arm {
                     return true;
                 }
