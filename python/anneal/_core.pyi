@@ -581,6 +581,9 @@ class Config:
     trail_on_stall: bool
     tabu_on_stall: bool
     tabu_capacity: int
+    stall_count: str
+    gradient_free_climb: str
+    plateau_climb: str
     restart_on_stall: bool
     restart_patience: int
     branch_on_stall: bool

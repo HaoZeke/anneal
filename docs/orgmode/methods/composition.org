@@ -69,9 +69,11 @@ checkpoint fires:
   and more than one leave arm is enabled, the walk draws between those
   arms. When =directed_leave= is set and that draw does not apply, the
   walk selects =climb= by name and does not draw
-  (src/methods/cluster_hopping.rs:11046). When =directed_leave= is not
-  set, =stuck= is set, and more than one stall arm is enabled, the
-  arm is drawn (src/methods/cluster_hopping.rs:11048).
+  (src/methods/cluster_hopping.rs:11046).
+  =PlateauClimb::Follow= can hand that leave to the stall-arm draw.
+  When =directed_leave= is not set, =stuck= is set, and more than one
+  stall arm is enabled, the arm is drawn
+  (src/methods/cluster_hopping.rs:11048).
   =recommended_with_scales= turns on =trail= and =climb=
   (src/methods/cluster_hopping/config.rs:1944)
   (src/methods/cluster_hopping/config.rs:1945) and leaves =cap= off
@@ -87,6 +89,8 @@ checkpoint fires:
   the occupied funnel. When the cap turn is also on, =directed_leave=
   draws between =climb= and =cap= only
   (src/methods/cluster_hopping.rs:6397).
+  =PlateauClimb::Follow= can instead hand =directed_leave= to the
+  stall-arm draw.
 
 None of this loop body talks to the coordinator. It is the same code
 path a solo run takes. The cooperative layer only enters at a

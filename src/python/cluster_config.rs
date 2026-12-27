@@ -8,8 +8,8 @@ use pyo3::types::{PyDict, PyTuple};
 use crate::hmc::hop::HopConfig;
 use crate::hmc::metric::MetricKind;
 use crate::methods::cluster_hopping::{
-    ArmSelection, Config, ContinuousSymmetry, Keying, LadderMode, MoveLibrary, OrbitCore,
-    PairRange, REMOVED_PRIOR_KEYS, SoapProposalMode,
+    ArmSelection, Config, ContinuousSymmetry, GradientFreeClimb, Keying, LadderMode, MoveLibrary,
+    OrbitCore, PairRange, PlateauClimb, REMOVED_PRIOR_KEYS, SoapProposalMode, StallCount,
 };
 use crate::methods::lattice_search::LatticeSearchConfig;
 use crate::methods::minima_hopping::SharedVisitPolicy;
@@ -102,6 +102,63 @@ fn arm_selection_to_str(a: ArmSelection) -> &'static str {
     match a {
         ArmSelection::Posterior => "posterior",
         ArmSelection::Uniform => "uniform",
+    }
+}
+
+fn stall_count_to_str(count: StallCount) -> &'static str {
+    match count {
+        StallCount::Union => "union",
+        StallCount::Longer => "longer",
+        StallCount::EmptyFunnel => "empty_funnel",
+        StallCount::Step => "step",
+    }
+}
+
+fn parse_stall_count(s: &str) -> PyResult<StallCount> {
+    match s {
+        "union" => Ok(StallCount::Union),
+        "longer" => Ok(StallCount::Longer),
+        "empty_funnel" => Ok(StallCount::EmptyFunnel),
+        "step" => Ok(StallCount::Step),
+        other => Err(crate::python::errors::invalid_argument(format!(
+            "unknown stall_count {other:?}; expected union, longer, empty_funnel, or step"
+        ))),
+    }
+}
+
+fn gradient_free_climb_to_str(choice: GradientFreeClimb) -> &'static str {
+    match choice {
+        GradientFreeClimb::Fallthrough => "fallthrough",
+        GradientFreeClimb::Enter => "enter",
+        GradientFreeClimb::Yield => "yield",
+    }
+}
+
+fn parse_gradient_free_climb(s: &str) -> PyResult<GradientFreeClimb> {
+    match s {
+        "fallthrough" => Ok(GradientFreeClimb::Fallthrough),
+        "enter" => Ok(GradientFreeClimb::Enter),
+        "yield" => Ok(GradientFreeClimb::Yield),
+        other => Err(crate::python::errors::invalid_argument(format!(
+            "unknown gradient_free_climb {other:?}; expected fallthrough, enter, or yield"
+        ))),
+    }
+}
+
+fn plateau_climb_to_str(choice: PlateauClimb) -> &'static str {
+    match choice {
+        PlateauClimb::Directed => "directed",
+        PlateauClimb::Follow => "follow",
+    }
+}
+
+fn parse_plateau_climb(s: &str) -> PyResult<PlateauClimb> {
+    match s {
+        "directed" => Ok(PlateauClimb::Directed),
+        "follow" => Ok(PlateauClimb::Follow),
+        other => Err(crate::python::errors::invalid_argument(format!(
+            "unknown plateau_climb {other:?}; expected directed or follow"
+        ))),
     }
 }
 
@@ -2400,6 +2457,47 @@ impl PyClusterConfig {
     #[setter]
     fn set_tabu_capacity(&mut self, value: usize) {
         self.inner.tabu_capacity = value;
+    }
+
+    /// How a distance-keyed stall is counted. `empty_funnel` is the default.
+    #[getter]
+    fn stall_count(&self) -> &'static str {
+        stall_count_to_str(self.inner.stall_count)
+    }
+
+    #[setter]
+    fn set_stall_count(&mut self, value: &str) -> PyResult<()> {
+        self.inner.stall_count = parse_stall_count(value)?;
+        Ok(())
+    }
+
+    /// What a climb with no gradient does in a stall draw beside another arm.
+    /// `fallthrough` is the default.
+    /// A call plateau uses it only when `plateau_climb` is `follow`.
+    #[getter]
+    fn gradient_free_climb(&self) -> &'static str {
+        gradient_free_climb_to_str(self.inner.gradient_free_climb)
+    }
+
+    #[setter]
+    fn set_gradient_free_climb(&mut self, value: &str) -> PyResult<()> {
+        self.inner.gradient_free_climb = parse_gradient_free_climb(value)?;
+        Ok(())
+    }
+
+    /// Whether a call-plateau leave follows `gradient_free_climb`.
+    /// `directed` is the default and keeps the directed leave.
+    /// Beside an armed cap turn, `directed` keeps the climb in the leave draw.
+    /// `follow` uses the climb choice on that leave.
+    #[getter]
+    fn plateau_climb(&self) -> &'static str {
+        plateau_climb_to_str(self.inner.plateau_climb)
+    }
+
+    #[setter]
+    fn set_plateau_climb(&mut self, value: &str) -> PyResult<()> {
+        self.inner.plateau_climb = parse_plateau_climb(value)?;
+        Ok(())
     }
 
     #[getter]

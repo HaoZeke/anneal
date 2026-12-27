@@ -121,9 +121,9 @@ pub(crate) use torsion::HeldHands;
 
 pub use crate::methods::minima_hopping::SharedVisitPolicy;
 pub use config::{
-    ArmSelection, Config, ContinuousSymmetry, InvalidConfig, Keying, Knockouts, LadderMode,
-    OrbitCore, PairRange, PriorSwitches, REMOVED_PRIOR_KEYS, RemovedConfigKeyError,
-    SoapProposalMode, check_molecular_groups,
+    ArmSelection, Config, ContinuousSymmetry, GradientFreeClimb, InvalidConfig, Keying, Knockouts,
+    LadderMode, OrbitCore, PairRange, PlateauClimb, PriorSwitches, REMOVED_PRIOR_KEYS,
+    RemovedConfigKeyError, SoapProposalMode, StallCount, check_molecular_groups,
 };
 pub use moves::*;
 
@@ -1838,6 +1838,14 @@ pub struct Outcome {
     /// observations the model was fitted on.
     pub screen: (usize, usize, usize, usize),
     /// Funnels and shelves quarantined, and proposals refused by them.
+    ///
+    /// Distance keying records a stall on the shelf.
+    /// Under distance keying, the default count is the shelf, and the funnel
+    /// list stays empty.
+    /// There, Union, Longer and Step also file a stuck stall on that list.
+    /// Any other keying keeps the funnel list and adds the two lengths.
+    /// [`StallCount`] selects the shelf, the union, the longer list, or the
+    /// escape step.
     pub tabu: (usize, usize),
     /// The funnel partition at the end of the run: parts, and how separated.
     ///
@@ -3916,8 +3924,10 @@ fn stall_arms(cfg: &Config) -> Vec<&'static str> {
 ///
 /// The trail leaves through a recorded entry. With none, the draw cannot
 /// act, and scoring it would teach the posterior about a move that did
-/// not happen. The climb and the restart are attempted as drawn: a climb
+/// not happen. The climb and the restart pass this check as drawn: a climb
 /// may still decline inside its own attempt.
+/// The stall gate can still decline a gradient-free climb under
+/// [`GradientFreeClimb`].
 fn stall_arm_ready(name: &str, entry_recorded: bool) -> bool {
     match name {
         "trail" => entry_recorded,
@@ -4079,11 +4089,17 @@ fn note_stall_reward(
 thread_local! {
     static STALL_SCORES: std::cell::RefCell<Vec<(&'static str, f64)>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    static CLIMB_ENTRIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
 fn take_stall_scores() -> Vec<(&'static str, f64)> {
     STALL_SCORES.with(|scores| std::mem::take(&mut *scores.borrow_mut()))
+}
+
+#[cfg(test)]
+fn take_climb_entries() -> usize {
+    CLIMB_ENTRIES.with(|entries| entries.replace(0))
 }
 
 /// As [`draw_stall_arm`], drawing through [`crate::allocate::DepthAllocator::select_leaving`]
@@ -5527,6 +5543,126 @@ fn fingerprint_distance(left: ArrayView1<f64>, right: ArrayView1<f64>) -> f64 {
         .map(|(p, q)| (p - q) * (p - q))
         .sum::<f64>()
         .sqrt()
+}
+
+/// Whether a stall is still filed on the funnel list.
+///
+/// Any keying other than distances always files it.
+///
+/// [`StallCount::EmptyFunnel`] leaves that list empty under distance
+/// keying.
+/// The shelf is then the only quarantine.
+/// Every other choice keeps the list, so a later accept inside the merge
+/// radius of a recorded funnel is still refused.
+fn stall_records_funnel(cfg: &Config) -> bool {
+    effective_keying(cfg) != Keying::Distances || cfg.stall_count != StallCount::EmptyFunnel
+}
+
+/// Quarantines [`Outcome::tabu`] reports for one choice of [`StallCount`].
+///
+/// `radius` is the merge radius and `step` is the escape step.
+/// The shelf count includes the parked shelves.
+/// Any keying other than distances adds the two lengths under every choice.
+/// Under distance keying, [`StallCount::EmptyFunnel`] counts the shelf and
+/// [`StallCount::Longer`] counts the longer list.
+/// [`StallCount::Union`] and [`StallCount::Step`] count the shelf plus each
+/// funnel that no shelf or parked row holds.
+/// Union holds a funnel with [`tabu_covers`] when `radius` is finite and at
+/// least zero.
+/// Positive infinity holds every funnel when a shelf or parked row exists.
+/// Any other radius holds only an identical finite fingerprint.
+/// Step holds a funnel with [`same_distance_geometry`] when `step` passes
+/// [`valid_shelf_length`].
+/// That comparison allows each component to differ by up to twice `step`.
+/// Any other step holds only an identical finite fingerprint.
+/// The shelf's own refusal of a later accept still uses that step and the
+/// energy, and only when the move did not improve.
+fn counted_quarantines(
+    count: StallCount,
+    keying: Keying,
+    funnels: &[Array1<f64>],
+    shelf: &[(Array1<f64>, f64)],
+    parked: &[Vec<(Array1<f64>, f64)>],
+    radius: f64,
+    step: f64,
+) -> usize {
+    let held_shelves = shelf.len() + parked.iter().map(Vec::len).sum::<usize>();
+    let extra = |holds: &dyn Fn(&Array1<f64>, &Array1<f64>) -> bool| {
+        let covered = |funnel: &Array1<f64>| {
+            let on_shelf = |entries: &[(Array1<f64>, f64)]| {
+                entries.iter().any(|(geometry, _)| holds(geometry, funnel))
+            };
+            on_shelf(shelf) || parked.iter().any(|rung| on_shelf(rung))
+        };
+        held_shelves + funnels.iter().filter(|funnel| !covered(funnel)).count()
+    };
+    match count {
+        StallCount::Longer => {
+            if keying == Keying::Distances {
+                funnels.len().max(held_shelves)
+            } else {
+                funnels.len() + held_shelves
+            }
+        }
+        StallCount::EmptyFunnel => {
+            if keying == Keying::Distances {
+                held_shelves
+            } else {
+                funnels.len() + held_shelves
+            }
+        }
+        StallCount::Union => {
+            if keying != Keying::Distances {
+                return funnels.len() + held_shelves;
+            }
+            extra(&|geometry, funnel| merge_ball_holds(geometry, funnel, radius))
+        }
+        StallCount::Step => {
+            if keying != Keying::Distances {
+                return funnels.len() + held_shelves;
+            }
+            extra(&|geometry, funnel| escape_step_holds(geometry, funnel, step))
+        }
+    }
+}
+
+/// Whether two fingerprints are the same recorded descriptor.
+///
+/// An empty descriptor is not a match. A non-finite component is not a match.
+fn identical_fingerprint(left: ArrayView1<f64>, right: ArrayView1<f64>) -> bool {
+    left.len() == right.len()
+        && !left.is_empty()
+        && left
+            .iter()
+            .zip(right.iter())
+            .all(|(p, q)| p.is_finite() && q.is_finite() && p == q)
+}
+
+/// Whether `geometry` holds `funnel` for a distance-keyed union count.
+///
+/// A finite radius of at least zero keeps [`tabu_covers`]. Positive infinity
+/// is an unbounded ball, so one existing shelf row holds every funnel. Any
+/// other radius holds only an identical finite fingerprint.
+fn merge_ball_holds(geometry: &Array1<f64>, funnel: &Array1<f64>, radius: f64) -> bool {
+    if radius.is_finite() && radius >= 0.0 {
+        tabu_covers(std::slice::from_ref(geometry), funnel.view(), radius)
+    } else if radius == f64::INFINITY {
+        true
+    } else {
+        identical_fingerprint(geometry.view(), funnel.view())
+    }
+}
+
+/// Whether `geometry` holds `funnel` for a distance-keyed step count.
+///
+/// A valid shelf length keeps [`same_distance_geometry`]. An invalid escape
+/// step holds only an identical finite fingerprint.
+fn escape_step_holds(geometry: &Array1<f64>, funnel: &Array1<f64>, step: f64) -> bool {
+    if valid_shelf_length(step) {
+        same_distance_geometry(geometry.view(), funnel.view(), step)
+    } else {
+        identical_fingerprint(geometry.view(), funnel.view())
+    }
 }
 
 /// Whether `landing` lies within `radius` of a quarantined fingerprint.
@@ -7759,6 +7895,7 @@ where
     let mut stall_allocator = crate::allocate::DepthAllocator::new(stall_arms.len().max(1));
     // The call-plateau leave is the climb alone unless the cap turn is on,
     // and then it is a learned draw between the two.
+    // `PlateauClimb::Follow` can move that leave to the stall allocator.
     let leave_arms: Vec<usize> = ["climb", "cap"]
         .iter()
         .filter_map(|name| stall_arms.iter().position(|arm| arm == name))
@@ -9121,8 +9258,9 @@ where
         }
         // A fresh cluster on this clock returns to the Mackay icosahedron
         // (Doye, J. Chem. Phys. 111, 8417 (1999)). When the climb is on,
-        // the same clock is one directed leave, not that redraw. The hop
-        // patience is thousands of hops and does not fall inside a paper
+        // the same clock is one directed leave, not that redraw.
+        // Only `PlateauClimb::Follow` can hand that leave to the stall-arm draw.
+        // The hop patience is thousands of hops and does not fall inside a paper
         // force budget, so this call plateau is the leave that runs.
         let call_due = hops > 0
             && ledger.spent().saturating_sub(charged_at_best) >= cfg.restart_patience.max(1);
@@ -11802,10 +11940,15 @@ where
             ledger.best,
             e,
         );
+        let mut skipped_landing = None;
         if accept && !shelf.is_empty() && !improved && effective_keying(cfg) == Keying::Distances {
             let veto = if skip_basin {
                 let landing = bias.cv(x_new.view());
-                shelf_holds(&shelf, landing.view(), e_new, cfg.escape_epsilon)
+                let held = shelf_holds(&shelf, landing.view(), e_new, cfg.escape_epsilon);
+                if !tabu.is_empty() {
+                    skipped_landing = Some(landing);
+                }
+                held
             } else {
                 shelf_holds(&shelf, s_new.view(), e_new, cfg.escape_epsilon)
             };
@@ -11814,9 +11957,21 @@ where
                 tabu_hits += 1;
             }
         }
-        if !tabu.is_empty() && accept && tabu_covers(&tabu, s_new.view(), bias.merge_radius()) {
-            accept = false;
-            tabu_hits += 1;
+        // A skipped basin scan leaves `s_new` empty, and an empty fingerprint
+        // matches no funnel.
+        // Distance keying then describes the landing, as the shelf veto does.
+        // Other keyings keep reading `s_new`.
+        if !tabu.is_empty() && accept {
+            let covered = if skip_basin && effective_keying(cfg) == Keying::Distances {
+                let landing = skipped_landing.unwrap_or_else(|| bias.cv(x_new.view()));
+                tabu_covers(&tabu, landing.view(), bias.merge_radius())
+            } else {
+                tabu_covers(&tabu, s_new.view(), bias.merge_radius())
+            };
+            if covered {
+                accept = false;
+                tabu_hits += 1;
+            }
         }
         finish_arm(&mut arm_counts, &proposal_action, accept, improved);
         // The quench was recorded before this test. The minima file already
@@ -12713,10 +12868,9 @@ where
             ledger.best,
             e,
         );
-        if cfg.tabu_on_stall && stuck && effective_keying(cfg) != Keying::Distances {
+        if cfg.tabu_on_stall && stuck && stall_records_funnel(cfg) {
             // The funnel the chain has been unable to leave, named by where it
-            // is standing. Distance keying names that place on the shelf
-            // below. A second fingerprint would count the same stall twice.
+            // is standing. EmptyFunnel distance keying skips this list.
             quarantine_fingerprint(
                 &mut tabu,
                 bias.cv(x.view()),
@@ -12728,10 +12882,11 @@ where
             && (stuck || directed_leave)
             && effective_keying(cfg) == Keying::Distances
         {
-            // Distance keying records the stall here. The funnel list stays
-            // empty, so the outcome counts one quarantine. The hop counter
-            // that list waits on does not fall inside a paper budget: the
-            // call plateau above is the leave that runs. That leave used to
+            // Distance keying records the stall on this shelf. EmptyFunnel
+            // leaves the funnel list empty, so the default count is the
+            // shelf. The hop counter the funnel list waits on does not fall
+            // inside a paper budget: the call plateau above is the leave
+            // that runs. That leave used to
             // clear the quiet count before the landing was known, so the
             // funnel list stayed empty and a quench back onto this same
             // geometry was accepted again after every restart. The merge
@@ -12752,6 +12907,7 @@ where
         // (J. Chem. Phys. 111, 8417 (1999)): a random restart lands
         // back on Mackay. The call plateau above is the directed leave
         // when the climb is on, and it is not a draw among the stall arms.
+        // Only `PlateauClimb::Follow` can hand it to that draw.
         // Each stall arm can take a hop, and the quench above may have taken
         // the last one the cap allows. The climb can take up to three, one
         // per lattice growth and one for its activation quench, so each of
@@ -12765,8 +12921,22 @@ where
                 if !stall_arm_ready(stall_arms[arm], has_entry) {
                     return false;
                 }
-                // A climb with no gradient cannot activate. The draw still
-                // enters it, and that entry clears the stall clock below.
+                // A directed multi-species seat move still enters.
+                // `PlateauClimb::Directed` keeps the climb eligible on the call plateau.
+                // Beside an armed cap, that climb stays in the leave draw.
+                // Every other gradient-free climb at this gate follows
+                // `Config::gradient_free_climb`.
+                let seat_move = directed_leave && multi_species;
+                let directed_plateau =
+                    directed_leave && cfg.plateau_climb == PlateauClimb::Directed;
+                if stall_arms[arm] == "climb" && grad.is_none() && !seat_move && !directed_plateau {
+                    match cfg.gradient_free_climb {
+                        GradientFreeClimb::Enter => {}
+                        GradientFreeClimb::Yield | GradientFreeClimb::Fallthrough => {
+                            return false;
+                        }
+                    }
+                }
                 if Some(arm) != cap_arm {
                     return true;
                 }
@@ -12782,8 +12952,23 @@ where
             };
             // A closed run does not start another stall arm. The cap turn
             // and the climb both stay on the develop side of this choice.
+            // `PlateauClimb::Directed` keeps the call plateau as that
+            // directed leave. `PlateauClimb::Follow` lets Yield and
+            // Fallthrough hand a gradient-free climb that cannot move a
+            // seat to another armed stall arm.
+            let plateau_follows = directed_leave
+                && cfg.plateau_climb == PlateauClimb::Follow
+                && grad.is_none()
+                && !multi_species
+                && stall_arms.len() > 1
+                && matches!(
+                    cfg.gradient_free_climb,
+                    GradientFreeClimb::Yield | GradientFreeClimb::Fallthrough
+                );
             if !hop_room(hops) || ledger.target_reached() || ledger.stopped() {
                 None
+            } else if plateau_follows {
+                draw_leaving_stall_arm(&stall_allocator, &stall_non_leaves, rng, &mut acts)
             } else if directed_leave && leave_arms.len() > 1 {
                 leave_pick = draw_stall_arm(&leave_allocator, rng, |pick, rng| {
                     acts(leave_arms[pick], rng)
@@ -12804,6 +12989,23 @@ where
                 None
             }
         };
+        // This rescue enters a Fallthrough climb only after every other arm has
+        // declined.
+        // That includes a call plateau that follows the climb choice.
+        // Yield leaves the stall unanswered.
+        // Enter was already eligible.
+        let stall_response = if stall_response.is_none()
+            && cfg.gradient_free_climb == GradientFreeClimb::Fallthrough
+            && grad.is_none()
+            && (stuck || directed_leave)
+            && hop_room(hops)
+            && !ledger.target_reached()
+            && !ledger.stopped()
+        {
+            stall_arms.iter().position(|arm| *arm == "climb")
+        } else {
+            stall_response
+        };
         // Uniform failure rule for all stall arms (`restart`, `trail`, `cap`,
         // `climb`): every arm that attempts an escape records `begin_arm` on
         // proposal. If the relaxed state passes `quench_is_sane`, the arm
@@ -12815,8 +13017,10 @@ where
         // receives no synthetic reward. A rejected `restart`, `trail` or
         // `cap` quench also preserves `quiet`/`longest_quiet` and
         // `basin_entry`. The `climb` arm clears `quiet`/`longest_quiet` when
-        // it is entered, including a gradient-free draw and a multi-species
-        // seat move, so `stuck` does not refire on every subsequent iteration.
+        // it is entered.
+        // A lone gradient-free climb and a directed multi-species seat move enter
+        // under every `Config::gradient_free_climb` choice, so `stuck` does not
+        // refire on every subsequent iteration.
         let stalled_from = e;
         let mut stall_outcome: Option<f64> = None;
         let mut stall_attempted = false;
@@ -12982,6 +13186,8 @@ where
             // landing back on the shelf leaves that cleared clock alone.
             quiet = 0;
             longest_quiet = 0;
+            #[cfg(test)]
+            CLIMB_ENTRIES.with(|entries| entries.set(entries.get() + 1));
             // A plateau return through the screen bank is only for a true
             // multi-label chain. A one-label run, even with frozen atoms or an
             // active region, stays on the ordinary activation path below.
@@ -13828,7 +14034,15 @@ where
     }
 
     decay_all_shelves(&mut shelf, &mut parked_shelves, &chains, ledger.best, e);
-    let held_shelves = shelf.len() + parked_shelves.iter().map(Vec::len).sum::<usize>();
+    let tabu_records = counted_quarantines(
+        cfg.stall_count,
+        effective_keying(cfg),
+        &tabu,
+        &shelf,
+        &parked_shelves,
+        final_radius,
+        cfg.escape_epsilon,
+    );
     #[cfg(test)]
     remember_shelf_energies(&shelf, &parked_shelves);
 
@@ -13865,7 +14079,7 @@ where
             screen.observations(),
         ),
         hmc: hmc_diag,
-        tabu: (tabu.len() + held_shelves, tabu_hits),
+        tabu: (tabu_records, tabu_hits),
         funnel: funnel_split.as_ref().map(|p| {
             let (a, b) = p.sizes();
             (a, b, p.connectivity)
@@ -18800,14 +19014,263 @@ mod tests {
     }
 
     #[test]
+    fn stall_count_names_union_longer_and_empty_funnel() {
+        let a = Array1::from(vec![0.0, 0.0]);
+        let b = Array1::from(vec![3.0, 0.0]);
+        let c = Array1::from(vec![6.0, 0.0]);
+        let shelf = vec![(a.clone(), -1.0), (b.clone(), -2.0)];
+        let parked = vec![vec![(c.clone(), -3.0)]];
+        let radius = 0.2;
+        let step = 0.05;
+        let same = vec![a.clone()];
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &same,
+                &shelf[..1],
+                &[],
+                radius,
+                step
+            ),
+            1,
+            "one geometry on both lists is one stall"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Longer,
+                Keying::Distances,
+                &same,
+                &shelf[..1],
+                &[],
+                radius,
+                step
+            ),
+            1
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::EmptyFunnel,
+                Keying::Distances,
+                &same,
+                &shelf[..1],
+                &[],
+                radius,
+                step
+            ),
+            1
+        );
+        let split = vec![a.clone(), c.clone()];
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &split,
+                &shelf,
+                &parked,
+                radius,
+                step
+            ),
+            3,
+            "the shelf holds both fingerprints, including the parked rung"
+        );
+        let outside = vec![a.clone(), Array1::from(vec![9.0, 0.0])];
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &outside,
+                &shelf,
+                &[],
+                radius,
+                step
+            ),
+            3,
+            "a funnel the shelf misses is counted with the shelf"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Longer,
+                Keying::Distances,
+                &outside,
+                &shelf,
+                &[],
+                radius,
+                step
+            ),
+            2,
+            "the longer list drops the fingerprint that is only on the shorter one"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::EmptyFunnel,
+                Keying::Distances,
+                &outside,
+                &shelf,
+                &[],
+                radius,
+                step
+            ),
+            2,
+            "an emptied funnel list counts the shelf"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Shape,
+                &outside,
+                &shelf,
+                &[],
+                radius,
+                step
+            ),
+            4,
+            "another keying keeps the develop sum"
+        );
+        let cfg = Config::for_cluster(4);
+        assert_eq!(cfg.stall_count, StallCount::EmptyFunnel);
+        assert_eq!(cfg.gradient_free_climb, GradientFreeClimb::Fallthrough);
+        let recommended = Config::recommended(38);
+        assert_eq!(
+            recommended.resolved_sha256().unwrap(),
+            "32e59764f29aea5583d64df9975c1c1418616d61298f5846c50e5f56666712d6"
+        );
+        let recommended_json = recommended.resolved_json().unwrap();
+        assert!(!recommended_json.contains("stall_count"));
+        assert!(!recommended_json.contains("gradient_free_climb"));
+        assert_eq!(cfg.plateau_climb, PlateauClimb::Directed);
+        assert!(!recommended_json.contains("plateau_climb"));
+        let mut plateau = recommended.clone();
+        plateau.plateau_climb = PlateauClimb::Follow;
+        assert!(
+            plateau
+                .resolved_json()
+                .unwrap()
+                .contains("\"plateau_climb\":\"follow\"")
+        );
+        let mut longer = recommended.clone();
+        longer.stall_count = StallCount::Longer;
+        assert!(
+            longer
+                .resolved_json()
+                .unwrap()
+                .contains("\"stall_count\":\"longer\"")
+        );
+        let mut by_step = recommended.clone();
+        by_step.stall_count = StallCount::Step;
+        assert!(
+            by_step
+                .resolved_json()
+                .unwrap()
+                .contains("\"stall_count\":\"step\"")
+        );
+        let mut empty = recommended.clone();
+        empty.stall_count = StallCount::EmptyFunnel;
+        assert!(!empty.resolved_json().unwrap().contains("stall_count"));
+        let mut union = recommended.clone();
+        union.stall_count = StallCount::Union;
+        assert!(
+            union
+                .resolved_json()
+                .unwrap()
+                .contains("\"stall_count\":\"union\"")
+        );
+        let mut climb = recommended;
+        climb.gradient_free_climb = GradientFreeClimb::Enter;
+        assert!(
+            climb
+                .resolved_json()
+                .unwrap()
+                .contains("\"gradient_free_climb\":\"enter\"")
+        );
+        climb.gradient_free_climb = GradientFreeClimb::Yield;
+        assert!(
+            climb
+                .resolved_json()
+                .unwrap()
+                .contains("\"gradient_free_climb\":\"yield\"")
+        );
+        climb.gradient_free_climb = GradientFreeClimb::Fallthrough;
+        assert!(
+            !climb
+                .resolved_json()
+                .unwrap()
+                .contains("gradient_free_climb")
+        );
+    }
+
+    /// Under Union, a distance-keyed stall filed on both lists counts once.
+    ///
+    /// The shelf refuses the same minimum when the energy agrees and the move
+    /// did not improve.
+    /// The funnel list refuses inside the merge radius, including an improved
+    /// return and a neighbour the shelf misses.
+    #[test]
+    fn a_stall_filed_on_both_lists_counts_once_and_keeps_both_refusals() {
+        let radius = 0.5;
+        let step = 0.05;
+        let capacity = 8usize;
+        let occupied = Array1::from(vec![0.0, 0.0]);
+        let energy = -10.0;
+        let neighbour = Array1::from(vec![0.3, 0.0]);
+        let outside = Array1::from(vec![2.0, 0.0]);
+        let mut funnels = Vec::new();
+        let mut shelf = Vec::new();
+        quarantine_fingerprint(&mut funnels, occupied.clone(), radius, capacity);
+        quarantine_geometry(&mut shelf, occupied.clone(), energy, step, capacity);
+
+        let shelf_refuses = |landing: &Array1<f64>, landing_energy: f64, improved: bool| {
+            !improved && shelf_holds(&shelf, landing.view(), landing_energy, step)
+        };
+        let funnel_refuses = |landing: &Array1<f64>| tabu_covers(&funnels, landing.view(), radius);
+
+        assert!(shelf_refuses(&occupied, energy, false));
+        assert!(funnel_refuses(&occupied));
+        assert!(
+            !shelf_refuses(&occupied, energy, true),
+            "an improved return is not a shelf refusal"
+        );
+        assert!(
+            funnel_refuses(&occupied),
+            "the funnel list still refuses that improved return"
+        );
+        assert!(!shelf_refuses(&neighbour, -9.0, false));
+        assert!(
+            funnel_refuses(&neighbour),
+            "a neighbour inside the merge radius stays refused"
+        );
+        assert!(!shelf_refuses(&outside, -8.0, false));
+        assert!(!funnel_refuses(&outside));
+        assert_eq!(funnels.len() + shelf.len(), 2);
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &funnels,
+                &shelf,
+                &[],
+                radius,
+                step,
+            ),
+            1,
+            "one stall on both lists is one quarantine"
+        );
+    }
+
+    #[test]
     fn a_gradient_free_climb_draw_resets_stall_quiet_clock() {
         let distinct_state = |tag: usize, dim: usize| {
             let mut v = Array1::zeros(dim);
             v[0] = (tag as f64) * 10.0;
             v
         };
-        let run_case = |restart_on_stall: bool, max_hops: usize| {
+        let run_case = |restart_on_stall: bool,
+                        max_hops: usize,
+                        stall_count: StallCount,
+                        climb: GradientFreeClimb| {
             let mut cfg = Config::for_cluster(6);
+            cfg.stall_count = stall_count;
+            cfg.gradient_free_climb = climb;
             cfg.escape_on_stall = true;
             cfg.trail_on_stall = false;
             cfg.restart_on_stall = restart_on_stall;
@@ -18860,26 +19323,608 @@ mod tests {
             .expect("finite start")
         };
 
-        let climb_only = run_case(false, 30);
-        assert_eq!(climb_only.hops, 30);
-        assert_eq!(climb_only.restarts, 0);
+        for climb in [
+            GradientFreeClimb::Fallthrough,
+            GradientFreeClimb::Enter,
+            GradientFreeClimb::Yield,
+        ] {
+            let climb_only = run_case(false, 30, StallCount::Union, climb);
+            assert_eq!(climb_only.hops, 30, "{climb:?}");
+            assert_eq!(climb_only.restarts, 0, "{climb:?}");
+            assert_eq!(
+                climb_only.tabu,
+                (6, 0),
+                "{climb:?} must reset quiet so a lone climb spaces stalls by patience=5: {:?}",
+                climb_only.tabu
+            );
+        }
+        for count in [
+            StallCount::Longer,
+            StallCount::EmptyFunnel,
+            StallCount::Step,
+        ] {
+            let other = run_case(false, 30, count, GradientFreeClimb::Fallthrough);
+            assert_eq!(other.hops, 30, "{count:?}");
+            assert_eq!(other.restarts, 0, "{count:?}");
+            assert_eq!(
+                other.tabu,
+                (6, 0),
+                "{count:?} still counts each of these stalls once: {:?}",
+                other.tabu
+            );
+        }
+
+        let climb_proposals = |mixed: &Outcome| {
+            mixed
+                .proposal_counts
+                .iter()
+                .find(|row| row.move_type == "stall-climb")
+                .map(|row| row.proposed)
+                .unwrap_or(0)
+        };
+        let entered = run_case(true, 60, StallCount::Union, GradientFreeClimb::Enter);
         assert_eq!(
-            climb_only.tabu.0, 6,
-            "gradient-free climb must reset quiet so stalls space by patience=5: {:?}",
-            climb_only.tabu
+            (entered.hops, entered.restarts, entered.tabu),
+            (60, 4, (11, 0)),
+            "Enter takes some stalls beside restart: {:?}",
+            entered.tabu
+        );
+        assert_eq!(
+            climb_proposals(&entered),
+            0,
+            "a gradient-free enter clears the clock without a climb proposal: {:?}",
+            entered.proposal_counts
         );
 
-        let mixed = run_case(true, 60);
-        let main_hops = mixed.hops - mixed.restarts;
-        assert!(mixed.restarts >= 1);
-        assert!(mixed.restarts < mixed.tabu.0);
+        let yielded = run_case(true, 60, StallCount::Union, GradientFreeClimb::Yield);
         assert_eq!(
-            mixed.tabu.0,
-            main_hops / 5,
-            "mixed restart/climb stalls must stay spaced by patience=5: hops={}, restarts={}, tabu={:?}",
-            mixed.hops,
-            mixed.restarts,
-            mixed.tabu
+            climb_proposals(&yielded),
+            0,
+            "Yield started a climb beside restart: {:?}",
+            yielded.proposal_counts
+        );
+        assert_eq!(
+            (yielded.hops, yielded.restarts, yielded.tabu),
+            (60, 10, (10, 0)),
+            "Yield leaves every stall to restart: {:?}",
+            yielded.tabu
+        );
+
+        let fell = run_case(true, 60, StallCount::Union, GradientFreeClimb::Fallthrough);
+        assert_eq!(
+            climb_proposals(&fell),
+            0,
+            "Fallthrough started a climb while restart could answer: {:?}",
+            fell.proposal_counts
+        );
+        assert_eq!(
+            (fell.hops, fell.restarts, fell.tabu),
+            (60, 10, (10, 0)),
+            "Fallthrough leaves the stall to a ready restart: {:?}",
+            fell.tabu
+        );
+    }
+
+    /// A cap of three points is an identity, so it cannot answer the stall.
+    /// Fallthrough then enters the climb. Yield does not.
+    #[test]
+    fn a_gradient_free_climb_enters_when_no_other_arm_can_move() {
+        let distinct_state = |tag: usize, dim: usize| {
+            let mut v = Array1::zeros(dim);
+            v[0] = (tag as f64) * 10.0;
+            v
+        };
+        let run_case = |climb: GradientFreeClimb| {
+            let mut cfg = Config::for_cluster(3);
+            cfg.stall_count = StallCount::EmptyFunnel;
+            cfg.gradient_free_climb = climb;
+            cfg.escape_on_stall = true;
+            cfg.cap_twist = true;
+            cfg.trail_on_stall = false;
+            cfg.restart_on_stall = false;
+            cfg.symmetrise_on_stall = false;
+            cfg.tabu_on_stall = true;
+            cfg.tabu_capacity = 1000;
+            cfg.return_screen = false;
+            cfg.bayes_screen = false;
+            cfg.calibrated_screen = false;
+            cfg.orbit_complete_on_new = false;
+            cfg.energy_lattice = false;
+            cfg.prior_soap = false;
+            cfg.escape_stall_patience = 5;
+            cfg.escape_stall_factor = 0.0;
+            cfg.temperature = 1.0;
+            cfg.merge_radius = 1e-12;
+            cfg.screen_steps = 1;
+            cfg.relax_steps = 2;
+            cfg.max_hops = Some(30);
+            cfg.continuous_symmetry = ContinuousSymmetry::Off;
+            cfg.surfaces.clear();
+            let mut rng = StdRng::seed_from_u64(0x6f72);
+            let start = random_cluster(cfg.n_points, 0.7, cfg.min_separation, &mut rng);
+            let mut ledger = Ledger::new(130);
+            let mut bias = BasinBias::new(
+                ClusterFingerprint::for_keying(cfg.n_points, cfg.shape_keyed),
+                cfg.merge_radius,
+                cfg.bias_height,
+                cfg.bias_gamma,
+            );
+            let mut quenches = 0usize;
+            let mut relax = |ledger: &mut Ledger, state: ArrayView1<f64>, steps: usize| {
+                quenches += 1;
+                for _ in 0..steps {
+                    if !ledger.charge() {
+                        break;
+                    }
+                }
+                (10.0, distinct_state(quenches, state.len()))
+            };
+            run_with_bias(
+                &cfg,
+                start.view(),
+                &mut ledger,
+                &mut relax,
+                None,
+                &mut bias,
+                &mut rng,
+            )
+            .expect("finite start")
+        };
+        let entered = run_case(GradientFreeClimb::Enter);
+        let fell = run_case(GradientFreeClimb::Fallthrough);
+        let yielded = run_case(GradientFreeClimb::Yield);
+        assert_eq!(entered.hops, 30, "{:?}", entered.tabu);
+        assert_eq!(fell.hops, 30, "{:?}", fell.tabu);
+        assert_eq!(yielded.hops, 30, "{:?}", yielded.tabu);
+        assert_eq!(entered.tabu, (6, 0), "Enter: {:?}", entered.tabu);
+        assert_eq!(
+            fell.tabu, entered.tabu,
+            "Fallthrough enters when the cap cannot move: enter={:?} fall={:?}",
+            entered.tabu, fell.tabu
+        );
+        assert_eq!(
+            yielded.tabu,
+            (26, 0),
+            "Yield hid the stall behind a cap that cannot move: {:?}",
+            yielded.tabu
+        );
+    }
+
+    /// Yield leaves the clock when the trail arm cannot answer.
+    /// Fallthrough and Enter still clear it.
+    #[test]
+    fn a_gradient_free_climb_falls_through_only_when_no_other_arm_answers() {
+        let run = |climb: GradientFreeClimb| {
+            let mut cfg = Config::for_cluster(6);
+            cfg.gradient_free_climb = climb;
+            cfg.escape_on_stall = true;
+            cfg.trail_on_stall = true;
+            cfg.restart_on_stall = false;
+            cfg.symmetrise_on_stall = false;
+            cfg.tabu_on_stall = true;
+            cfg.tabu_capacity = 1000;
+            cfg.stall_count = StallCount::EmptyFunnel;
+            // A wide return screen keeps the trail entry empty, so the trail
+            // stays unable to answer while the chain still changes shelf.
+            cfg.return_screen = true;
+            cfg.bayes_screen = false;
+            cfg.calibrated_screen = false;
+            cfg.orbit_complete_on_new = false;
+            cfg.energy_lattice = false;
+            cfg.prior_soap = false;
+            cfg.escape_stall_patience = 5;
+            cfg.escape_stall_factor = 0.0;
+            cfg.temperature = 1.0;
+            cfg.merge_radius = 1.0e6;
+            cfg.screen_steps = 1;
+            cfg.relax_steps = 1;
+            cfg.max_hops = Some(30);
+            cfg.continuous_symmetry = ContinuousSymmetry::Off;
+            cfg.surfaces.clear();
+            let mut rng = StdRng::seed_from_u64(0x6f11);
+            let start = random_cluster(cfg.n_points, 0.7, cfg.min_separation, &mut rng);
+            let mut ledger = Ledger::new(30 * 4 + 10);
+            let mut bias = BasinBias::new(
+                ClusterFingerprint::for_keying(cfg.n_points, cfg.shape_keyed),
+                cfg.merge_radius,
+                cfg.bias_height,
+                cfg.bias_gamma,
+            );
+            let mut quenches = 0usize;
+            let mut relax = |ledger: &mut Ledger, state: ArrayView1<f64>, steps: usize| {
+                quenches += 1;
+                for _ in 0..steps {
+                    if !ledger.charge() {
+                        break;
+                    }
+                }
+                let mut landed = state.to_owned();
+                landed[0] += (quenches as f64) * 10.0;
+                (10.0, landed)
+            };
+            let outcome = run_with_bias(
+                &cfg,
+                start.view(),
+                &mut ledger,
+                &mut relax,
+                None,
+                &mut bias,
+                &mut rng,
+            )
+            .expect("finite start");
+            assert_eq!(outcome.restarts, 0, "{climb:?}");
+            assert_eq!(
+                outcome.trail_escapes, 0,
+                "{climb:?} trail answered with no entry"
+            );
+            outcome
+        };
+        let yielded = run(GradientFreeClimb::Yield);
+        let entered = run(GradientFreeClimb::Enter);
+        let fell = run(GradientFreeClimb::Fallthrough);
+        assert_eq!(yielded.hops, 30, "{:?}", yielded.tabu);
+        assert_eq!(entered.hops, 30, "{:?}", entered.tabu);
+        assert_eq!(fell.hops, 30, "{:?}", fell.tabu);
+        assert_eq!(
+            yielded.tabu,
+            (26, 0),
+            "Yield left the clock while the trail could not answer: {:?}",
+            yielded.tabu
+        );
+        assert_eq!(
+            entered.tabu,
+            (6, 0),
+            "Enter cleared the clock on the patience spacing: {:?}",
+            entered.tabu
+        );
+        assert_eq!(
+            fell.tabu,
+            (6, 0),
+            "Fallthrough cleared the clock once the trail could not answer: {:?}",
+            fell.tabu
+        );
+    }
+
+    /// The call plateau is due on every hop after the first.
+    /// Directed keeps the plateau climb under every climb choice.
+    /// That leave spends 12 hops and records tabu `(11, 0)`.
+    /// Follow hands Yield and Fallthrough to a ready restart.
+    /// Those two spends are 12 hops, 5 restarts, and tabu `(6, 0)`.
+    /// Follow Enter matches the directed leave.
+    #[test]
+    fn a_call_plateau_follows_the_climb_choice_only_when_asked() {
+        let distinct_state = |tag: usize, dim: usize| {
+            let mut v = Array1::zeros(dim);
+            v[0] = (tag as f64) * 10.0;
+            v
+        };
+        let run = |plateau: PlateauClimb, climb: GradientFreeClimb| {
+            let mut cfg = Config::for_cluster(6);
+            cfg.plateau_climb = plateau;
+            cfg.gradient_free_climb = climb;
+            cfg.escape_on_stall = true;
+            cfg.trail_on_stall = false;
+            cfg.restart_on_stall = true;
+            cfg.cap_twist = false;
+            cfg.symmetrise_on_stall = false;
+            cfg.tabu_on_stall = true;
+            cfg.tabu_capacity = 1000;
+            cfg.stall_count = StallCount::EmptyFunnel;
+            cfg.return_screen = false;
+            cfg.bayes_screen = false;
+            cfg.calibrated_screen = false;
+            cfg.orbit_complete_on_new = false;
+            cfg.energy_lattice = false;
+            cfg.prior_soap = false;
+            cfg.escape_stall_patience = 5_000;
+            cfg.escape_stall_factor = 0.0;
+            cfg.restart_patience = 1;
+            cfg.temperature = 1.0;
+            cfg.merge_radius = 1e-12;
+            cfg.screen_steps = 1;
+            cfg.relax_steps = 2;
+            cfg.max_hops = Some(12);
+            cfg.continuous_symmetry = ContinuousSymmetry::Off;
+            cfg.surfaces.clear();
+            let mut rng = StdRng::seed_from_u64(0x6f72);
+            let start = random_cluster(cfg.n_points, 0.7, cfg.min_separation, &mut rng);
+            let mut ledger = Ledger::new(400);
+            let mut bias = BasinBias::new(
+                ClusterFingerprint::for_keying(cfg.n_points, cfg.shape_keyed),
+                cfg.merge_radius,
+                cfg.bias_height,
+                cfg.bias_gamma,
+            );
+            let mut quenches = 0usize;
+            let mut relax = |ledger: &mut Ledger, state: ArrayView1<f64>, steps: usize| {
+                quenches += 1;
+                for _ in 0..steps {
+                    if !ledger.charge() {
+                        break;
+                    }
+                }
+                (10.0, distinct_state(quenches, state.len()))
+            };
+            let _ = take_climb_entries();
+            let outcome = run_with_bias(
+                &cfg,
+                start.view(),
+                &mut ledger,
+                &mut relax,
+                None,
+                &mut bias,
+                &mut rng,
+            )
+            .expect("finite start");
+            (outcome, take_climb_entries())
+        };
+        let restarts = |outcome: &Outcome| {
+            outcome
+                .proposal_counts
+                .iter()
+                .find(|row| row.move_type == "stall-restart")
+                .map(|row| row.proposed)
+                .unwrap_or(0)
+        };
+        for climb in [
+            GradientFreeClimb::Fallthrough,
+            GradientFreeClimb::Enter,
+            GradientFreeClimb::Yield,
+        ] {
+            let (kept, entries) = run(PlateauClimb::Directed, climb);
+            assert_eq!(
+                (
+                    kept.hops,
+                    kept.restarts,
+                    restarts(&kept),
+                    kept.tabu,
+                    entries
+                ),
+                (12, 0, 0, (11, 0), 10),
+                "Directed left the plateau climb under {climb:?}: {:?}",
+                kept.proposal_counts
+            );
+        }
+        let (fell, fell_entries) = run(PlateauClimb::Follow, GradientFreeClimb::Fallthrough);
+        let (yielded, yield_entries) = run(PlateauClimb::Follow, GradientFreeClimb::Yield);
+        let (entered, enter_entries) = run(PlateauClimb::Follow, GradientFreeClimb::Enter);
+        assert_eq!(
+            (
+                fell.hops,
+                fell.restarts,
+                restarts(&fell),
+                fell.tabu,
+                fell_entries
+            ),
+            (12, 5, 5, (6, 0), 0),
+            "Follow kept the plateau climb while restart could answer: {:?}",
+            fell.proposal_counts
+        );
+        assert_eq!(
+            (
+                yielded.hops,
+                yielded.restarts,
+                restarts(&yielded),
+                yielded.tabu,
+                yield_entries
+            ),
+            (12, 5, 5, (6, 0), 0),
+            "Follow kept the plateau climb under Yield: {:?}",
+            yielded.proposal_counts
+        );
+        assert_eq!(
+            (
+                entered.hops,
+                entered.restarts,
+                restarts(&entered),
+                entered.tabu,
+                enter_entries
+            ),
+            (12, 0, 0, (11, 0), 10),
+            "Enter left the plateau climb: {:?}",
+            entered.proposal_counts
+        );
+    }
+
+    /// With the cap turn armed, the call plateau draws between the climb
+    /// and the cap. Directed keeps that draw under every climb choice, so
+    /// Fallthrough and Yield match Enter. Follow hands Yield to the cap.
+    #[test]
+    fn a_directed_plateau_beside_the_cap_keeps_the_climb() {
+        let distinct_state = |tag: usize, dim: usize| {
+            let mut v = Array1::zeros(dim);
+            v[0] = (tag as f64) * 10.0;
+            v
+        };
+        let run = |plateau: PlateauClimb, climb: GradientFreeClimb| {
+            let mut cfg = Config::for_cluster(6);
+            cfg.plateau_climb = plateau;
+            cfg.gradient_free_climb = climb;
+            cfg.escape_on_stall = true;
+            cfg.trail_on_stall = false;
+            cfg.restart_on_stall = false;
+            cfg.cap_twist = true;
+            cfg.symmetrise_on_stall = false;
+            cfg.tabu_on_stall = true;
+            cfg.tabu_capacity = 1000;
+            cfg.stall_count = StallCount::EmptyFunnel;
+            cfg.return_screen = false;
+            cfg.bayes_screen = false;
+            cfg.calibrated_screen = false;
+            cfg.orbit_complete_on_new = false;
+            cfg.energy_lattice = false;
+            cfg.prior_soap = false;
+            cfg.escape_stall_patience = 5_000;
+            cfg.escape_stall_factor = 0.0;
+            cfg.restart_patience = 1;
+            cfg.temperature = 1.0;
+            cfg.merge_radius = 1e-12;
+            cfg.screen_steps = 1;
+            cfg.relax_steps = 2;
+            cfg.max_hops = Some(12);
+            cfg.continuous_symmetry = ContinuousSymmetry::Off;
+            cfg.surfaces.clear();
+            let mut rng = StdRng::seed_from_u64(0x6f72);
+            let start = random_cluster(cfg.n_points, 0.7, cfg.min_separation, &mut rng);
+            let mut ledger = Ledger::new(400);
+            let mut bias = BasinBias::new(
+                ClusterFingerprint::for_keying(cfg.n_points, cfg.shape_keyed),
+                cfg.merge_radius,
+                cfg.bias_height,
+                cfg.bias_gamma,
+            );
+            let mut quenches = 0usize;
+            let mut relax = |ledger: &mut Ledger, state: ArrayView1<f64>, steps: usize| {
+                quenches += 1;
+                for _ in 0..steps {
+                    if !ledger.charge() {
+                        break;
+                    }
+                }
+                (10.0, distinct_state(quenches, state.len()))
+            };
+            run_with_bias(
+                &cfg,
+                start.view(),
+                &mut ledger,
+                &mut relax,
+                None,
+                &mut bias,
+                &mut rng,
+            )
+            .expect("finite start")
+        };
+        let caps = |outcome: &Outcome| {
+            outcome
+                .proposal_counts
+                .iter()
+                .find(|row| row.move_type == "cap")
+                .map(|row| row.proposed)
+                .unwrap_or(0)
+        };
+        let entered = run(PlateauClimb::Directed, GradientFreeClimb::Enter);
+        assert_eq!(
+            (entered.hops, entered.restarts, entered.tabu, caps(&entered)),
+            (12, 0, (11, 0), 6),
+            "Directed Enter beside the cap: {:?}",
+            entered.proposal_counts
+        );
+        for climb in [GradientFreeClimb::Fallthrough, GradientFreeClimb::Yield] {
+            let kept = run(PlateauClimb::Directed, climb);
+            assert_eq!(
+                (kept.hops, kept.restarts, kept.tabu, &kept.proposal_counts),
+                (
+                    entered.hops,
+                    entered.restarts,
+                    entered.tabu,
+                    &entered.proposal_counts
+                ),
+                "Directed beside the cap followed {climb:?}"
+            );
+        }
+        let followed = run(PlateauClimb::Follow, GradientFreeClimb::Yield);
+        assert_eq!(
+            (
+                followed.hops,
+                followed.restarts,
+                followed.tabu,
+                caps(&followed)
+            ),
+            (12, 0, (11, 0), 10),
+            "Follow Yield handed the plateau climb to the cap: {:?}",
+            followed.proposal_counts
+        );
+    }
+
+    /// A three-point cap cannot move, and the call plateau is due before
+    /// the hop patience. Follow with Fallthrough still enters the climb.
+    /// Yield does not, so the stall clock stays running.
+    #[test]
+    fn a_call_plateau_fallthrough_enters_when_the_other_arm_declines() {
+        let distinct_state = |tag: usize, dim: usize| {
+            let mut v = Array1::zeros(dim);
+            v[0] = (tag as f64) * 10.0;
+            v
+        };
+        let run = |plateau: PlateauClimb, climb: GradientFreeClimb| {
+            let mut cfg = Config::for_cluster(3);
+            cfg.plateau_climb = plateau;
+            cfg.gradient_free_climb = climb;
+            cfg.escape_on_stall = true;
+            cfg.cap_twist = true;
+            cfg.trail_on_stall = false;
+            cfg.restart_on_stall = false;
+            cfg.symmetrise_on_stall = false;
+            cfg.tabu_on_stall = true;
+            cfg.tabu_capacity = 1000;
+            cfg.stall_count = StallCount::EmptyFunnel;
+            cfg.return_screen = false;
+            cfg.bayes_screen = false;
+            cfg.calibrated_screen = false;
+            cfg.orbit_complete_on_new = false;
+            cfg.energy_lattice = false;
+            cfg.prior_soap = false;
+            cfg.escape_stall_patience = 5_000;
+            cfg.escape_stall_factor = 0.0;
+            cfg.restart_patience = 1;
+            cfg.temperature = 1.0;
+            cfg.merge_radius = 1e-12;
+            cfg.screen_steps = 1;
+            cfg.relax_steps = 2;
+            cfg.max_hops = Some(30);
+            cfg.continuous_symmetry = ContinuousSymmetry::Off;
+            cfg.surfaces.clear();
+            let mut rng = StdRng::seed_from_u64(0x6f72);
+            let start = random_cluster(cfg.n_points, 0.7, cfg.min_separation, &mut rng);
+            let mut ledger = Ledger::new(400);
+            let mut bias = BasinBias::new(
+                ClusterFingerprint::for_keying(cfg.n_points, cfg.shape_keyed),
+                cfg.merge_radius,
+                cfg.bias_height,
+                cfg.bias_gamma,
+            );
+            let mut quenches = 0usize;
+            let mut relax = |ledger: &mut Ledger, state: ArrayView1<f64>, steps: usize| {
+                quenches += 1;
+                for _ in 0..steps {
+                    if !ledger.charge() {
+                        break;
+                    }
+                }
+                (10.0, distinct_state(quenches, state.len()))
+            };
+            let _ = take_climb_entries();
+            let outcome = run_with_bias(
+                &cfg,
+                start.view(),
+                &mut ledger,
+                &mut relax,
+                None,
+                &mut bias,
+                &mut rng,
+            )
+            .expect("finite start");
+            (outcome, take_climb_entries())
+        };
+        let (fell, fell_entries) = run(PlateauClimb::Follow, GradientFreeClimb::Fallthrough);
+        let (yielded, yield_entries) = run(PlateauClimb::Follow, GradientFreeClimb::Yield);
+        assert_eq!(fell.hops, 30, "{:?}", fell.tabu);
+        assert_eq!(yielded.hops, 30, "{:?}", yielded.tabu);
+        assert_eq!(fell.restarts, 0);
+        assert_eq!(yielded.restarts, 0);
+        assert_eq!(
+            fell_entries, 28,
+            "Fallthrough did not enter after the cap declined: {:?}",
+            fell.tabu
+        );
+        assert_eq!(
+            yield_entries, 0,
+            "Yield entered a climb after the cap declined: {:?}",
+            yielded.tabu
+        );
+        assert_eq!(
+            fell.tabu, yielded.tabu,
+            "the shelf count hid the missing climb entry"
         );
     }
 
@@ -18914,62 +19959,1012 @@ mod tests {
         cfg.max_hops = Some(9);
         cfg.continuous_symmetry = ContinuousSymmetry::Off;
         cfg.surfaces.clear();
-        let mut rng = StdRng::seed_from_u64(0x5ea7);
-        let start = random_cluster(cfg.n_points, 0.7, cfg.min_separation, &mut rng);
-        let distinct_state = |tag: usize| {
-            let mut v = start.clone();
-            v[0] += (tag as f64) * 10.0;
+        for choice in [
+            GradientFreeClimb::Fallthrough,
+            GradientFreeClimb::Enter,
+            GradientFreeClimb::Yield,
+        ] {
+            cfg.gradient_free_climb = choice;
+            let mut rng = StdRng::seed_from_u64(0x5ea7);
+            let start = random_cluster(cfg.n_points, 0.7, cfg.min_separation, &mut rng);
+            let distinct_state = |tag: usize| {
+                let mut v = start.clone();
+                v[0] += (tag as f64) * 10.0;
+                v
+            };
+            let seat_state = distinct_state(2);
+            let mut ledger = Ledger::new(200);
+            let mut bias = BasinBias::new(
+                ClusterFingerprint::for_keying(cfg.n_points, cfg.shape_keyed),
+                cfg.merge_radius,
+                cfg.bias_height,
+                cfg.bias_gamma,
+            );
+            let mut screen_calls = 0usize;
+            let mut relax = |ledger: &mut Ledger, state: ArrayView1<f64>, steps: usize| {
+                for _ in 0..steps {
+                    if !ledger.charge() {
+                        break;
+                    }
+                }
+                if steps == 1 {
+                    screen_calls += 1;
+                    return (5.5, state.to_owned());
+                }
+                match screen_calls {
+                    0 => (5.0, distinct_state(1)),
+                    1 => (5.5, distinct_state(2)),
+                    hop => (7.0, distinct_state(hop + 1)),
+                }
+            };
+            let mut grad_seen: Vec<Array1<f64>> = Vec::new();
+            let mut grad = |_ledger: &mut Ledger, state: ArrayView1<f64>| {
+                grad_seen.push(state.to_owned());
+                Some(Array1::zeros(state.len()))
+            };
+            let outcome = run_with_bias(
+                &cfg,
+                start.view(),
+                &mut ledger,
+                &mut relax,
+                Some(&mut grad),
+                &mut bias,
+                &mut rng,
+            )
+            .expect("finite start");
+            assert!(
+                grad_seen.iter().filter(|s| **s == seat_state).count() >= 2,
+                "multi-species climb seat move did not fire"
+            );
+            assert_eq!(outcome.hops, 9);
+            assert_eq!(
+                outcome.tabu,
+                (2, 1),
+                "{choice:?} seat move must reset quiet so stalls space by patience=4: {:?}",
+                outcome.tabu
+            );
+            let mut rng = StdRng::seed_from_u64(0x5ea7);
+            let start = random_cluster(cfg.n_points, 0.7, cfg.min_separation, &mut rng);
+            let distinct_state = |tag: usize| {
+                let mut v = start.clone();
+                v[0] += (tag as f64) * 10.0;
+                v
+            };
+            let mut ledger = Ledger::new(200);
+            let mut bias = BasinBias::new(
+                ClusterFingerprint::for_keying(cfg.n_points, cfg.shape_keyed),
+                cfg.merge_radius,
+                cfg.bias_height,
+                cfg.bias_gamma,
+            );
+            let mut screen_calls = 0usize;
+            let mut relax = |ledger: &mut Ledger, state: ArrayView1<f64>, steps: usize| {
+                for _ in 0..steps {
+                    if !ledger.charge() {
+                        break;
+                    }
+                }
+                if steps == 1 {
+                    screen_calls += 1;
+                    return (5.5, state.to_owned());
+                }
+                match screen_calls {
+                    0 => (5.0, distinct_state(1)),
+                    1 => (5.5, distinct_state(2)),
+                    hop => (7.0, distinct_state(hop + 1)),
+                }
+            };
+            let bare = run_with_bias(
+                &cfg,
+                start.view(),
+                &mut ledger,
+                &mut relax,
+                None,
+                &mut bias,
+                &mut rng,
+            )
+            .expect("finite start");
+            // No gradient callback, so the climb does not activate.
+            // This lone multi-species climb still clears the clock under every choice.
+            // Nine hops at patience 4 then hold one quarantine.
+            assert_eq!(bare.hops, 9, "{choice:?}");
+            assert_eq!(
+                bare.tabu,
+                (1, 0),
+                "{choice:?} directed seat move without a gradient: {:?}",
+                bare.tabu
+            );
+        }
+    }
+
+    /// A climb that has a gradient is drawn as before under every choice.
+    #[test]
+    fn a_climb_with_a_gradient_ignores_gradient_free_climb() {
+        let distinct_state = |tag: usize, dim: usize| {
+            let mut v = Array1::zeros(dim);
+            v[0] = (tag as f64) * 10.0;
             v
         };
-        let seat_state = distinct_state(2);
-        let mut ledger = Ledger::new(200);
+        let run_case = |climb: GradientFreeClimb| {
+            let mut cfg = Config::for_cluster(6);
+            cfg.stall_count = StallCount::Union;
+            cfg.gradient_free_climb = climb;
+            cfg.escape_on_stall = true;
+            cfg.trail_on_stall = false;
+            cfg.restart_on_stall = true;
+            cfg.cap_twist = false;
+            cfg.symmetrise_on_stall = false;
+            cfg.tabu_on_stall = true;
+            cfg.tabu_capacity = 1000;
+            cfg.return_screen = false;
+            cfg.bayes_screen = false;
+            cfg.calibrated_screen = false;
+            cfg.orbit_complete_on_new = false;
+            cfg.energy_lattice = false;
+            cfg.prior_soap = false;
+            cfg.escape_stall_patience = 5;
+            cfg.escape_stall_factor = 0.0;
+            cfg.temperature = 1.0;
+            cfg.merge_radius = 1e-12;
+            cfg.screen_steps = 1;
+            cfg.relax_steps = 2;
+            cfg.max_hops = Some(60);
+            cfg.continuous_symmetry = ContinuousSymmetry::Off;
+            cfg.surfaces.clear();
+            let mut rng = StdRng::seed_from_u64(0x6f72);
+            let start = random_cluster(cfg.n_points, 0.7, cfg.min_separation, &mut rng);
+            let mut ledger = Ledger::new(60 * 4 + 10);
+            let mut bias = BasinBias::new(
+                ClusterFingerprint::for_keying(cfg.n_points, cfg.shape_keyed),
+                cfg.merge_radius,
+                cfg.bias_height,
+                cfg.bias_gamma,
+            );
+            let mut quenches = 0usize;
+            let mut relax = |ledger: &mut Ledger, state: ArrayView1<f64>, steps: usize| {
+                quenches += 1;
+                for _ in 0..steps {
+                    if !ledger.charge() {
+                        break;
+                    }
+                }
+                (10.0, distinct_state(quenches, state.len()))
+            };
+            let mut evaluate =
+                |_ledger: &mut Ledger, state: ArrayView1<f64>| Some(Array1::zeros(state.len()));
+            run_with_bias(
+                &cfg,
+                start.view(),
+                &mut ledger,
+                &mut relax,
+                Some(&mut evaluate),
+                &mut bias,
+                &mut rng,
+            )
+            .expect("finite start")
+        };
+        let reference = run_case(GradientFreeClimb::Fallthrough);
+        assert_eq!(
+            (reference.hops, reference.restarts, reference.tabu),
+            (60, 7, (10, 0)),
+            "a climb with a gradient left its measured spend"
+        );
+        for climb in [GradientFreeClimb::Enter, GradientFreeClimb::Yield] {
+            let other = run_case(climb);
+            assert_eq!(
+                (other.hops, other.restarts, other.tabu),
+                (reference.hops, reference.restarts, reference.tabu),
+                "{climb:?} changed a climb that has a gradient"
+            );
+        }
+    }
+
+    /// Each stall count keeps or drops the funnel list.
+    ///
+    /// The union, the longer list and the escape step keep the funnel list, so
+    /// a neighbour the shelf misses stays refused.
+    /// Emptying the list drops that refusal.
+    /// The union count omits the distinct funnel that sits inside the merge
+    /// radius.
+    /// The escape step still counts that funnel.
+    #[test]
+    fn each_stall_count_keeps_or_drops_the_funnel_list() {
+        let radius = 0.5;
+        let step = 0.05;
+        let occupied = Array1::from(vec![0.0, 0.0]);
+        let inside = Array1::from(vec![0.3, 0.0]);
+        let outside = Array1::from(vec![2.0, 0.0]);
+        let mut funnels = Vec::new();
+        let mut shelf = Vec::new();
+        quarantine_fingerprint(&mut funnels, occupied.clone(), radius, 8);
+        quarantine_geometry(&mut shelf, occupied.clone(), -10.0, step, 8);
+        let funnel_refuses = |held: &[Array1<f64>], landing: &Array1<f64>| {
+            !held.is_empty() && tabu_covers(held, landing.view(), radius)
+        };
+        let shelf_refuses =
+            |held: &[(Array1<f64>, f64)], landing: &Array1<f64>, landing_energy: f64| {
+                !held.is_empty() && shelf_holds(held, landing.view(), landing_energy, step)
+            };
+        assert!(shelf_refuses(&shelf, &occupied, -10.0));
+        assert!(!shelf_refuses(&shelf, &inside, -9.0));
+        assert!(funnel_refuses(&funnels, &inside));
+        assert!(!funnel_refuses(&[], &inside));
+        assert!(!funnel_refuses(&funnels, &outside));
+
+        for count in [StallCount::Union, StallCount::Longer, StallCount::Step] {
+            let mut cfg = Config::for_cluster(4);
+            cfg.stall_count = count;
+            assert!(
+                stall_records_funnel(&cfg),
+                "{count:?} keeps the funnel list"
+            );
+        }
+        let mut empty = Config::for_cluster(4);
+        empty.stall_count = StallCount::EmptyFunnel;
+        assert!(!stall_records_funnel(&empty));
+        empty.keying = Keying::Shape;
+        assert!(stall_records_funnel(&empty));
+        let mut legacy = Config::for_cluster(4);
+        legacy.stall_count = StallCount::EmptyFunnel;
+        legacy.shape_keyed = true;
+        assert_eq!(effective_keying(&legacy), Keying::Shape);
+        assert!(
+            stall_records_funnel(&legacy),
+            "the legacy shape flag is not distance keying"
+        );
+
+        let inside_only = vec![inside];
+        assert_eq!(
+            counted_quarantines(
+                StallCount::EmptyFunnel,
+                effective_keying(&legacy),
+                &inside_only,
+                &shelf,
+                &[],
+                radius,
+                step,
+            ),
+            inside_only.len() + shelf.len(),
+            "EmptyFunnel under the legacy shape flag adds the two lengths"
+        );
+        let count_of = |count| {
+            counted_quarantines(
+                count,
+                Keying::Distances,
+                &inside_only,
+                &shelf,
+                &[],
+                radius,
+                step,
+            )
+        };
+        assert_eq!(
+            count_of(StallCount::Union),
+            1,
+            "merge radius hides the funnel at 0.3"
+        );
+        assert_eq!(
+            count_of(StallCount::Step),
+            2,
+            "the escape step counts that funnel"
+        );
+        assert_eq!(count_of(StallCount::Longer), 1);
+        assert_eq!(count_of(StallCount::EmptyFunnel), 1);
+        let far = vec![outside];
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &far,
+                &shelf,
+                &[],
+                radius,
+                step,
+            ),
+            2
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Longer,
+                Keying::Distances,
+                &far,
+                &shelf,
+                &[],
+                radius,
+                step,
+            ),
+            1
+        );
+        let longer_sum = counted_quarantines(
+            StallCount::Longer,
+            Keying::Shape,
+            &inside_only,
+            &shelf,
+            &[],
+            radius,
+            step,
+        );
+        assert_eq!(
+            longer_sum,
+            inside_only.len() + shelf.len(),
+            "a non-distance keying under Longer adds the two lengths"
+        );
+        assert_ne!(
+            longer_sum,
+            inside_only.len().max(shelf.len()),
+            "the longer list would hide one of those records"
+        );
+    }
+
+    /// An unusable radius or step still counts one stall once.
+    ///
+    /// A radius that is not a ball, and a step that is not a shelf length,
+    /// hold only an identical fingerprint. Empty lists and a zero capacity
+    /// add nothing. The longer list and an emptied funnel list ignore that
+    /// comparison. Any keying other than distances adds the two lengths.
+    #[test]
+    fn an_unusable_radius_or_step_counts_one_stall_once() {
+        let identical = Array1::from(vec![0.0, 1.0]);
+        let far = Array1::from(vec![4.0, 0.0]);
+        let other = Array1::from(vec![9.0, 3.0]);
+        let shelf = vec![(identical.clone(), -10.0)];
+        let parked = vec![vec![(other.clone(), -4.0)]];
+        let funnels = vec![identical.clone(), far.clone()];
+        let rows = |shelf: &[(Array1<f64>, f64)], parked: &[Vec<(Array1<f64>, f64)>]| {
+            shelf.len() + parked.iter().map(Vec::len).sum::<usize>()
+        };
+        // The refusal helpers stay a finite ball and a real shelf length.
+        // An unbounded radius changes the count, not those helpers.
+        assert!(
+            !tabu_covers(
+                std::slice::from_ref(&identical),
+                identical.view(),
+                f64::INFINITY
+            ),
+            "the refusal helper grew an unbounded ball"
+        );
+        assert!(!tabu_covers(
+            std::slice::from_ref(&identical),
+            identical.view(),
+            f64::NAN
+        ));
+        assert!(!same_distance_geometry(
+            identical.view(),
+            identical.view(),
+            f64::INFINITY
+        ));
+        assert!(!same_distance_geometry(
+            identical.view(),
+            identical.view(),
+            f64::NAN
+        ));
+        assert!(tabu_covers(
+            std::slice::from_ref(&identical),
+            identical.view(),
+            0.0
+        ));
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &funnels,
+                &shelf,
+                &parked,
+                f64::INFINITY,
+                0.05,
+            ),
+            rows(&shelf, &parked),
+            "an unbounded merge ball holds every funnel"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &funnels,
+                &[],
+                &[],
+                f64::INFINITY,
+                0.05,
+            ),
+            funnels.len(),
+            "an unbounded ball with no shelf row holds nothing"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &funnels,
+                &[],
+                &parked,
+                f64::INFINITY,
+                0.05,
+            ),
+            parked.iter().map(Vec::len).sum::<usize>(),
+            "an unbounded ball holds every funnel once a parked row exists"
+        );
+        for radius in [f64::NAN, f64::NEG_INFINITY, -1.0] {
+            assert_eq!(
+                counted_quarantines(
+                    StallCount::Union,
+                    Keying::Distances,
+                    &funnels,
+                    &shelf,
+                    &parked,
+                    radius,
+                    0.05,
+                ),
+                3,
+                "radius {radius} counted the identical stall twice"
+            );
+        }
+        let shelf_other = vec![(other.clone(), -4.0)];
+        let parked_same = vec![vec![(identical.clone(), -10.0)]];
+        let only_same = vec![identical.clone()];
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &only_same,
+                &shelf_other,
+                &parked_same,
+                f64::NAN,
+                0.05,
+            ),
+            rows(&shelf_other, &parked_same),
+            "a parked row of the same fingerprint was not a hold"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Step,
+                Keying::Distances,
+                &only_same,
+                &shelf_other,
+                &parked_same,
+                0.5,
+                f64::NAN,
+            ),
+            rows(&shelf_other, &parked_same),
+            "a parked row of the same fingerprint was not a step hold"
+        );
+        let empty_parked: Vec<Vec<(Array1<f64>, f64)>> = vec![vec![], vec![]];
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &funnels,
+                &shelf,
+                &empty_parked,
+                f64::NAN,
+                0.05,
+            ),
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &funnels,
+                &shelf,
+                &[],
+                f64::NAN,
+                0.05,
+            ),
+            "empty parked shelves changed the count"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &[],
+                &[],
+                &empty_parked,
+                f64::NAN,
+                f64::NAN,
+            ),
+            0
+        );
+        let mut stored_funnels = Vec::new();
+        let mut stored_shelf = Vec::new();
+        quarantine_fingerprint(&mut stored_funnels, identical.clone(), f64::NAN, 0);
+        quarantine_geometry(&mut stored_shelf, identical.clone(), -10.0, f64::NAN, 0);
+        assert!(stored_funnels.is_empty());
+        assert!(stored_shelf.is_empty());
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &stored_funnels,
+                &stored_shelf,
+                &[],
+                f64::NAN,
+                f64::NAN,
+            ),
+            0
+        );
+        for step in [f64::NAN, 0.0, f64::INFINITY, f64::MAX, -1.0] {
+            assert_eq!(
+                counted_quarantines(
+                    StallCount::Step,
+                    Keying::Distances,
+                    &funnels,
+                    &shelf,
+                    &parked,
+                    0.5,
+                    step,
+                ),
+                3,
+                "step {step} counted the identical stall twice"
+            );
+        }
+        let origin = Array1::from(vec![0.0, 0.0]);
+        let neighbour = Array1::from(vec![0.2, 0.0]);
+        let near = Array1::from(vec![0.05, 0.0]);
+        let shelf_origin = vec![(origin.clone(), -10.0)];
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Step,
+                Keying::Distances,
+                std::slice::from_ref(&neighbour),
+                &shelf_origin,
+                &[],
+                0.5,
+                0.05,
+            ),
+            2,
+            "a valid escape step still counts a neighbour outside that step"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Step,
+                Keying::Distances,
+                std::slice::from_ref(&near),
+                &shelf_origin,
+                &[],
+                0.5,
+                0.05,
+            ),
+            1,
+            "a valid escape step still holds a neighbour inside that step"
+        );
+        let diagonal = Array1::from(vec![0.08, 0.08]);
+        assert!(
+            same_distance_geometry(origin.view(), diagonal.view(), 0.05),
+            "the escape step comparison is component-wise at twice the step"
+        );
+        assert!(
+            !tabu_covers(std::slice::from_ref(&origin), diagonal.view(), 0.10),
+            "the merge ball is Euclidean, so this diagonal sits outside twice the step"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Step,
+                Keying::Distances,
+                std::slice::from_ref(&diagonal),
+                &shelf_origin,
+                &[],
+                0.5,
+                0.05,
+            ),
+            1,
+            "a valid escape step keeps the component-wise shelf length"
+        );
+        let outside_ball = Array1::from(vec![0.4, 0.4]);
+        assert!(
+            !tabu_covers(std::slice::from_ref(&origin), outside_ball.view(), 0.5),
+            "a diagonal outside the Euclidean ball was covered"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                std::slice::from_ref(&outside_ball),
+                &shelf_origin,
+                &[],
+                0.5,
+                0.05,
+            ),
+            2,
+            "a finite radius keeps the Euclidean merge ball"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Step,
+                Keying::Distances,
+                std::slice::from_ref(&near),
+                &shelf_origin,
+                &[],
+                0.5,
+                f64::NAN,
+            ),
+            2,
+            "an unusable step held a neighbour that is not the same fingerprint"
+        );
+        let repeated = vec![identical.clone(), identical.clone(), identical.clone()];
+        let longer = counted_quarantines(
+            StallCount::Longer,
+            Keying::Distances,
+            &repeated,
+            &shelf,
+            &[],
+            f64::NAN,
+            0.05,
+        );
+        assert_eq!(longer, repeated.len().max(shelf.len()));
+        let union_same = counted_quarantines(
+            StallCount::Union,
+            Keying::Distances,
+            &repeated,
+            &shelf,
+            &[],
+            f64::NAN,
+            0.05,
+        );
+        assert_eq!(union_same, 1);
+        assert_ne!(longer, union_same);
+        assert_eq!(
+            counted_quarantines(
+                StallCount::EmptyFunnel,
+                Keying::Distances,
+                &repeated,
+                &shelf,
+                &parked,
+                f64::NAN,
+                f64::NAN,
+            ),
+            rows(&shelf, &parked)
+        );
+        let signed = Array1::from(vec![-0.0, 1.0]);
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                std::slice::from_ref(&identical),
+                &[(signed, -10.0)],
+                &[],
+                f64::NAN,
+                0.05,
+            ),
+            1
+        );
+        let empty = Array1::zeros(0);
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                std::slice::from_ref(&empty),
+                &[(empty.clone(), -1.0)],
+                &[],
+                f64::NAN,
+                0.05,
+            ),
+            2,
+            "an empty descriptor counted as one stall"
+        );
+        let short = Array1::from(vec![0.0]);
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                std::slice::from_ref(&short),
+                &shelf,
+                &[],
+                f64::NAN,
+                0.05,
+            ),
+            2
+        );
+        let nan_fp = Array1::from(vec![f64::NAN, 1.0]);
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                std::slice::from_ref(&nan_fp),
+                &[(nan_fp.clone(), -1.0)],
+                &[],
+                f64::NAN,
+                0.05,
+            ),
+            2,
+            "a non-finite component counted as the same fingerprint"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &[nan_fp.clone(), empty.clone(), far.clone()],
+                &shelf,
+                &[],
+                f64::INFINITY,
+                0.05,
+            ),
+            1,
+            "positive infinity left a funnel outside the count"
+        );
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Union,
+                Keying::Distances,
+                &funnels,
+                &shelf,
+                &[],
+                0.0,
+                0.05,
+            ),
+            2,
+            "a zero radius stopped holding an identical fingerprint"
+        );
+        let summed = funnels.len() + rows(&shelf, &parked);
+        for keying in [
+            Keying::Shape,
+            Keying::Triplet,
+            Keying::Sites,
+            Keying::Core,
+            Keying::Canonical,
+            Keying::SoapPacking,
+            Keying::Q4,
+            Keying::Q4Q6,
+            Keying::Soap,
+            Keying::Coordination,
+        ] {
+            for count in [
+                StallCount::Union,
+                StallCount::Step,
+                StallCount::Longer,
+                StallCount::EmptyFunnel,
+            ] {
+                assert_eq!(
+                    counted_quarantines(
+                        count,
+                        keying,
+                        &funnels,
+                        &shelf,
+                        &parked,
+                        f64::NAN,
+                        f64::NAN
+                    ),
+                    summed,
+                    "{count:?} under {keying:?} did not add the two lengths"
+                );
+            }
+        }
+        assert_eq!(
+            counted_quarantines(
+                StallCount::Step,
+                Keying::Core,
+                &[],
+                &[],
+                &empty_parked,
+                f64::NAN,
+                f64::NAN,
+            ),
+            0
+        );
+    }
+
+    /// Distance-keyed stall-quarantine settings for the nearby-return tests.
+    fn nearby_return_config(n: usize, gap: f64) -> Config {
+        let mut cfg = Config::for_cluster(n);
+        cfg.escape_epsilon = 1.0e-4;
+        cfg.merge_radius = gap * 2.0;
+        cfg.tabu_on_stall = true;
+        cfg.tabu_capacity = 8;
+        cfg.escape_on_stall = false;
+        cfg.restart_on_stall = false;
+        cfg.trail_on_stall = false;
+        cfg.symmetrise_on_stall = false;
+        cfg.escape_stall_patience = 1;
+        cfg.escape_stall_factor = 0.0;
+        cfg.quench_once = true;
+        cfg.finish_improving = false;
+        cfg.return_screen = false;
+        cfg.bayes_screen = false;
+        cfg.calibrated_screen = false;
+        cfg.calibrate_radius = false;
+        cfg.orbit_complete_on_new = false;
+        cfg.energy_lattice = false;
+        cfg.prior_soap = false;
+        cfg.screen_margin = f64::INFINITY;
+        cfg.relax_steps = 2;
+        cfg.screen_steps = 1;
+        cfg.max_hops = Some(6);
+        cfg.continuous_symmetry = ContinuousSymmetry::Off;
+        cfg.surfaces.clear();
+        cfg
+    }
+
+    /// Runs two calls on `occupied`, then returns `nearby` at `nearby_energy`.
+    fn nearby_return_run(
+        cfg: &Config,
+        occupied: &Array1<f64>,
+        nearby: &Array1<f64>,
+        nearby_energy: f64,
+    ) -> Outcome {
+        let mut rng = StdRng::seed_from_u64(0x4e31);
+        let mut ledger = Ledger::new(400);
         let mut bias = BasinBias::new(
             ClusterFingerprint::for_keying(cfg.n_points, cfg.shape_keyed),
             cfg.merge_radius,
             cfg.bias_height,
             cfg.bias_gamma,
         );
-        let mut screen_calls = 0usize;
-        let mut relax = |ledger: &mut Ledger, state: ArrayView1<f64>, steps: usize| {
+        let mut calls = 0usize;
+        let mut relax = |ledger: &mut Ledger, _state: ArrayView1<f64>, steps: usize| {
             for _ in 0..steps {
                 if !ledger.charge() {
                     break;
                 }
             }
-            if steps == 1 {
-                screen_calls += 1;
-                return (5.5, state.to_owned());
-            }
-            match screen_calls {
-                0 => (5.0, distinct_state(1)),
-                1 => (5.5, distinct_state(2)),
-                hop => (7.0, distinct_state(hop + 1)),
+            calls += 1;
+            if calls <= 2 {
+                (0.0, occupied.clone())
+            } else {
+                (nearby_energy, nearby.clone())
             }
         };
-        let mut grad_seen: Vec<Array1<f64>> = Vec::new();
-        let mut grad = |_ledger: &mut Ledger, state: ArrayView1<f64>| {
-            grad_seen.push(state.to_owned());
-            Some(Array1::zeros(state.len()))
-        };
-        let outcome = run_with_bias(
-            &cfg,
-            start.view(),
+        run_with_bias(
+            cfg,
+            occupied.view(),
             &mut ledger,
             &mut relax,
-            Some(&mut grad),
+            None,
             &mut bias,
             &mut rng,
         )
-        .expect("finite start");
+        .expect("finite start")
+    }
+
+    /// A neighbour inside the merge ball is not the quarantined shelf.
+    /// Under Union, the funnel list refuses that return.
+    /// Under EmptyFunnel, the funnel list stays empty and the run adopts it.
+    #[test]
+    fn a_nearby_return_inside_the_merge_ball_is_still_refused() {
+        use crate::bias::{Fingerprint, SortedPairs};
+        let n = 4;
+        let occupied = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        let mut nearby = occupied.clone();
+        nearby[0] += 0.05;
+        let keys = SortedPairs { n_points: n };
+        let occupied_key = keys.describe(occupied.view());
+        let nearby_key = keys.describe(nearby.view());
+        let gap = fingerprint_distance(occupied_key.view(), nearby_key.view());
+        let mut cfg = nearby_return_config(n, gap);
         assert!(
-            grad_seen.iter().filter(|s| **s == seat_state).count() >= 2,
-            "multi-species climb seat move did not fire"
+            gap > 2.0 * cfg.escape_epsilon,
+            "the neighbour sat inside the shelf step: {gap}"
         );
-        assert_eq!(outcome.hops, 9);
-        assert_eq!(
-            outcome.tabu.0, 2,
-            "seat move must reset quiet so stalls space by patience=4: {:?}",
-            outcome.tabu
+        assert!(!same_shelf(
+            occupied_key.view(),
+            0.0,
+            nearby_key.view(),
+            -1.0,
+            cfg.escape_epsilon,
+        ));
+        assert!(tabu_covers(
+            std::slice::from_ref(&occupied_key),
+            nearby_key.view(),
+            cfg.merge_radius,
+        ));
+        let mut run = |count: StallCount| {
+            cfg.stall_count = count;
+            nearby_return_run(&cfg, &occupied, &nearby, -1.0)
+        };
+        let kept = run(StallCount::Union);
+        assert!(
+            kept.tabu.1 >= 1,
+            "a nearby return inside the merge ball was not refused: tabu={:?} best={} hops={}",
+            kept.tabu,
+            kept.best,
+            kept.hops
+        );
+        assert!(
+            kept.accepted_transitions
+                .iter()
+                .all(|step| !step.adopted || step.to_energy > -0.5),
+            "the nearby minimum was adopted: {:?}",
+            kept.accepted_transitions
+                .iter()
+                .map(|step| (step.adopted, step.to_energy))
+                .collect::<Vec<_>>()
+        );
+        let emptied = run(StallCount::EmptyFunnel);
+        assert!(
+            emptied
+                .accepted_transitions
+                .iter()
+                .any(|step| step.adopted && step.to_energy < -0.5),
+            "EmptyFunnel leaves the funnel list empty, so the live run adopts the nearby return: tabu={:?} {:?}",
+            emptied.tabu,
+            emptied
+                .accepted_transitions
+                .iter()
+                .map(|step| (step.adopted, step.to_energy))
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// Under distance keying, a skipped basin scan still refuses a neighbour
+    /// inside the merge ball.
+    ///
+    /// A `basin_stride` of 4 leaves `s_new` empty on that uphill hop.
+    /// The shelf misses the neighbour, so only the funnel list can refuse it.
+    /// Union, Longer and Step refuse it under that keying.
+    /// EmptyFunnel adopts it.
+    #[test]
+    fn a_skipped_basin_scan_still_refuses_a_nearby_return() {
+        use crate::bias::{Fingerprint, SortedPairs};
+        let n = 4;
+        let occupied = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        let mut nearby = occupied.clone();
+        nearby[0] += 0.05;
+        let keys = SortedPairs { n_points: n };
+        let occupied_key = keys.describe(occupied.view());
+        let nearby_key = keys.describe(nearby.view());
+        let gap = fingerprint_distance(occupied_key.view(), nearby_key.view());
+        let mut cfg = nearby_return_config(n, gap);
+        cfg.max_hops = Some(4);
+        cfg.temperature = 1.0e6;
+        assert!(
+            gap > 2.0 * cfg.escape_epsilon,
+            "the neighbour sat inside the shelf step: {gap}"
+        );
+        assert!(!same_shelf(
+            occupied_key.view(),
+            0.0,
+            nearby_key.view(),
+            1.0,
+            cfg.escape_epsilon,
+        ));
+        assert!(tabu_covers(
+            std::slice::from_ref(&occupied_key),
+            nearby_key.view(),
+            cfg.merge_radius,
+        ));
+        let mut run = |count: StallCount, stride: usize| {
+            cfg.stall_count = count;
+            cfg.basin_stride = stride;
+            nearby_return_run(&cfg, &occupied, &nearby, 1.0)
+        };
+        let adopted_uphill = |outcome: &Outcome| {
+            outcome
+                .accepted_transitions
+                .iter()
+                .any(|step| step.adopted && step.to_energy > 0.5)
+        };
+        let scanned = run(StallCount::Union, 1);
+        assert!(
+            !adopted_uphill(&scanned),
+            "Union adopted the uphill neighbour on a scanned hop: tabu={:?} {:?}",
+            scanned.tabu,
+            scanned
+                .accepted_transitions
+                .iter()
+                .map(|step| (step.adopted, step.to_energy))
+                .collect::<Vec<_>>()
+        );
+        for count in [StallCount::Union, StallCount::Longer, StallCount::Step] {
+            let skipped = run(count, 4);
+            assert!(
+                !adopted_uphill(&skipped),
+                "{count:?} adopted the uphill neighbour on a skipped scan: tabu={:?} {:?}",
+                skipped.tabu,
+                skipped
+                    .accepted_transitions
+                    .iter()
+                    .map(|step| (step.adopted, step.to_energy))
+                    .collect::<Vec<_>>()
+            );
+        }
+        let emptied = run(StallCount::EmptyFunnel, 4);
+        assert!(
+            adopted_uphill(&emptied),
+            "EmptyFunnel should adopt the neighbour the shelf misses: tabu={:?} {:?}",
+            emptied.tabu,
+            emptied
+                .accepted_transitions
+                .iter()
+                .map(|step| (step.adopted, step.to_energy))
+                .collect::<Vec<_>>()
         );
     }
 

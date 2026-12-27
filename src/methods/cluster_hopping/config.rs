@@ -510,6 +510,95 @@ impl PairRange {
     }
 }
 
+/// How [`Outcome`] counts stall quarantines.
+///
+/// Distance keying records the occupied geometry on the shelf.
+/// Union, Longer and Step also file a stuck stall on the funnel list.
+/// Adding those two lengths would count one stall twice.
+/// [`StallCount::EmptyFunnel`] is the default.
+/// Under distance keying, it counts the shelf and leaves the funnel list
+/// empty.
+/// Any other keying adds the two lengths under every choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StallCount {
+    /// Shelf entries, plus a funnel fingerprint the shelf misses.
+    ///
+    /// Under distance keying, a shelf geometry holds a funnel within the run's
+    /// merge radius when that radius is finite and at least zero.
+    /// Positive infinity holds every funnel when a shelf or parked row exists.
+    /// Any other radius holds only an identical finite fingerprint.
+    /// Both lists still refuse a later return.
+    Union,
+    /// The longer of the funnel list and the shelf list.
+    ///
+    /// Both refusal lists stay. A fingerprint that sits on only the
+    /// shorter list is not added on top of the longer one. Any keying
+    /// other than distances adds the two lengths, as Union does.
+    Longer,
+    /// The shelf alone.
+    ///
+    /// Distance keying leaves the funnel list empty, so that list does
+    /// not refuse a return inside the merge radius. The shelf still
+    /// refuses its own geometry and energy. Other keyings keep the funnel
+    /// list, because they have no shelf record of the stall.
+    #[default]
+    EmptyFunnel,
+    /// Shelf entries, plus a funnel the escape step misses.
+    ///
+    /// Under distance keying, a shelf geometry holds a funnel when each
+    /// component differs by at most twice the escape step.
+    /// [`StallCount::Union`] holds a funnel inside the merge radius.
+    /// Step still counts that funnel when the escape-step comparison misses it.
+    /// An escape step that is not a valid shelf length holds only an identical
+    /// finite fingerprint.
+    /// Both refusal lists stay.
+    Step,
+}
+
+/// What a climb with no gradient does in a stall draw among several arms.
+///
+/// A call plateau uses this choice only under [`PlateauClimb::Follow`].
+/// A lone climb with no gradient still clears the stall clock under every
+/// choice. A directed multi-species seat move still clears it. A climb
+/// that has a gradient is unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GradientFreeClimb {
+    /// Leave the clock for another ready arm.
+    ///
+    /// When no other arm can answer, the climb enters and clears the clock.
+    #[default]
+    Fallthrough,
+    /// Enter the climb when it is drawn and clear the stall clock.
+    Enter,
+    /// Do not enter the climb from a draw among several arms.
+    Yield,
+}
+
+/// Whether a call-plateau leave follows [`GradientFreeClimb`].
+///
+/// A lone climb still clears the stall clock under every choice.
+/// A directed multi-species seat move still clears it.
+/// A climb that has a gradient is unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlateauClimb {
+    /// Keep the directed leave.
+    ///
+    /// The climb stays eligible under every [`GradientFreeClimb`] choice.
+    /// With a cap turn armed, the leave draws between the climb and
+    /// that cap.
+    #[default]
+    Directed,
+    /// Follow [`Config::gradient_free_climb`].
+    ///
+    /// Yield and Fallthrough hand a gradient-free climb that cannot move
+    /// a seat to another armed stall arm, such as the cap.
+    /// Fallthrough enters the climb when every other arm declines.
+    Follow,
+}
+
 /// Driver settings.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Config {
@@ -1126,6 +1215,46 @@ pub struct Config {
     /// Quarantined structures held at once, oldest dropped first.
     /// Zero holds none.
     pub tabu_capacity: usize,
+    /// How a distance-keyed stall is counted in
+    /// [`Outcome::tabu`](super::Outcome::tabu).
+    ///
+    /// [`StallCount::EmptyFunnel`] is the default.
+    /// Under that default, distance keying leaves the funnel list empty and
+    /// counts the shelf.
+    /// [`StallCount::Union`] counts the shelf plus any funnel the merge radius
+    /// misses.
+    /// [`StallCount::Longer`] counts the longer of the two lists.
+    /// [`StallCount::Step`] counts the shelf plus any funnel the escape step
+    /// misses.
+    /// Union, Longer and Step keep both refusal lists.
+    /// Under distance keying, their funnel refusal also holds on a skipped
+    /// basin scan.
+    /// Any keying other than distances adds the two lengths.
+    /// [`StallCount`] describes each choice, including an unusable radius or
+    /// step.
+    ///
+    /// Absent from the resolved JSON at the default, so a preset digest from
+    /// before this field is unchanged.
+    #[serde(skip_serializing_if = "stall_count_is_empty_funnel")]
+    pub stall_count: StallCount,
+    /// What a climb with no gradient does in a stall draw beside another arm.
+    ///
+    /// A call plateau uses this choice only under [`PlateauClimb::Follow`].
+    /// [`GradientFreeClimb::Fallthrough`] is the default. A lone climb
+    /// still clears the stall clock. Absent from the resolved JSON at the
+    /// default, so a preset digest from before this field is unchanged.
+    #[serde(skip_serializing_if = "gradient_free_climb_is_fallthrough")]
+    pub gradient_free_climb: GradientFreeClimb,
+    /// Whether a call-plateau leave follows [`Config::gradient_free_climb`].
+    ///
+    /// [`PlateauClimb::Directed`] is the default and keeps the directed
+    /// leave.
+    /// Beside an armed cap, Directed keeps the climb in the leave draw.
+    /// [`PlateauClimb::Follow`] uses the climb choice on that leave.
+    /// Absent from the resolved JSON at the default, so a preset digest
+    /// from before this field is unchanged.
+    #[serde(skip_serializing_if = "plateau_climb_is_directed")]
+    pub plateau_climb: PlateauClimb,
     /// Restart the walker from a fresh configuration on a stall, keeping the
     /// bias.
     ///
@@ -1254,7 +1383,9 @@ pub struct Config {
     ///
     /// On a stall the learned stall allocator can draw it beside the trail,
     /// the climb and the restart, and on a call-plateau leave a second
-    /// allocator draws it against the climb. The incumbent's cap is turned,
+    /// allocator draws it against the climb.
+    /// [`PlateauClimb::Follow`] can move that leave to the stall allocator.
+    /// The incumbent's cap is turned,
     /// quenched and taken whatever its energy. The axis, its order and the cap
     /// come from the structure, see [`crate::cap_twist`]. Off in the paper
     /// preset, so a default chain draws the same calls. Unlabeled atomic
@@ -1779,6 +1910,18 @@ fn is_one(value: &usize) -> bool {
 
 fn arm_selection_is_posterior(value: &ArmSelection) -> bool {
     *value == ArmSelection::Posterior
+}
+
+fn stall_count_is_empty_funnel(value: &StallCount) -> bool {
+    *value == StallCount::EmptyFunnel
+}
+
+fn gradient_free_climb_is_fallthrough(value: &GradientFreeClimb) -> bool {
+    *value == GradientFreeClimb::Fallthrough
+}
+
+fn plateau_climb_is_directed(value: &PlateauClimb) -> bool {
+    *value == PlateauClimb::Directed
 }
 
 /// How a hop picks its move arm.
@@ -2512,6 +2655,9 @@ impl Config {
             symmetrise_patience: 2_000,
             tabu_on_stall: false,
             tabu_capacity: 8,
+            stall_count: StallCount::EmptyFunnel,
+            gradient_free_climb: GradientFreeClimb::Fallthrough,
+            plateau_climb: PlateauClimb::Directed,
             angular_moves: false,
             angular_target: 0.5,
             restart_on_stall: false,

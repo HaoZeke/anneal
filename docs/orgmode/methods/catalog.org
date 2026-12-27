@@ -331,17 +331,56 @@ stopped improving, each answering a different way of being stuck.
 - Trail-on-stall (=trail_on_stall=, config.rs:205): re-enters the
   basin's *entry point* (the accepted trial partway down from the
   ridge) with an outward push, cheaper than re-climbing.
-- Tabu quarantine (=tabu_on_stall=): a stalled chain is named, and a later accept of that name is refused, replacing a soft well-tempered penalty that measurably failed to outrun the entropic lockout.
+- Tabu quarantine (=tabu_on_stall=): a stalled chain is named, and a
+  later accept of that name is refused, replacing a soft well-tempered
+  penalty that measurably failed to outrun the entropic lockout.
   Distance keying names the occupied geometry on a bounded shelf.
-  The funnel list stays empty, so one stall is one quarantine.
   The shelf match is the escape step together with the energy.
+  =stall_count= (=StallCount=) chooses how =Outcome::tabu= counts
+  distance-keyed stalls.
+  =empty_funnel= is the default.
+  Under that default, distance keying leaves the funnel list empty and
+  counts the shelf.
+  That empty list does not refuse a return inside the merge radius.
+  =union= counts the shelf plus any funnel the shelf misses, and both
+  refusal lists stay.
+  A positive infinity radius is an unbounded ball.
+  When a shelf row exists, that ball holds every funnel.
+  A radius that is not a ball holds only an identical fingerprint.
+  =longer= counts the longer of the two lists under distance keying and
+  also keeps both lists.
+  Any other keying adds the two lengths.
+  =step= counts a distinct funnel inside the merge radius when the
+  escape step misses it, and both lists stay.
+  Union treats that funnel as held.
+  An escape step that is not a shelf length holds only an identical
+  fingerprint.
+  Under distance keying with =union=, =longer= or =step=, the funnel
+  list also refuses a return on a skipped basin scan.
   Other keyings name the funnel fingerprint.
   They refuse a later accept inside its merge radius.
   A stall arm that lands back on that shelf is a non-leave.
   That landing earns no leave depth.
-  The climb arm clears the stall clock when it starts.
-  It clears that clock with a gradient and with none.
-  A shelf return leaves that cleared clock as it is.
+  =gradient_free_climb= chooses what a climb with no gradient does
+  in a stall draw beside another arm.
+  =fallthrough= is the default.
+  Under Fallthrough, the climb leaves the clock for another ready arm.
+  Fallthrough enters the climb when no other arm can answer.
+  =enter= clears the stall clock when that climb is drawn.
+  =yield= does not enter the climb from a draw among several arms.
+  A lone climb clears the clock under every choice.
+  A directed multi-species seat move clears it under every choice.
+  A climb with a gradient is unchanged.
+  =plateau_climb= chooses whether a call-plateau leave follows
+  =gradient_free_climb=.
+  =directed= is the default and keeps that leave on the climb.
+  Beside an armed cap turn, Directed keeps that climb in the leave draw
+  under every =gradient_free_climb= choice.
+  =follow= uses the climb choice on the call plateau.
+  Under Follow, Yield and Fallthrough hand a gradient-free climb that
+  cannot move a seat to another armed stall arm, such as the cap.
+  Fallthrough enters the climb when every other arm declines.
+  A shelf return leaves a cleared clock as it is.
   The other arms keep the stall clock they had.
   =tabu_capacity= of zero holds none.
 - Restart-on-stall (=Config::restart_on_stall= in config.rs): restarts the walker from a fresh random configuration but *keeps the bias*, so the landscape memory (not the walker) survives.
@@ -369,7 +408,8 @@ stopped improving, each answering a different way of being stuck.
   best rotational self-map. About a five-fold axis this is the
   icosahedral-to-decahedral twist; about a three-fold axis the
   fcc-to-hcp stacking change. A learned allocator draws it against
-  the climb on each call-plateau leave and as one more stall arm.
+  the climb on a call-plateau leave and as one more stall arm.
+  =PlateauClimb::Follow= can move that leave to the stall allocator.
   Off by default; unlabelled atomic chains only.
 - Funnel tracking (=track_funnels=, config.rs:244; src/funnel_spectral.rs):
   builds a transition graph on accepted hops keyed by basin identity;
