@@ -890,7 +890,7 @@ impl BqConfig {
 /// permutation, `GprScalarSurrogate` models scalar basin energies `E(phi)` over
 /// arbitrary `d`-dimensional invariant descriptors `phi(x)` in `O(M^3)` time
 /// independent of system size `N`. Distinct handles are thread-safe under
-/// `gpr_optim` ABI 1.17 without requiring the global [`LIVE`] singleton lock.
+/// `gpr_optim` ABI 1.17 without requiring the global `LIVE` singleton lock.
 pub struct GprScalarSurrogate {
     handle: *mut c_void,
     dim: usize,
