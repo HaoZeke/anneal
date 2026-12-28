@@ -265,6 +265,15 @@ impl LandfoldConfig {
         if self.landmarks == 0 {
             return Err(LandfoldError::Config("landmarks must be positive".into()));
         }
+        for (name, sigma) in [("sigma", self.sigma), ("sigma_low", self.sigma_low)] {
+            if let Some(sigma) = sigma
+                && !(sigma.is_finite() && sigma > 0.0)
+            {
+                return Err(LandfoldError::Config(format!(
+                    "{name} must be finite and positive (got {sigma})"
+                )));
+            }
+        }
         if !(self.sigma_scale.is_finite() && self.sigma_scale > 0.0) {
             return Err(LandfoldError::Config("sigma_scale must be positive".into()));
         }

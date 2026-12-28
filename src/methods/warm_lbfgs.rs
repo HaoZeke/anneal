@@ -64,6 +64,8 @@
 //! atoms. The strong Wolfe search takes the length of a step from the
 //! surface, so every relaxation of this crate starts from `wolfe_lbfgs`.
 
+use crate::error::InputError;
+use crate::input;
 use crate::methods::cluster_hopping::covalent_radius;
 use ndarray::{Array1, ArrayView1};
 use rgmin::{Control, GradNorm, Lbfgs, LineSearch, Method, PathSettings, SolverIdentity, StopNorm};
@@ -267,6 +269,26 @@ impl WarmLbfgs {
         F: FnMut(ArrayView1<f64>) -> Option<(f64, Array1<f64>)>,
     {
         self.minimize_watched(x0, max_iter, fg, |_, _| true)
+    }
+
+    /// Checked form of [`Self::minimize`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless [`Self::gtol`] is finite and positive
+    /// and `x0` is finite.
+    pub fn try_minimize<F>(
+        &mut self,
+        x0: ArrayView1<f64>,
+        max_iter: usize,
+        fg: F,
+    ) -> Result<(f64, Array1<f64>, usize), InputError>
+    where
+        F: FnMut(ArrayView1<f64>) -> Option<(f64, Array1<f64>)>,
+    {
+        input::positive("gtol", self.gtol)?;
+        input::finite_values("x0", x0)?;
+        Ok(self.minimize(x0, max_iter, fg))
     }
 
     /// Relaxes `x0`, consulting `recognise` at each accepted iterate.

@@ -138,6 +138,8 @@ fn fold_dict<'py>(py: Python<'py>, fold: Landfold) -> PyResult<Bound<'py, PyDict
 /// Returns a dict with `xy` `(n, 2)`, `landmarks` (row indices), `sigma`,
 /// `sigma_low`, `high`, `low`, `stress`, `spectrum` (lambda1, lambda2 of the
 /// landmark MDS start) and `map`, a `LandfoldMap` for held-out rows.
+///
+/// Raises `InvalidArgumentError` for an argument that it cannot use.
 #[pyfunction(name = "landfold")]
 #[pyo3(signature = (
     rows, *, landmarks = lf::DEFAULT_LANDMARKS, seed = 0, sigma = None,
@@ -192,6 +194,9 @@ fn fold_rows<'py>(
 /// `paths` are `.min` dumps or multi-frame `.xyz` files, concatenated in
 /// order. The dict of `landfold` gains `energy`, `rows` (the descriptors),
 /// `family` and `community` (-1 where a minimum has no community).
+///
+/// Raises `OSError` for a file that it cannot read and `InvalidArgumentError`
+/// for an argument that it cannot use.
 #[pyfunction]
 #[pyo3(signature = (
     paths, *, landmarks = lf::DEFAULT_LANDMARKS, seed = 0, sigma = None,

@@ -7,10 +7,13 @@
 //! a bad argument, a bad box, a configuration the library rejects, or a
 //! search that found no finite start.
 
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyMemoryError, PyValueError};
 use pyo3::prelude::*;
 
-use crate::methods::cluster_hopping::{RemovedConfigKeyError as RemovedKey, SearchError};
+use crate::InputError;
+use crate::methods::cluster_hopping::{
+    InvalidConfig, RemovedConfigKeyError as RemovedKey, SearchError,
+};
 
 pyo3::create_exception!(
     anneal,
@@ -66,6 +69,22 @@ pub(crate) fn bounds_error(msg: impl Into<String>) -> PyErr {
 #[cfg(not(feature = "graphkey"))]
 pub(crate) fn feature_unavailable(msg: impl Into<String>) -> PyErr {
     FeatureUnavailableError::new_err(msg.into())
+}
+
+impl From<InputError> for PyErr {
+    fn from(err: InputError) -> Self {
+        match err {
+            InputError::Bounds(message) => bounds_error(message),
+            InputError::Argument(message) => invalid_argument(message),
+            InputError::Memory(message) => PyMemoryError::new_err(message),
+        }
+    }
+}
+
+impl From<InvalidConfig> for PyErr {
+    fn from(InvalidConfig(message): InvalidConfig) -> Self {
+        invalid_argument(message)
+    }
 }
 
 /// Map a rejected configuration payload to its exception, with `key` set.

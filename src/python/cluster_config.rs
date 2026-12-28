@@ -9,7 +9,7 @@ use crate::hmc::hop::HopConfig;
 use crate::hmc::metric::MetricKind;
 use crate::methods::cluster_hopping::{
     ArmSelection, Config, ContinuousSymmetry, Keying, LadderMode, MoveLibrary, OrbitCore,
-    PairRange, REMOVED_PRIOR_KEYS, SoapProposalMode, covalent_radius,
+    PairRange, REMOVED_PRIOR_KEYS, SoapProposalMode,
 };
 use crate::methods::lattice_search::LatticeSearchConfig;
 use crate::methods::minima_hopping::SharedVisitPolicy;
@@ -18,25 +18,6 @@ use crate::methods::two_phase::{Cutoff, TwoPhase};
 use crate::potentials::PairKind;
 use crate::rigid_body::RigidBodyGeometry;
 use crate::symmetrise::ShellCore;
-
-fn check_n_at_least_two(n: usize) -> PyResult<()> {
-    if n < 2 {
-        return Err(crate::python::errors::invalid_argument(
-            "n must be at least 2",
-        ));
-    }
-    let len = crate::memory::state_len(n, 6).map_err(|_| {
-        crate::python::errors::invalid_argument(format!(
-            "n = {n} is too large: 6*n does not fit in a machine word"
-        ))
-    })?;
-    crate::memory::reserve_vectors(len, 2).map_err(|err| {
-        pyo3::exceptions::PyMemoryError::new_err(format!(
-            "n = {n} needs two vectors of {len} numbers: {err}"
-        ))
-    })?;
-    Ok(())
-}
 
 fn check_pos_finite(name: &str, v: f64) -> PyResult<()> {
     if !v.is_finite() || v <= 0.0 {
@@ -88,36 +69,6 @@ fn check_usize_ge_one(name: &str, v: usize) -> PyResult<()> {
         return Err(crate::python::errors::invalid_argument(format!(
             "{name} must be at least 1"
         )));
-    }
-    Ok(())
-}
-
-fn parse_molecular_inputs(
-    species: &[u32],
-    groups: &[Vec<usize>],
-    energy_scale: f64,
-) -> PyResult<()> {
-    if species.is_empty() {
-        return Err(crate::python::errors::invalid_argument(
-            "species must not be empty",
-        ));
-    }
-    check_pos_finite("energy_scale", energy_scale)?;
-    let max_r = species
-        .iter()
-        .copied()
-        .map(covalent_radius)
-        .fold(0.0_f64, f64::max);
-    if max_r <= 0.0 {
-        return Err(crate::python::errors::invalid_argument(
-            "species must have known covalent radii",
-        ));
-    }
-    let n = species.len();
-    if groups.iter().flatten().any(|&atom| atom >= n) {
-        return Err(crate::python::errors::invalid_argument(
-            "a group names an atom past len(species)",
-        ));
     }
     Ok(())
 }
@@ -641,7 +592,7 @@ fn parse_reoccupy(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<Lattic
             Some(v) => v.extract()?,
             None => default_n,
         };
-        check_n_at_least_two(n_points)?;
+        Config::check_points(n_points)?;
         if n_points != default_n {
             return Err(crate::python::errors::invalid_argument(format!(
                 "reoccupy n_points {n_points} must match parent Config n_points {default_n}"
@@ -744,7 +695,7 @@ fn parse_hmc(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<HopConfig> 
             Some(v) => v.extract()?,
             None => default_n,
         };
-        check_n_at_least_two(n_points)?;
+        Config::check_points(n_points)?;
         if n_points != default_n {
             return Err(crate::python::errors::invalid_argument(format!(
                 "hmc n_points {n_points} must match parent Config n_points {default_n}"
@@ -814,49 +765,70 @@ fn parse_hmc(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<HopConfig> 
 #[derive(Clone)]
 pub struct PyClusterConfig {
     pub(crate) inner: Config,
-    pub(crate) recommended: bool,
+    /// The call that built this configuration, for `repr`.
+    origin: String,
+}
+
+impl PyClusterConfig {
+    fn new(inner: Config, origin: String) -> Self {
+        Self { inner, origin }
+    }
+
+    fn chained(&self, inner: Config, step: &str) -> Self {
+        Self::new(inner, format!("{}.{step}", self.origin))
+    }
 }
 
 #[pymethods]
 impl PyClusterConfig {
     /// Measured configuration for `n` points.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     fn recommended(n: usize) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
-        Ok(Self {
-            inner: Config::recommended(n),
-            recommended: true,
-        })
+        Ok(Self::new(
+            Config::try_for_points(n, Config::recommended)?,
+            format!("recommended({n})"),
+        ))
     }
 
     /// `recommended` with the population search and the held stream turned on.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     fn recommended_adaptive(n: usize) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
-        Ok(Self {
-            inner: Config::recommended_adaptive(n),
-            recommended: true,
-        })
+        Ok(Self::new(
+            Config::try_for_points(n, Config::recommended_adaptive)?,
+            format!("recommended_adaptive({n})"),
+        ))
     }
 
     /// Measured configuration expressed at `length_scale` and `energy_scale`.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     #[pyo3(signature = (n, length_scale=1.0, energy_scale=1.0))]
     fn recommended_with_scales(n: usize, length_scale: f64, energy_scale: f64) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
         check_pos_finite("length_scale", length_scale)?;
         check_pos_finite("energy_scale", energy_scale)?;
-        Ok(Self {
-            inner: Config::recommended_with_scales(n, length_scale, energy_scale),
-            recommended: true,
-        })
+        Ok(Self::new(
+            Config::try_for_points(n, |n| {
+                Config::recommended_with_scales(n, length_scale, energy_scale)
+            })?,
+            format!("recommended_with_scales({n}, {length_scale:?}, {energy_scale:?})"),
+        ))
     }
 
     /// Measured configuration in the natural units of a unit-depth pair potential.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     #[pyo3(signature = (n, kind="lj", rho=None))]
     fn recommended_for_pair(n: usize, kind: &str, rho: Option<f64>) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
         let pair_kind = match (kind, rho) {
             ("lj" | "lennard_jones" | "lennard-jones", None) => PairKind::LennardJones,
             ("lj" | "lennard_jones" | "lennard-jones", Some(_)) => {
@@ -879,120 +851,146 @@ impl PyClusterConfig {
                 )));
             }
         };
-        Ok(Self {
-            inner: Config::recommended_for_pair(n, pair_kind),
-            recommended: true,
-        })
+        let range = rho.map(|rho| format!(", rho={rho:?}")).unwrap_or_default();
+        Ok(Self::new(
+            Config::try_for_points(n, |n| Config::recommended_for_pair(n, pair_kind))?,
+            format!("recommended_for_pair({n}, {kind:?}{range})"),
+        ))
     }
 
     /// Communicating paper arm: orbit kernel plus recognition, not recommended.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     fn communicating(n: usize) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
-        Ok(Self {
-            inner: Config::communicating(n),
-            recommended: false,
-        })
+        Ok(Self::new(
+            Config::try_for_points(n, Config::communicating)?,
+            format!("communicating({n})"),
+        ))
     }
 
     /// Recommended flags with the cost-asymmetric screen and budget-window
     /// temperature.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     fn derived(n: usize) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
-        Ok(Self {
-            inner: Config::derived(n),
-            recommended: true,
-        })
+        Ok(Self::new(
+            Config::try_for_points(n, Config::derived)?,
+            format!("derived({n})"),
+        ))
     }
 
     /// Plain Wales-Doye protocol for `n` points (comparison baseline).
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     fn for_cluster(n: usize) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
-        Ok(Self {
-            inner: Config::for_cluster(n),
-            recommended: false,
-        })
+        Ok(Self::new(
+            Config::try_for_points(n, Config::for_cluster)?,
+            format!("for_cluster({n})"),
+        ))
     }
 
     /// `Config.for_cluster` expressed at `length_scale` and `energy_scale`.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     #[pyo3(signature = (n, length_scale=1.0, energy_scale=1.0))]
     fn for_cluster_with_scales(n: usize, length_scale: f64, energy_scale: f64) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
         check_pos_finite("length_scale", length_scale)?;
         check_pos_finite("energy_scale", energy_scale)?;
-        Ok(Self {
-            inner: Config::for_cluster_with_scales(n, length_scale, energy_scale),
-            recommended: false,
-        })
+        Ok(Self::new(
+            Config::try_for_points(n, |n| {
+                Config::for_cluster_with_scales(n, length_scale, energy_scale)
+            })?,
+            format!("for_cluster_with_scales({n}, {length_scale:?}, {energy_scale:?})"),
+        ))
     }
 
     /// `Config.for_cluster` with dual-core orbit completion and stall restart.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     fn for_cluster_dual_core(n: usize) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
-        Ok(Self {
-            inner: Config::for_cluster_dual_core(n),
-            recommended: false,
-        })
+        Ok(Self::new(
+            Config::try_for_points(n, Config::for_cluster_dual_core)?,
+            format!("for_cluster_dual_core({n})"),
+        ))
     }
 
     /// Lennard-Jones preset expressed against `length_scale` and `energy_scale`.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     #[pyo3(signature = (n, length_scale=1.0, energy_scale=1.0))]
     fn with_scales(n: usize, length_scale: f64, energy_scale: f64) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
         check_pos_finite("length_scale", length_scale)?;
         check_pos_finite("energy_scale", energy_scale)?;
-        Ok(Self {
-            inner: Config::with_scales(n, length_scale, energy_scale),
-            recommended: false,
-        })
+        Ok(Self::new(
+            Config::try_for_points(n, |n| Config::with_scales(n, length_scale, energy_scale))?,
+            format!("with_scales({n}, {length_scale:?}, {energy_scale:?})"),
+        ))
     }
 
     /// Unmeasured SOAP-packing superbasin stack for `n` points.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     fn packing_superbasin(n: usize) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
-        Ok(Self {
-            inner: Config::packing_superbasin(n),
-            recommended: false,
-        })
+        Ok(Self::new(
+            Config::try_for_points(n, Config::packing_superbasin)?,
+            format!("packing_superbasin({n})"),
+        ))
     }
 
     /// Basin-hopping settings for `n` rigid TIP4P waters.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     fn for_tip4p(n: usize) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
-        Ok(Self {
-            inner: Config::for_tip4p(n),
-            recommended: false,
-        })
+        Ok(Self::new(
+            Config::try_for_points(n, Config::for_tip4p)?,
+            format!("for_tip4p({n})"),
+        ))
     }
 
     /// The communicating arm on `n` rigid TIP4P waters.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     fn communicating_tip4p(n: usize) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
-        Ok(Self {
-            inner: Config::communicating_tip4p(n),
-            recommended: false,
-        })
+        Ok(Self::new(
+            Config::try_for_points(n, Config::communicating_tip4p)?,
+            format!("communicating_tip4p({n})"),
+        ))
     }
 
     /// The recommended arm on `n` rigid TIP4P waters.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use and
+    /// `MemoryError` for an `n` that is too large to hold.
     #[staticmethod]
     fn recommended_tip4p(n: usize) -> PyResult<Self> {
-        check_n_at_least_two(n)?;
-        Ok(Self {
-            inner: Config::recommended_tip4p(n),
-            recommended: true,
-        })
+        Ok(Self::new(
+            Config::try_for_points(n, Config::recommended_tip4p)?,
+            format!("recommended_tip4p({n})"),
+        ))
     }
 
     /// Species-aware molecular preset with rigid groups.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use, such
+    /// as a group that is not in increasing order.
     #[staticmethod]
     #[pyo3(signature = (species, groups, energy_scale=1.0))]
     fn for_molecular(
@@ -1000,14 +998,21 @@ impl PyClusterConfig {
         groups: Vec<Vec<usize>>,
         energy_scale: f64,
     ) -> PyResult<Self> {
-        parse_molecular_inputs(&species, &groups, energy_scale)?;
-        Ok(Self {
-            inner: Config::for_molecular(species, groups, energy_scale),
-            recommended: false,
-        })
+        let origin = format!(
+            "for_molecular({} atoms, {} groups, energy_scale={energy_scale:?})",
+            species.len(),
+            groups.len()
+        );
+        Ok(Self::new(
+            Config::try_for_molecular(species, groups, energy_scale)?,
+            origin,
+        ))
     }
 
     /// Measured allocation and stall controls over a molecular move library.
+    ///
+    /// Raises `InvalidArgumentError` for an argument that it cannot use, such
+    /// as a group that is not in increasing order.
     #[staticmethod]
     #[pyo3(signature = (species, groups, energy_scale=1.0))]
     fn recommended_molecular(
@@ -1015,11 +1020,15 @@ impl PyClusterConfig {
         groups: Vec<Vec<usize>>,
         energy_scale: f64,
     ) -> PyResult<Self> {
-        parse_molecular_inputs(&species, &groups, energy_scale)?;
-        Ok(Self {
-            inner: Config::recommended_molecular(species, groups, energy_scale),
-            recommended: true,
-        })
+        let origin = format!(
+            "recommended_molecular({} atoms, {} groups, energy_scale={energy_scale:?})",
+            species.len(),
+            groups.len()
+        );
+        Ok(Self::new(
+            Config::try_recommended_molecular(species, groups, energy_scale)?,
+            origin,
+        ))
     }
 
     /// Return a copy with species labels and optional per-atom diameters.
@@ -1046,18 +1055,18 @@ impl PyClusterConfig {
                 ));
             }
         }
-        Ok(Self {
-            inner: self.inner.clone().with_species(species, sigmas),
-            recommended: self.recommended,
-        })
+        Ok(self.chained(
+            self.inner.clone().with_species(species, sigmas),
+            "with_species(..)",
+        ))
     }
 
     /// Return a copy with dual-core orbit completion and stall restart.
     fn with_dual_orbit_core(&self) -> Self {
-        Self {
-            inner: self.inner.clone().with_dual_orbit_core(),
-            recommended: self.recommended,
-        }
+        self.chained(
+            self.inner.clone().with_dual_orbit_core(),
+            "with_dual_orbit_core()",
+        )
     }
 
     /// Return a copy configured on a rigid centre-and-rotation chart with optional intrabody bonds.
@@ -1068,7 +1077,7 @@ impl PyClusterConfig {
         species: Vec<u32>,
         bonds: Option<Vec<Vec<usize>>>,
     ) -> PyResult<Self> {
-        check_n_at_least_two(self.inner.n_points)?;
+        Config::check_points(self.inner.n_points)?;
         let parsed_sites = parse_sites_vec(sites)?;
         let declared = match bonds {
             None => Vec::new(),
@@ -1086,10 +1095,10 @@ impl PyClusterConfig {
         };
         let geometry = RigidBodyGeometry::new_bonded(parsed_sites, species, declared)
             .map_err(crate::python::errors::invalid_argument)?;
-        Ok(Self {
-            inner: self.inner.clone().with_rigid_bodies(geometry),
-            recommended: self.recommended,
-        })
+        Ok(self.chained(
+            self.inner.clone().with_rigid_bodies(geometry),
+            "with_rigid_bodies(..)",
+        ))
     }
 
     /// Merge covalently bonded molecular groups on `start`, or `None` if unchanged.
@@ -1098,10 +1107,7 @@ impl PyClusterConfig {
         Ok(self
             .inner
             .with_flexible_molecules(ndarray::ArrayView1::from(sl))
-            .map(|cfg| Self {
-                inner: cfg,
-                recommended: self.recommended,
-            }))
+            .map(|cfg| self.chained(cfg, "with_flexible_molecules(..)")))
     }
 
     /// Return an independent shallow clone of this configuration.
@@ -1144,10 +1150,7 @@ impl PyClusterConfig {
     /// Names of the settings that `to_dict` reports, in resolved order.
     #[staticmethod]
     fn field_names(py: Python<'_>) -> PyResult<Vec<String>> {
-        let sample = Self {
-            inner: Config::recommended(2),
-            recommended: true,
-        };
+        let sample = Self::recommended(2)?;
         let dict = sample.to_dict(py)?;
         dict.bind(py)
             .keys()
@@ -1185,12 +1188,18 @@ impl PyClusterConfig {
     }
 
     /// Reject JSON configurations that set removed structure-prior keys.
+    ///
+    /// Raises `RemovedConfigKeyError` for such a key and `ConfigError` for
+    /// text that it cannot read.
     #[staticmethod]
     fn validate_json(text: &str) -> PyResult<()> {
         Config::validate_json_keys(text).map_err(|err| crate::python::errors::config_error(&err))
     }
 
     /// Reject TOML configurations that set removed structure-prior keys.
+    ///
+    /// Raises `RemovedConfigKeyError` for such a key and `ConfigError` for
+    /// text that it cannot read.
     #[staticmethod]
     fn validate_toml(text: &str) -> PyResult<()> {
         Config::validate_toml_keys(text).map_err(|err| crate::python::errors::config_error(&err))
@@ -3329,21 +3338,9 @@ impl PyClusterConfig {
         Ok(())
     }
 
+    /// The call that built the configuration. Settings changed since then do
+    /// not show; `resolved_json` lists them all.
     fn __repr__(&self) -> String {
-        if self.inner.bayes_screen && self.inner.budget_window {
-            format!("Config.derived({})", self.inner.n_points)
-        } else if !self.inner.surfaces.is_empty()
-            && self.inner.orbit_complete_on_new
-            && matches!(
-                self.inner.shared_visit_policy,
-                SharedVisitPolicy::Recognition
-            )
-        {
-            format!("Config.communicating({})", self.inner.n_points)
-        } else if self.recommended {
-            format!("Config.recommended({})", self.inner.n_points)
-        } else {
-            format!("Config.for_cluster({})", self.inner.n_points)
-        }
+        format!("Config.{}", self.origin)
     }
 }

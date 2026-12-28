@@ -19,6 +19,9 @@ use rand::rngs::StdRng;
 
 use eindir_core::Gradient;
 
+use crate::error::InputError;
+use crate::input;
+
 /// Characteristic frequency used when local curvature does not yield a finite estimate.
 pub const DEFAULT_GLE_OMEGA0: f64 = 0.2;
 /// Optimal-sampling drift is fitted across this upper/lower frequency ratio.
@@ -45,12 +48,11 @@ pub enum GleNoise {
 }
 
 impl GleNoise {
-    pub(crate) fn validate(self) {
-        if let Self::White { friction } = self {
-            assert!(
-                friction.is_finite() && friction > 0.0,
-                "friction must be finite and positive"
-            );
+    /// Refuse a friction that is not finite and positive.
+    pub fn check(self) -> Result<(), InputError> {
+        match self {
+            Self::Colored => Ok(()),
+            Self::White { friction } => input::positive("friction", friction),
         }
     }
 
@@ -84,7 +86,7 @@ impl LangevinStepper {
         scale: Array1<f64>,
         seed: u64,
     ) -> Self {
-        noise.validate();
+        noise.check().unwrap_or_else(|err| panic!("{err}"));
         assert!(
             omega0.is_finite() && omega0 > 0.0,
             "omega0 must be finite and positive"
@@ -638,6 +640,133 @@ where
         Array1::from_elem(dim, 1.0),
         n_probe_grads,
     )
+}
+
+/// Checked form of [`estimate_gle_omega0`].
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] for a box that is not finite or not ordered.
+pub fn try_estimate_gle_omega0<O, G>(obj: &O, grad: &G) -> Result<f64, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    input::search_box_with_fixed_axes(obj.bounds())?;
+    Ok(estimate_gle_omega0(obj, grad))
+}
+
+/// Refuse a frequency that the drift of the thermostat cannot be fitted to.
+pub(crate) fn check_omega0(omega0: f64) -> Result<(), InputError> {
+    input::positive("omega0", omega0)?;
+    input::finite(
+        "the upper band frequency of omega0",
+        GLE_BAND_RATIO * omega0,
+    )
+}
+
+fn check_run<O: Objective<f64>>(
+    obj: &O,
+    max_fevals: usize,
+    dt: f64,
+    x0: Option<&Array1<f64>>,
+) -> Result<(), InputError> {
+    let bounds = obj.bounds();
+    input::search_box_with_fixed_axes(bounds)?;
+    input::at_least("max_fevals", max_fevals, 1)?;
+    input::positive("dt", dt)?;
+    x0.map_or(Ok(()), |x0| input::start("x0", x0.view(), bounds))
+}
+
+/// Checked form of [`gle_langevin_sa`]. `x0` is clipped onto the box, and an
+/// axis with `low == high` keeps its value.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] for a box that is not finite or not ordered, and
+/// [`InputError::Argument`] for no `max_fevals`, an `omega0` or `dt` that is
+/// not finite and positive, an `omega0` whose fitted band is not finite, or
+/// an `x0` of the wrong length or not finite.
+#[allow(clippy::too_many_arguments)]
+pub fn try_gle_langevin_sa<O, G>(
+    obj: &O,
+    grad: &G,
+    seed: u64,
+    max_fevals: usize,
+    omega0: f64,
+    dt: f64,
+    n_epochs: usize,
+    x0: Option<Array1<f64>>,
+) -> Result<GleLangevinResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    check_run(obj, max_fevals, dt, x0.as_ref())?;
+    check_omega0(omega0)?;
+    Ok(gle_langevin_sa(
+        obj, grad, seed, max_fevals, omega0, dt, n_epochs, x0,
+    ))
+}
+
+/// Checked form of [`gle_langevin_preconditioned_sa`].
+///
+/// # Errors
+///
+/// As [`try_gle_langevin_adaptive_sa`].
+#[allow(clippy::too_many_arguments)]
+pub fn try_gle_langevin_preconditioned_sa<O, G>(
+    obj: &O,
+    grad: &G,
+    seed: u64,
+    max_fevals: usize,
+    dt: f64,
+    n_epochs: usize,
+    x0: Option<Array1<f64>>,
+    max_preconditioner_probes: Option<usize>,
+) -> Result<GleLangevinResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    check_run(obj, max_fevals, dt, x0.as_ref())?;
+    Ok(gle_langevin_preconditioned_sa(
+        obj,
+        grad,
+        seed,
+        max_fevals,
+        dt,
+        n_epochs,
+        x0,
+        max_preconditioner_probes,
+    ))
+}
+
+/// Checked form of [`gle_langevin_adaptive_sa`]. `x0` is clipped onto the
+/// box, and an axis with `low == high` keeps its value.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] for a box that is not finite or not ordered, and
+/// [`InputError::Argument`] for no `max_fevals`, a `dt` that is not finite
+/// and positive, or an `x0` of the wrong length or not finite.
+pub fn try_gle_langevin_adaptive_sa<O, G>(
+    obj: &O,
+    grad: &G,
+    seed: u64,
+    max_fevals: usize,
+    dt: f64,
+    n_epochs: usize,
+    x0: Option<Array1<f64>>,
+) -> Result<GleLangevinResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    check_run(obj, max_fevals, dt, x0.as_ref())?;
+    Ok(gle_langevin_adaptive_sa(
+        obj, grad, seed, max_fevals, dt, n_epochs, x0,
+    ))
 }
 
 #[cfg(test)]
