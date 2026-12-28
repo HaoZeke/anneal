@@ -67,9 +67,10 @@ builds artifacts; it does not publish unless =github.ref= is a =v*= tag.
 * What the tag starts
 
 On =vX.Y.Z= the workflow builds abi3 wheels, an sdist, and native
-library tarballs, then publishes the Python artifacts to PyPI, publishes
-=anneal-core= to crates.io if that version is absent, and opens the
-GitHub Release.
+library tarballs, then publishes the Python artifacts to PyPI. After that
+upload it publishes =anneal-core= to crates.io if that version is absent,
+because an upload to crates.io cannot be undone. It also opens the GitHub
+Release.
 
 * Why 0.8.0 and 0.9.0 were missing from PyPI
 
