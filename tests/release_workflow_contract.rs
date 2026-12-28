@@ -1063,6 +1063,9 @@ fn ci_feature_list_covers_every_feature_a_runner_can_build() {
         .expect("CI_FEATURES")
         .split(',')
         .collect();
+    // `cargo test --features "$CI_FEATURES"` runs without `--no-default-features`,
+    // so `default` (and every feature it implies, such as `catalog`) is active too.
+    enabled.insert("default");
     loop {
         let implied: BTreeSet<&str> = enabled
             .iter()
@@ -1077,10 +1080,21 @@ fn ci_feature_list_covers_every_feature_a_runner_can_build() {
         enabled.extend(implied);
     }
 
-    // `lammps` joins the list on Linux, and `gpr` needs a library that no
-    // runner can fetch. `python-host` only leaves out the entry point that
-    // `python` compiles.
-    let elsewhere = ["default", "lammps", "gpr", "python-host"];
+    // `profile` compiles Cap'n Proto schemas via `capnp`, which macOS runners
+    // do not install; the Linux `lint` job installs `capnproto` and checks it
+    // under `--all-features`.
+    let (_, lint_deps) = step(job(&workflow, "lint"), "Build all-feature dependencies");
+    assert!(
+        script(lint_deps)
+            .iter()
+            .any(|line| line.contains("capnproto")),
+        "lint job must install capnproto so --all-features covers profile"
+    );
+
+    // `lammps` joins the list on Linux, `profile` is linted under `--all-features`
+    // on Linux with `capnproto`, and `gpr` needs a library that no runner can
+    // fetch. `python-host` only leaves out the entry point that `python` compiles.
+    let elsewhere = ["default", "lammps", "gpr", "profile", "python-host"];
     let missing: Vec<&str> = features
         .keys()
         .map(String::as_str)
@@ -1729,7 +1743,15 @@ fn cbindgen_is_installed_at_one_exact_version_from_its_lockfile() {
     let mut installs = 0;
     for (file, workflow) in every_workflow() {
         for (name, job) in workflow["jobs"].as_mapping().expect("jobs") {
-            for step in steps(job) {
+            let Some(job_steps) = job.get("steps").and_then(Value::as_sequence) else {
+                assert!(
+                    job.get("uses").is_some(),
+                    "{file}, job {} has neither steps nor reusable workflow uses",
+                    name.as_str().unwrap()
+                );
+                continue;
+            };
+            for step in job_steps {
                 let at = format!(
                     "{file}, job {}, step {:?}",
                     name.as_str().unwrap(),
@@ -1959,7 +1981,7 @@ fn the_native_archive_ships_a_prefix_relative_pkg_config_file() {
 
     // What the .pc file names is what the archive holds: the library
     // cargo-c names, in lib/, and headers in include/.
-    let manifest: toml::Table = include_str!("../Cargo.toml").parse().unwrap();
+    let manifest: toml::Table = source_manifest().parse().unwrap();
     let capi = &manifest["package"]["metadata"]["capi"];
     let library = capi["library"]["name"].as_str().unwrap();
     let cells = native["strategy"]["matrix"]["include"]
@@ -2162,7 +2184,8 @@ fn native_release_cross_builds_aarch64_linux_without_secrets() {
         Some("${{ matrix.target }}")
     );
 
-    // The release attaches every tarball the job uploads.
+    // The release attaches every tarball the job uploads through the shared
+    // release action whose artifact glob matches `anneal-core-*`.
     let release_job = job(&workflow, "github-release");
     let uses = |prefix: &str| {
         steps(release_job)
@@ -2170,12 +2193,13 @@ fn native_release_cross_builds_aarch64_linux_without_secrets() {
             .find(|s| s["uses"].as_str().is_some_and(|u| u.starts_with(prefix)))
             .unwrap_or_else(|| panic!("github-release has no {prefix}"))
     };
-    let download = uses("actions/download-artifact");
-    assert_eq!(download["with"]["merge-multiple"].as_bool(), Some(true));
-    let create = uses("softprops/action-gh-release");
-    assert_eq!(
-        create["with"]["files"].as_str().unwrap(),
-        format!("{}*.tar.gz", download["with"]["path"].as_str().unwrap())
+    let shared_release = uses("stackhands/.github/.github/actions/release@");
+    let artifacts = shared_release["with"]["artifacts"]
+        .as_str()
+        .expect("github-release artifacts glob");
+    assert!(
+        artifacts.contains("anneal-core-*"),
+        "github-release artifacts glob omits anneal-core-*: {artifacts}"
     );
 }
 

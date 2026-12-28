@@ -137,12 +137,18 @@ def package_version() -> str:
     workflow and its contract test call this, including on the Python
     3.10 CI cell, where cargo test runs before tomli is installed.
     """
-    text, loaded = _read(repo_root() / "Cargo.toml")
+    root = repo_root()
+    text, loaded = _read(root / "Cargo.toml")
     if loaded is None:
         version = _table_string(text, "workspace.package", "version")
     else:
         shared = (loaded.get("workspace") or {}).get("package") or {}
         version = shared.get("version")
+    if (not isinstance(version, str) or version == "") and (root / "Cargo.toml.orig").is_file():
+        if loaded is None:
+            version = _table_string(text, "package", "version")
+        else:
+            version = (loaded.get("package") or {}).get("version")
     if not isinstance(version, str) or version == "":
         raise SystemExit("workspace package version is missing")
     return version
