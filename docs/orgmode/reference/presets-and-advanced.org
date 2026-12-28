@@ -451,3 +451,83 @@ A name that is not exported is not listed.
 - =fit_anneal=, =fit_chemfit=, =run_fitter=, =run_benchmark= :: gradient-free ChemFit optimization.
 
 # END-PY-EXPORTS
+
+* Which call raises which error
+
+Every search checks its box, its start, its numbers and its counts before the
+first call of the objective. The checks are in the Rust core, where the
+checked form of a function has the prefix =try_= and returns the refusal as an
+=InputError=. Python raises it as one of these exceptions, and all of them are
+an =Exception=:
+
+| Call                                    | Raises                                                                                 |
+|-----------------------------------------+----------------------------------------------------------------------------------------|
+| =cluster_search=                        | =InvalidArgumentError=, =MemoryError=, =NoFiniteStartError=, =FeatureUnavailableError= |
+| =run=                                   | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =run_qmc=                               | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =run_hmc=                               | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =box_ensemble_optimize=                 | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =ensemble_optimize=                     | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =global_optimize=                       | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =qmc_polish=                            | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =qmc_polish_objective=                  | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =shifted_qmc_polish=                    | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =qmc_best1bin_scout=                    | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =qmc_best1bin_scout_objective=          | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =qmc_gsa_global_search=                 | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =qmc_gsa_global_search_objective=       | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =qmc_trust_region_poll=                 | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =qmc_trust_region_poll_objective=       | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =additive_independence=                 | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =amsa_optimize=                         | =BoundsError=, =InvalidArgumentError=, =MemoryError=                                   |
+| =polish=                                | =BoundsError=, =InvalidArgumentError=                                                  |
+| =global_optimize_objective=             | =BoundsError=, =InvalidArgumentError=                                                  |
+| =gle_langevin=                          | =BoundsError=, =InvalidArgumentError=                                                  |
+| =gle_langevin_objective=                | =BoundsError=, =InvalidArgumentError=                                                  |
+| =gle_langevin_preconditioned=           | =BoundsError=, =InvalidArgumentError=                                                  |
+| =gle_langevin_preconditioned_objective= | =BoundsError=, =InvalidArgumentError=                                                  |
+| =dmc_population_optimize=               | =BoundsError=, =InvalidArgumentError=                                                  |
+| =gpmd_optimize=                         | =BoundsError=, =InvalidArgumentError=                                                  |
+| =bfwt_optimize=                         | =BoundsError=, =InvalidArgumentError=                                                  |
+| =low_discrepancy_points=                | =BoundsError=, =MemoryError=                                                           |
+| =pilot_draws_qmc=                       | =MemoryError=                                                                          |
+| =estimate_gle_omega0=                   | =BoundsError=                                                                          |
+| =make_bounds=                           | =BoundsError=                                                                          |
+| =osa_acceptance_rate=                   | =InvalidArgumentError=                                                                 |
+| =quench=                                | =InvalidArgumentError=, =RuntimeError=                                                 |
+| =decaf_atom_classes=                    | =InvalidArgumentError=, =MemoryError=                                                  |
+| =landfold=                              | =InvalidArgumentError=                                                                 |
+| =landfold_book=                         | =InvalidArgumentError=, =OSError=                                                      |
+| =energy_ohh=                            | =InvalidArgumentError=                                                                 |
+| =rigid_from_ohh=                        | =InvalidArgumentError=                                                                 |
+| =block_from_interleaved_gmin=           | =InvalidArgumentError=                                                                 |
+| =interleaved_gmin_from_block=           | =InvalidArgumentError=                                                                 |
+| =BasinBias=                             | =InvalidArgumentError=                                                                 |
+| =BasinBias.potential=                   | =InvalidArgumentError=                                                                 |
+| =BasinBias.deposit=                     | =InvalidArgumentError=                                                                 |
+| =Ledger.stop_below=                     | =InvalidArgumentError=                                                                 |
+| =Config.for_molecular=                  | =InvalidArgumentError=                                                                 |
+| =Config.recommended_molecular=          | =InvalidArgumentError=                                                                 |
+| =BasinBias.well_depth=                  | =IndexError=                                                                           |
+| =Config.recommended=                    | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.recommended_adaptive=           | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.recommended_with_scales=        | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.recommended_for_pair=           | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.communicating=                  | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.derived=                        | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.for_cluster=                    | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.for_cluster_with_scales=        | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.for_cluster_dual_core=          | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.with_scales=                    | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.packing_superbasin=             | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.for_tip4p=                      | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.communicating_tip4p=            | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.recommended_tip4p=              | =InvalidArgumentError=, =MemoryError=                                                  |
+| =Config.validate_json=                  | =ConfigError=, =RemovedConfigKeyError=                                                 |
+| =Config.validate_toml=                  | =ConfigError=, =RemovedConfigKeyError=                                                 |
+
+A =BoundsError= is also an =InvalidArgumentError=, and both are a
+=ValueError=. =MemoryError= is the builtin and no =AnnealError=: the input is
+valid, and the same call can succeed on a machine with more memory. An
+argument of the wrong type is a =TypeError=, and an exception that the
+objective raises passes through unchanged.
