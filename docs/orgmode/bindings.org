@@ -123,26 +123,32 @@ anneal_core_dep = dependency('anneal-core')
 executable('myprog', 'main.cpp', dependencies: anneal_core_dep)
 #+END_SRC
 
+Meson and CMake generate =anneal-core.h= from =src/ffi.rs= in the build
+directory. The dependency supplies the include path. Editing the C ABI
+regenerates the header for both consumers and installation without writing
+into the source tree.
+
+The =vendor/= directory contains selected path dependencies. Meson leaves
+network access to Cargo. A first build can fetch the remaining packages
+pinned in =Cargo.lock=. For an offline build, populate the Cargo cache
+first and set =CARGO_NET_OFFLINE=true=.
+
 ** Reproducible static archive
 
-Meson builds the static archive with
-=scripts/meson_cargo_build.py=. Leave
-=ANNEAL_REPRODUCIBLE_ARCHIVE= unset for that ordinary build. The
-script then forwards the caller's Cargo environment. On hosts where
-Meson passes =objcopy= and =nm=, it packs the final object with
-=ar crs=. On macOS and Windows it ships Cargo's archive as built.
+Meson calls =scripts/meson_cargo_build.py=. The script finishes each
+library in a temporary directory beside its destination. It replaces the
+library only if the bytes differ. A failed copy leaves the installed
+library intact, and a repeated build preserves its timestamp.
 
-Set ~ANNEAL_REPRODUCIBLE_ARCHIVE=1~ to change three things.
+Where Meson supplies =objcopy= and =nm=, the script joins the members
+with =ld -r=, keeps the C ABI symbols global and packs the object with
+=ar crsD= when the archiver accepts =D= or =ar crs= otherwise. Both paths
+zero every member's timestamp, user ID and group ID. The script uses
+=AR= when set, then =ar= on =PATH=, then =llvm-ar=.
 
-Archiver flags. On hosts where Meson passes =objcopy= and =nm=,
-the members are joined with =ld -r= and the archive that ships is
-packed with =ar crsD= when that archiver accepts =D= (zero mtime,
-uid, and gid). An archiver that rejects =D= is packed with =ar crs=
-and the member headers are then rewritten to those same zeros. On
-that path =AR= is used when it is set, otherwise =ar= on =PATH=,
-otherwise =llvm-ar=. On macOS and Windows, Meson passes an empty
-=objcopy= and =nm=, so no archiver runs: the copied Cargo archive's
-headers are rewritten in process and =AR= is ignored.
+Set ~ANNEAL_REPRODUCIBLE_ARCHIVE=1~ to remap paths across build trees.
+On macOS and Windows the script copies Cargo's archive directly. The
+same setting also clears its member headers in process.
 
 Remapped prefixes. Cargo runs with ~CARGO_INCREMENTAL=0~ and
 ~-Ccodegen-units=1~. =--remap-path-prefix= sends the source tree to
@@ -150,8 +156,7 @@ Remapped prefixes. Cargo runs with ~CARGO_INCREMENTAL=0~ and
 =CARGO_HOME= (or =~/.cargo= when it is unset) to =/cargo=. When
 several prefixes match a path, rustc applies the last matching
 flag. The script passes them shortest first, so the most specific
-one wins: a target directory inside the source tree maps to
-=/build=, not =/source/target=.
+one wins. A target directory inside the source tree maps to =/build=.
 
 =CARGO_ENCODED_RUSTFLAGS= merge. When that variable is set, even
 to empty, its unit-separator list is kept and =RUSTFLAGS= is not

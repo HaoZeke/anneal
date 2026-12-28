@@ -98,6 +98,7 @@ pub mod compatibility;
 #[cfg(feature = "conf")]
 pub mod conf;
 /// Collective variables from the spectrum of the visited-basin graph.
+/// cbindgen:ignore
 pub mod construct;
 /// The cooling-schedule trait: `epoch -> temperature`.
 pub mod contextual;
@@ -116,6 +117,7 @@ pub mod decaf;
 /// Transport for consensus traffic between server brains.
 #[cfg(feature = "bank-rpc")]
 pub mod decree_bus;
+/// cbindgen:ignore
 pub mod delayed;
 /// Versioned multiscale invariant coordinates for basin catalogs.
 pub mod descriptor_space;
@@ -148,6 +150,7 @@ pub mod funnel_bo;
 pub mod funnel_spectral;
 /// The gradient-enhanced Gaussian process of gpr_optim, over its C API.
 #[cfg(feature = "gpr")]
+/// cbindgen:ignore
 pub mod gpr;
 pub mod grad;
 /// Exact basin identity by canonical contact-graph labeling (nauty).
@@ -170,6 +173,7 @@ pub mod hmc;
 /// <https://doi.org/10.1021/acs.jctc.5b01216>
 pub mod hypersphere;
 /// Unified information-theoretic descriptor-RL global optimization engine.
+/// cbindgen:ignore
 pub mod info_rl;
 /// Invert known wells so rgmin does not walk a Leave back into them.
 pub mod known_basin;
@@ -183,11 +187,13 @@ pub mod laws;
 #[cfg(feature = "graphkey")]
 pub mod localkey;
 /// Short MD segments through external engines (LAMMPS, GROMACS).
+/// cbindgen:ignore
 pub mod md_engine;
+pub mod memory;
 /// Annealing-method extensions built on the typed algebra:
 /// MCMC-style multi-chain SA with Gelman-Rubin termination, Bayesian
 /// pilot adaptation, parallel tempering, etc.
-pub mod memory;
+/// cbindgen:ignore
 pub mod methods;
 /// Durable readcon-db corpus of quenched minima.
 #[cfg(feature = "catalog")]
@@ -205,6 +211,7 @@ pub mod nd_hybrid;
 /// The neighborhood trait: `state -> set-of-states`.
 pub mod neigh;
 /// Incremental neighbour table shared across the hop.
+/// cbindgen:ignore
 pub mod neighbors;
 // Crates.io nng-sys 1.4.0-rc.0 leaves the Pair0 readiness pipe open.
 // third_party/nng finalizes both pollables.
@@ -229,6 +236,7 @@ pub mod path;
 pub mod pes_db;
 /// rgmin quenches and rgsaddle minimum--saddle--minimum connections.
 pub mod pes_exploration;
+/// cbindgen:ignore
 pub mod potentials;
 pub mod quench;
 /// Leader consensus over exploration decrees between server brains.
@@ -298,6 +306,7 @@ pub mod version;
 pub mod ffi;
 /// pyo3 module entry point exposed as `anneal._core`.
 #[cfg(feature = "ira")]
+/// cbindgen:ignore
 pub mod shape;
 pub mod shared_bias;
 
