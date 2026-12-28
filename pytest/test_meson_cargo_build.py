@@ -8,6 +8,7 @@ an ``ar`` shim on ``PATH``. CI collects this file because it lives under
 from __future__ import annotations
 
 import ast
+import ctypes
 import importlib.util
 import os
 import shutil
@@ -603,33 +604,6 @@ def _real_ar_accepts_d(tmp_path: Path) -> bool:
     return result.returncode == 0 and archive.is_file()
 
 
-def _path_ar_stores_dates(tmp_path: Path) -> bool:
-    """True when ``ar`` on ``PATH`` stores the date of a member without ``D``.
-
-    Binutils decides this at its own build. Debian and Ubuntu choose the
-    deterministic default, the upstream default stores the real date.
-    """
-    ar = shutil.which("ar")
-    assert ar is not None
-    member = tmp_path / "dated-member"
-    member.write_bytes(b"member\n")
-    os.utime(member, (int(_STAMP_MTIME), int(_STAMP_MTIME)))
-    archive = tmp_path / "dated.a"
-    subprocess.check_call([ar, "rc", str(archive), str(member)])
-    return int(_headers(archive)[0]["mtime"]) == int(_STAMP_MTIME)
-
-
-def _without_dates(path: Path) -> bytes:
-    """The archive with a blank date in every header, all else unchanged."""
-    data = bytearray(path.read_bytes())
-    index = 8
-    for row in _headers(path):
-        data[index + 16 : index + 28] = b" " * 12
-        index += 60 + int(row["size"]) + int(row["size"]) % 2
-    assert index == len(data)
-    return bytes(data)
-
-
 def _assemble_object(tmp_path: Path) -> Path:
     obj = tmp_path / "foo.o"
     source = tmp_path / "foo.s"
@@ -641,7 +615,12 @@ def _assemble_object(tmp_path: Path) -> Path:
 
 def _shipped_calls(log: Path, out: Path) -> list[list[str]]:
     invocations = [ast.literal_eval(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    final = [args for args in invocations if str(out) in args]
+    # The script packs in a staging folder beside the output, then moves the file.
+    final = [
+        args
+        for args in invocations
+        if any(Path(arg).name == out.name and out.parent in Path(arg).parents for arg in args)
+    ]
     assert final, invocations
     return final
 
@@ -757,17 +736,11 @@ def test_linux_shim_on_path_and_merged_rustflags(
         default_out,
         opt_in=False,
     )
-    default_headers = _headers(default_out)
-    assert any(int(row["mtime"]) == int(_STAMP_MTIME) for row in default_headers)
-    assert any(int(row["uid"]) == int(_STAMP_UID) for row in default_headers)
-    assert any(int(row["gid"]) == int(_STAMP_GID) for row in default_headers)
-    default_calls = [
-        ast.literal_eval(line)
-        for line in (tmp_path / "ar.log").read_text(encoding="utf-8").splitlines()
-    ]
-    default_final = [args for args in default_calls if str(default_out) in args]
-    assert default_final, default_calls
-    assert all(args[1] == "crs" for args in default_final), default_final
+    # Localizing writes a new object, so its archive has no dates in either mode.
+    _assert_zero_owners(default_out)
+    default_final = _shipped_calls(tmp_path / "ar.log", default_out)
+    assert all(args[1] == "crsD" for args in default_final), default_final
+    assert "/source" not in flag_log.read_text(encoding="utf-8")
 
     # debuginfo is what embeds the absolute source path. Release does not.
     monkeypatch.setenv(
@@ -791,12 +764,7 @@ def test_linux_shim_on_path_and_merged_rustflags(
     assert f"{root.resolve()}=/source" in "".join(recorded)
     assert f"{cargo_home.resolve()}=/cargo" in "".join(recorded)
     assert flag_log.with_suffix(".rustflags").read_text(encoding="utf-8") == "<unset>"
-    opt_calls = [
-        ast.literal_eval(line)
-        for line in (tmp_path / "ar.log").read_text(encoding="utf-8").splitlines()
-    ]
-    opt_final = [args for args in opt_calls if str(opt_out) in args]
-    assert opt_final, opt_calls
+    opt_final = _shipped_calls(tmp_path / "ar.log", opt_out)
     assert any(args[1] == "crsD" for args in opt_final), opt_final
     opt_bytes = opt_out.read_bytes()
     assert str(root).encode() not in opt_bytes
@@ -830,9 +798,7 @@ def test_archiver_without_d_still_ships_a_zeroed_archive(
     MODULE._AR_SUPPORTS_D.clear()
     _build(monkeypatch, cargo, root, tmp_path / "target", out, opt_in=True)
     _assert_zero_owners(out)
-    calls = [ast.literal_eval(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    final = [args for args in calls if str(out) in args]
-    assert final, calls
+    final = _shipped_calls(log, out)
     assert all("D" not in args[1] for args in final), final
 
 
@@ -858,27 +824,20 @@ def test_same_path_is_already_identical_and_opt_in_strips_paths(
         out_dir.mkdir()
         return target, out_dir / LIB_NAME
 
-    # Two clean builds of the same paths match with the opt-in unset; the
-    # script does not rewrite that archive. An `ar` that stores dates dates
-    # the symbol table and the member with the time of each build, so there
-    # the comparison leaves the dates out and nothing else.
-    contents = _without_dates if _path_ar_stores_dates(tmp_path) else Path.read_bytes
+    # Two clean builds of the same paths match with the opt-in unset, also
+    # with an `ar` that stores dates. The source path stays in that archive.
     plain_target = tmp_path / "target-plain"
     plain_out = tmp_path / "out-plain" / LIB_NAME
     plain_out.parent.mkdir()
     _build(monkeypatch, cargo, root, plain_target, plain_out, opt_in=False)
-    plain_a = contents(plain_out)
+    plain_a = plain_out.read_bytes()
     shutil.rmtree(plain_target)
     plain_out.unlink()
     _build(monkeypatch, cargo, root, plain_target, plain_out, opt_in=False)
-    plain_b = contents(plain_out)
+    plain_b = plain_out.read_bytes()
     assert plain_a == plain_b
     assert str(root).encode() in plain_a
-    # GNU ar leaves the long-name member's date blank. The opt-in rewrite
-    # stores an explicit zero, so a blank date shows this build was not rewritten.
-    string_table = [row for row in _headers(plain_out) if bytes(row["name"]).rstrip() == b"//"]
-    assert string_table
-    assert bytes(string_table[0]["mtime"]).strip() == b""
+    _assert_zero_owners(plain_out)
 
     target_c, out_c = fresh("remap-a")
     _build(monkeypatch, cargo, root, target_c, out_c, opt_in=True)
@@ -931,3 +890,57 @@ def test_only_the_anneal_c_abi_stays_global(
         if len(line.split()) == 3
     }
     assert exported == {"anneal_fixture_probe"}
+
+
+def test_the_archive_links_beside_another_rust_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One shared library takes this archive and a second Rust static library.
+
+    Both hold ``DW.ref.rust_eh_personality`` in a COMDAT group, and a linker
+    keeps one group of a name. A group whose symbol is local must not win.
+    """
+    cargo = _require_linux_toolchain()
+    cc = shutil.which("cc")
+    rustc = shutil.which("rustc")
+    if cc is None or rustc is None:
+        pytest.skip("needs cc and rustc")
+    guarded = (
+        "\n#[no_mangle]\npub extern \"C\" fn {name}(n: usize) -> usize {{\n"
+        "    std::panic::catch_unwind(|| vec![0u8; n].len()).unwrap_or(0)\n}}\n"
+    )
+    cargo_home = tmp_path / "cargo-home"
+    _write_marker(cargo_home)
+    root = tmp_path / "src"
+    _write_crate(root, cargo_home)
+    with (root / "src" / "lib.rs").open("a", encoding="utf-8") as stream:
+        stream.write(guarded.format(name="anneal_fixture_length"))
+    _prepare_env(monkeypatch, CARGO_HOME=str(cargo_home))
+    _lock(root, cargo)
+    out = tmp_path / "out" / LIB_NAME
+    out.parent.mkdir()
+    _build(monkeypatch, cargo, root, tmp_path / "target", out, opt_in=False)
+
+    second_source = tmp_path / "second.rs"
+    second_source.write_text(guarded.format(name="second_length"), encoding="utf-8")
+    second = tmp_path / "libsecond.a"
+    subprocess.check_call(
+        [rustc, "--crate-type=staticlib", "-O", str(second_source), "-o", str(second)]
+    )
+    both_source = tmp_path / "both.c"
+    both_source.write_text(
+        "#include <stddef.h>\n"
+        "size_t anneal_fixture_length(size_t n);\n"
+        "size_t second_length(size_t n);\n"
+        "size_t both(size_t n) { return anneal_fixture_length(n) + second_length(n); }\n",
+        encoding="utf-8",
+    )
+    shared = tmp_path / "libboth.so"
+    # The linker meets the localized archive first and keeps its groups.
+    subprocess.check_call(
+        [cc, "-shared", "-fPIC", "-o", str(shared), str(both_source), str(out), str(second)]
+        + ["-lpthread", "-ldl", "-lm"]
+    )
+    both = ctypes.CDLL(str(shared)).both
+    both.argtypes, both.restype = [ctypes.c_size_t], ctypes.c_size_t
+    assert both(21) == 42
