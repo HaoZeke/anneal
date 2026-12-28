@@ -24,7 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 _CACHE_WRAPPERS = {"ccache", "sccache", "distcc"}
@@ -175,8 +175,15 @@ def default_artifact_aliases(name: str, kind: str) -> tuple[str, ...]:
     )
 
 
-def copy_artifact(built: Path, wanted: str, dest: Path, aliases: Sequence[str]) -> None:
-    """Copy a Cargo library output (checking aliases and deps/) to ``dest``."""
+def copy_artifact(
+    built: Path,
+    wanted: str,
+    dest: Path,
+    aliases: Sequence[str],
+    *,
+    prepare: Callable[[Path], None] | None = None,
+) -> None:
+    """Publish a complete Cargo library and preserve unchanged Ninja outputs."""
     candidates: list[Path] = [built / wanted]
     for alias in aliases:
         path = built / alias
@@ -188,7 +195,18 @@ def copy_artifact(built: Path, wanted: str, dest: Path, aliases: Sequence[str]) 
     for path in candidates:
         if path.is_file():
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, dest)
+            # Keep the output usable through interrupted copies and archive
+            # processing. The staging directory shares the destination filesystem.
+            with tempfile.TemporaryDirectory(dir=dest.parent) as work:
+                staged = Path(work) / dest.name
+                shutil.copy2(path, staged)
+                if prepare is not None:
+                    prepare(staged)
+                if dest.is_file() and filecmp.cmp(staged, dest, shallow=False):
+                    return
+                # Cargo can restore an old timestamp even when the bytes change.
+                staged.touch()
+                staged.replace(dest)
             return
     listing = sorted(p.name for p in built.iterdir()) if built.is_dir() else []
     raise FileNotFoundError(
@@ -853,17 +871,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
     if out_static is not None:
-        # Publish only complete archives. A no-op Cargo invocation must keep
-        # the output timestamp so that Ninja can avoid relinking dependants.
-        out_static.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=out_static.parent) as work:
-            staged = Path(work) / out_static.name
-            copy_artifact(
-                built,
-                args.static_name,
-                staged,
-                default_artifact_aliases(args.static_name, "static"),
-            )
+        def prepare_archive(staged: Path) -> None:
             prefixes = [
                 p.strip() for p in args.localize_prefix.split(",") if p.strip()
             ]
@@ -872,10 +880,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             elif deterministic:
                 normalize_archive(staged)
 
-            if not out_static.is_file() or not filecmp.cmp(
-                staged, out_static, shallow=False
-            ):
-                staged.replace(out_static)
+        copy_artifact(
+            built,
+            args.static_name,
+            out_static,
+            default_artifact_aliases(args.static_name, "static"),
+            prepare=prepare_archive,
+        )
 
     return 0
 
