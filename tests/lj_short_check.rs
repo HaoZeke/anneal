@@ -18,8 +18,11 @@
 //! walks part from the ones recorded with rgmin 0.5.2.
 //!
 //! The generic packing candidates are offered after 36 hops, and these
-//! 2500-call walks end first, so the default pins stay the ones recorded
-//! on develop.
+//! 2500-call walks end first, so the default pins do not see them. The two
+//! cases with `Some(0)` offer them at the first hop. They reach the minima
+//! recorded with rgmin 0.5.2, to the last bit. LJ38 is the global minimum.
+//! Only the counts of hops and quenches moved, because a quench of rgmin 2
+//! takes other steps.
 
 use anneal_core::methods::cluster_hopping::{Config, Ledger};
 use anneal_core::methods::cluster_search::search;
@@ -62,6 +65,8 @@ fn lj38_and_lj98_short_searches_stay_put() {
     let cases = [
         case(38, 1, None, -173.252_378_399_038_12, (31, 26, 24)),
         case(98, 7, None, -520.107_879_398_663_6, (11, 10, 8)),
+        case(38, 1, Some(0), -173.928_426_584_850_03, (14, 23, 17)),
+        case(98, 7, Some(0), -531.883_176_996_307_8, (5, 12, 14)),
     ];
     anneal_core::install_rgpot_kernels!();
     let mut records = Vec::new();
@@ -111,6 +116,8 @@ fn lj38_and_lj98_short_searches_stay_put() {
     }
     let expected = "\
 LJ38 None -173.2523783990381219 31 26 24 2500
-LJ98 None -520.1078793986636128 11 10 8 2500";
+LJ98 None -520.1078793986636128 11 10 8 2500
+LJ38 Some(0) -173.9284265848500297 14 23 17 2500
+LJ98 Some(0) -531.8831769963067018 5 12 14 2500";
     assert_eq!(records.join("\n"), expected);
 }
