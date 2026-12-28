@@ -24,6 +24,7 @@ if(NOT _anneal_version_line)
 endif()
 string(REGEX REPLACE "^version = \"([^\"]+)\".*" "\\1" ANNEAL_VERSION "${_anneal_version_line}")
 project(anneal-core VERSION ${ANNEAL_VERSION} LANGUAGES C CXX)
+include(GNUInstallDirs)
 
 # Corrosion builds the Rust crate from Cargo.toml
 include(FetchContent)
@@ -71,11 +72,13 @@ add_library(anneal-core::anneal-core ALIAS anneal_core)
 target_include_directories(anneal_core INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
-# Install header alongside the library. anneal-core.h includes
-# dlpack/dlpack.h, so that header has to land on the same include prefix.
-install(FILES ${ANNEAL_HEADER} DESTINATION include)
-install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/include/anneal-version.h DESTINATION include)
-install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/include/dlpack/dlpack.h DESTINATION include/dlpack)
+corrosion_install(TARGETS anneal_core)
+install(FILES ${ANNEAL_HEADER}
+              ${CMAKE_CURRENT_SOURCE_DIR}/include/anneal-version.h
+              ${CMAKE_CURRENT_SOURCE_DIR}/include/anneal-core.hpp
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/include/dlpack/dlpack.h
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dlpack)
