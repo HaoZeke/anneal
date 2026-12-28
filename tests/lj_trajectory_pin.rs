@@ -103,28 +103,14 @@ fn recommended_lj98_seed_2000_keeps_its_short_trajectory() {
 }
 
 /// Offered at the first pass of the hop loop, the probe's calls and the
-/// held packing change the walk. A stall branch keeps the lattice move and
-/// skips a second catalogue, so this is not the hash of a branch that
-/// dropped the lattice move. Screening each candidate against the walk's
-/// best changes what the probe charges, and so the walk after it: the
-/// unscreened probe pinned `c9b6d7d6…`. The refusals are audited before
-/// the next hop, and their calls move the walk again; with the audit
-/// never scheduled the hash is the screened probe's `63c2f410…`.
-///
-/// The hop 2 audit runs out of its budget with two refusals waiting, one
-/// of them cut. Both stay deferred, and the audit at hop 4 relaxes the
-/// untried one for 332 calls and is cut again. The walk that dropped them
-/// pinned `9a965dcd…`. The first six accepted transitions are unchanged;
-/// with 332 fewer calls the walk's hop 8 quench ends on the budget before
-/// its convergence check, 6.5e-11 above the energy it reached there, and
-/// the walk makes 8 hops where it made 9, at the same best and charge.
+/// packing it holds change the walk, so this is not the hash of the default.
+/// The hash covers every accepted state, and the quench of rgmin 2 ends each
+/// of them at other bits than the quench of rgmin 0.5.2, with which this walk
+/// was first pinned as `c3a56765…`.
 #[test]
 fn recommended_lj98_seed_2000_with_the_probe_at_hop_zero_keeps_its_trajectory() {
     anneal_core::install_rgpot_kernels!();
     let hash = trajectory_hash(Some(0));
-    let deferred = trajectory_hash(None);
-    assert_ne!(
-        hash, deferred,
-        "the hop-0 packing probe left the walk unchanged"
-    );
+    let expected = "09395371a3d435aabebaaa103b1d60892c465703c61ef054b02c8f263850945c";
+    assert_eq!(hash, expected, "trajectory hash changed: {hash}");
 }

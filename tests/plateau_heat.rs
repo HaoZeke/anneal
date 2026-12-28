@@ -141,6 +141,12 @@ fn lattice_exchange_follows_the_plateau() {
         "heat * cfg.temperature"
     );
 
+    // Thirty-six hops earlier or later, the offer leaves this walk alone.
+    cfg.packing_deferral = 0;
+    let (cold, hot) = pair(&cfg, 30_000, 2000);
+    assert_eq!(fingerprint(&cold), 0x717c0fca78b9a164, "probe at hop 0");
+    assert_eq!(fingerprint(&hot), 0x452eb09c03389282, "probe at hop 0");
+
     cfg.suppress_generic_packings = true;
     cfg.tabu_on_stall = false;
     let (cold, hot) = pair(&cfg, 30_000, 2000);
@@ -172,6 +178,9 @@ fn a_new_lowest_returns_the_walk_to_the_preset() {
 
 /// The record has to fall between the head of the loop and the hop that
 /// follows. About one seed in eight does that, and seed 3 is the first.
+/// Both walks make 32 hops and end before hop 36, where the generic packing
+/// probe is offered, so they are also the walks without it. Offered at hop 0
+/// it takes part of the budget, and both walks change.
 #[test]
 fn a_same_iteration_record_returns_to_the_preset() {
     let mut cfg = Config::recommended(ATOMS);
@@ -180,10 +189,21 @@ fn a_same_iteration_record_returns_to_the_preset() {
     cfg.general_collective = true;
     cfg.continuous_symmetry = ContinuousSymmetry::Measure { interval: 1 };
     let (cold, hot) = pair(&cfg, 6_000, 3);
+    assert!(cold.hops < 36 && hot.hops < 36, "the probe is not offered");
     assert_eq!(fingerprint(&cold), 0xc68aa1f49fe488f5, "preset walk");
     assert_eq!(
         fingerprint(&hot),
         0x1c80675bed2445bf,
         "same-iteration heat = 1.0"
     );
+
+    cfg.packing_deferral = 0;
+    let (cold, hot) = pair(&cfg, 6_000, 3);
+    assert_eq!(fingerprint(&cold), 0x3987a6d7a1e77da2, "probe at hop 0");
+    assert_eq!(fingerprint(&hot), 0xb3925def6baedf4f, "probe at hop 0");
+
+    cfg.suppress_generic_packings = true;
+    let (cold, hot) = pair(&cfg, 6_000, 3);
+    assert_eq!(fingerprint(&cold), 0xc68aa1f49fe488f5, "without the probe");
+    assert_eq!(fingerprint(&hot), 0x1c80675bed2445bf, "without the probe");
 }
