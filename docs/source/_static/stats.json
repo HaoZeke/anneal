@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "updated_utc": "2026-12-21T14:32:42Z",
+  "schema_version": 2,
+  "updated_utc": "2026-12-28T15:50:07Z",
   "project": {
     "name": "anneal",
     "slug": "anneal",
@@ -10,27 +10,35 @@
   "crates": {
     "anneal-core": {
       "name": "anneal-core",
-      "latest_version": "0.9.0",
-      "downloads": 144,
-      "recent_downloads": 6,
-      "versions": 6,
       "url": "https://crates.io/crates/anneal-core",
+      "latest_version": "0.16.0",
+      "downloads": 170,
+      "recent_downloads": 32,
+      "last_day": 0,
+      "last_week": 0,
+      "last_month": 0,
+      "versions": 9,
+      "releases": 0,
       "status": "ok",
-      "fetched_at": "2026-12-21T14:32:42Z"
+      "fetched_at": "2026-12-28T15:50:07Z",
+      "dependent_repos": 1
     }
   },
   "pypi": {
     "anneal": {
       "name": "anneal",
       "url": "https://pypi.org/project/anneal/",
-      "latest_version": "0.11.1",
-      "releases": 18,
-      "last_day": 3,
-      "last_week": 94,
-      "last_month": 396,
-      "downloads": 3551,
+      "latest_version": "0.16.0",
+      "downloads": 4334,
+      "recent_downloads": 0,
+      "last_day": 110,
+      "last_week": 798,
+      "last_month": 1125,
+      "versions": 0,
+      "releases": 21,
       "status": "ok",
-      "fetched_at": "2026-12-21T14:32:42Z"
+      "fetched_at": "2026-12-28T15:50:07Z",
+      "dependent_repos": 1
     }
   },
   "conda_forge": {},
@@ -42,13 +50,13 @@
     "stars": 6,
     "forks": 0,
     "watchers": 2,
-    "open_issues": 58,
-    "release_count": 11,
-    "latest_tag": "v0.12.0",
-    "release_downloads": 58,
+    "open_issues": 1,
+    "release_count": 14,
+    "release_downloads": 83,
     "contributors": 2,
+    "latest_tag": "v0.16.0",
     "status": "ok",
-    "fetched_at": "2026-12-21T14:32:42Z"
+    "fetched_at": "2026-12-28T15:50:07Z"
   },
   "scholarly": {
     "works": [
@@ -61,7 +69,7 @@
         "openalex_citations": 0,
         "citations": 0,
         "status": "ok",
-        "fetched_at": "2026-12-21T14:32:42Z"
+        "fetched_at": "2026-12-28T15:50:07Z"
       },
       {
         "doi": "10.48550/arXiv.2302.02811",
@@ -72,7 +80,7 @@
         "openalex_citations": 0,
         "citations": 0,
         "status": "ok",
-        "fetched_at": "2026-12-21T14:32:42Z"
+        "fetched_at": "2026-12-28T15:50:07Z"
       }
     ],
     "zenodo": [
@@ -81,68 +89,69 @@
         "doi": "10.5281/zenodo.10672746",
         "label": "Zenodo Software Concept Archive",
         "note": "all versions",
-        "unique_downloads": 102,
-        "unique_views": 777,
+        "unique_downloads": 104,
+        "unique_views": 806,
         "status": "ok",
-        "fetched_at": "2026-12-21T14:32:42Z"
+        "fetched_at": "2026-12-28T15:50:07Z"
       },
       {
         "record_id": "20672620",
         "doi": "10.5281/zenodo.20672620",
         "label": "Zenodo Reproducibility Archive",
         "note": "paper data",
-        "unique_downloads": 85,
-        "unique_views": 107,
+        "unique_downloads": 87,
+        "unique_views": 111,
         "status": "ok",
-        "fetched_at": "2026-12-21T14:32:42Z"
+        "fetched_at": "2026-12-28T15:50:07Z"
       }
     ],
     "total_citations": 0,
-    "zenodo_downloads": 187,
-    "zenodo_views": 884,
+    "zenodo_downloads": 191,
+    "zenodo_views": 917,
     "status": "ok",
-    "fetched_at": "2026-12-21T14:32:42Z"
+    "fetched_at": "2026-12-28T15:50:07Z"
   },
   "antics": {
     "mode": "share",
     "period": "30d",
     "embed": false,
     "domain": "anneal.rgoswami.me",
+    "title": "Anneal docs",
     "dashboard_url": "https://antics.turtletech.us/share/4f98cfe6-7430-4cfb-b736-77de5ba6f8ae",
-    "visitor_days": 53042,
-    "pageviews": 136972,
+    "visitor_days": 54658,
+    "pageviews": 141106,
     "top_pages": [
       {
         "label": "/crates/anneal_core",
-        "visitors": 48347,
-        "pageviews": 122444
+        "visitors": 48931,
+        "pageviews": 123613
       },
       {
         "label": "Crawler",
-        "visitors": 5391,
-        "pageviews": 13769
+        "visitors": 6521,
+        "pageviews": 16749
       },
       {
         "label": "/tutorials/methods",
-        "visitors": 148,
-        "pageviews": 148
+        "visitors": 149,
+        "pageviews": 149
       },
       {
         "label": "/explanation/methods",
-        "visitors": 78,
-        "pageviews": 121
+        "visitors": 84,
+        "pageviews": 127
       },
       {
         "label": "/",
-        "visitors": 52,
-        "pageviews": 107
+        "visitors": 72,
+        "pageviews": 122
       }
     ],
     "top_sources": [
       {
         "label": "Direct",
-        "visitors": 53034,
-        "pageviews": 137021
+        "visitors": 54581,
+        "pageviews": 141134
       },
       {
         "label": "www.aocr.org",
@@ -150,17 +159,17 @@
         "pageviews": 12
       },
       {
-        "label": "61.79.198.16",
-        "visitors": 1,
-        "pageviews": 2
-      },
-      {
         "label": "www.google.com",
-        "visitors": 1,
-        "pageviews": 2
+        "visitors": 2,
+        "pageviews": 5
       },
       {
         "label": "bing.com",
+        "visitors": 2,
+        "pageviews": 3
+      },
+      {
+        "label": "61.79.198.16",
         "visitors": 1,
         "pageviews": 2
       }
@@ -168,43 +177,45 @@
     "top_countries": [
       {
         "label": "SG",
-        "visitors": 846,
-        "pageviews": 46533
+        "visitors": 889,
+        "pageviews": 53709
       },
       {
         "label": "CN",
-        "visitors": 1158,
-        "pageviews": 38087
+        "visitors": 1040,
+        "pageviews": 31941
       },
       {
         "label": "US",
-        "visitors": 20590,
-        "pageviews": 20863
+        "visitors": 20501,
+        "pageviews": 20751
       },
       {
         "label": "BR",
-        "visitors": 3770,
-        "pageviews": 3870
+        "visitors": 3744,
+        "pageviews": 3819
       },
       {
         "label": "VN",
-        "visitors": 3467,
-        "pageviews": 3636
+        "visitors": 3547,
+        "pageviews": 3710
       }
     ],
     "status": "ok",
-    "fetched_at": "2026-12-21T14:32:42Z",
-    "title": "Anneal docs"
+    "fetched_at": "2026-12-28T15:50:07Z"
   },
   "ecosystems": [],
   "totals": {
-    "all_downloads": 3940,
-    "crates_downloads": 144,
-    "pypi_downloads": 3551,
+    "all_downloads": 4778,
+    "crates_downloads": 170,
+    "pypi_downloads": 4334,
     "conda_forge_downloads": 0,
-    "github_release_downloads": 58,
-    "zenodo_downloads": 187,
-    "citations": 0
+    "npm_downloads": 0,
+    "cran_downloads": 0,
+    "github_release_downloads": 83,
+    "zenodo_downloads": 191,
+    "citations": 0,
+    "dependent_repos": 2
   },
   "history": [
     {
@@ -215,9 +226,7 @@
       "conda_forge_downloads": 0,
       "github_releases": 54,
       "github_stars": 6,
-      "citations": 0,
-      "antics_visitor_days": 0,
-      "antics_pageviews": 0
+      "citations": 0
     },
     {
       "date": "2026-12-15",
@@ -227,9 +236,7 @@
       "conda_forge_downloads": 0,
       "github_releases": 56,
       "github_stars": 6,
-      "citations": 0,
-      "antics_visitor_days": 0,
-      "antics_pageviews": 0
+      "citations": 0
     },
     {
       "date": "2026-12-17",
@@ -254,6 +261,342 @@
       "citations": 0,
       "antics_visitor_days": 53042,
       "antics_pageviews": 136972
+    },
+    {
+      "date": "2026-12-28",
+      "all_downloads": 4778,
+      "crates_downloads": 170,
+      "pypi_downloads": 4334,
+      "conda_forge_downloads": 0,
+      "github_releases": 83,
+      "github_stars": 6,
+      "citations": 0,
+      "antics_visitor_days": 54658,
+      "antics_pageviews": 141106
     }
-  ]
+  ],
+  "codebase": {
+    "total_files": 3424,
+    "total_code": 545288,
+    "total_comments": 50223,
+    "total_blanks": 62273,
+    "total_lines": 657784,
+    "languages": [
+      {
+        "name": "Rust",
+        "files": 604,
+        "code": 297925,
+        "comments": 8594,
+        "blanks": 18975,
+        "lines": 325494,
+        "inaccurate": false
+      },
+      {
+        "name": "Python",
+        "files": 534,
+        "code": 128313,
+        "comments": 2294,
+        "blanks": 16208,
+        "lines": 146815,
+        "inaccurate": false
+      },
+      {
+        "name": "C",
+        "files": 212,
+        "code": 65627,
+        "comments": 6264,
+        "blanks": 11092,
+        "lines": 82983,
+        "inaccurate": false
+      },
+      {
+        "name": "AsciiDoc",
+        "files": 339,
+        "code": 16821,
+        "comments": 2887,
+        "blanks": 6472,
+        "lines": 26180,
+        "inaccurate": false
+      },
+      {
+        "name": "Shell",
+        "files": 206,
+        "code": 12867,
+        "comments": 1420,
+        "blanks": 924,
+        "lines": 15211,
+        "inaccurate": false
+      },
+      {
+        "name": "Org",
+        "files": 52,
+        "code": 8782,
+        "comments": 21,
+        "blanks": 1789,
+        "lines": 10592,
+        "inaccurate": false
+      },
+      {
+        "name": "C Header",
+        "files": 93,
+        "code": 5565,
+        "comments": 4149,
+        "blanks": 1742,
+        "lines": 11456,
+        "inaccurate": false
+      },
+      {
+        "name": "JSON",
+        "files": 55,
+        "code": 3128,
+        "comments": 0,
+        "blanks": 0,
+        "lines": 3128,
+        "inaccurate": false
+      },
+      {
+        "name": "CMake",
+        "files": 51,
+        "code": 1555,
+        "comments": 632,
+        "blanks": 325,
+        "lines": 2512,
+        "inaccurate": false
+      },
+      {
+        "name": "TOML",
+        "files": 27,
+        "code": 1082,
+        "comments": 199,
+        "blanks": 165,
+        "lines": 1446,
+        "inaccurate": false
+      },
+      {
+        "name": "Lean",
+        "files": 16,
+        "code": 960,
+        "comments": 715,
+        "blanks": 258,
+        "lines": 1933,
+        "inaccurate": false
+      },
+      {
+        "name": "Snakemake",
+        "files": 3,
+        "code": 933,
+        "comments": 308,
+        "blanks": 165,
+        "lines": 1406,
+        "inaccurate": false
+      },
+      {
+        "name": "Go",
+        "files": 1,
+        "code": 427,
+        "comments": 11,
+        "blanks": 55,
+        "lines": 493,
+        "inaccurate": false
+      },
+      {
+        "name": "SVG",
+        "files": 2,
+        "code": 305,
+        "comments": 0,
+        "blanks": 0,
+        "lines": 305,
+        "inaccurate": false
+      },
+      {
+        "name": "FORTRAN Modern",
+        "files": 2,
+        "code": 249,
+        "comments": 18,
+        "blanks": 15,
+        "lines": 282,
+        "inaccurate": false
+      },
+      {
+        "name": "GNU Style Assembly",
+        "files": 1,
+        "code": 231,
+        "comments": 8,
+        "blanks": 14,
+        "lines": 253,
+        "inaccurate": false
+      },
+      {
+        "name": "C++",
+        "files": 2,
+        "code": 190,
+        "comments": 23,
+        "blanks": 21,
+        "lines": 234,
+        "inaccurate": false
+      },
+      {
+        "name": "Meson",
+        "files": 2,
+        "code": 153,
+        "comments": 31,
+        "blanks": 12,
+        "lines": 196,
+        "inaccurate": false
+      },
+      {
+        "name": "PowerShell",
+        "files": 2,
+        "code": 66,
+        "comments": 19,
+        "blanks": 13,
+        "lines": 98,
+        "inaccurate": false
+      },
+      {
+        "name": "YAML",
+        "files": 4,
+        "code": 39,
+        "comments": 5,
+        "blanks": 4,
+        "lines": 48,
+        "inaccurate": false
+      },
+      {
+        "name": "Forge Config",
+        "files": 2,
+        "code": 31,
+        "comments": 0,
+        "blanks": 8,
+        "lines": 39,
+        "inaccurate": false
+      },
+      {
+        "name": "Autoconf",
+        "files": 2,
+        "code": 24,
+        "comments": 7,
+        "blanks": 10,
+        "lines": 41,
+        "inaccurate": false
+      },
+      {
+        "name": "C++ Header",
+        "files": 1,
+        "code": 8,
+        "comments": 13,
+        "blanks": 6,
+        "lines": 27,
+        "inaccurate": false
+      },
+      {
+        "name": "BASH",
+        "files": 1,
+        "code": 7,
+        "comments": 3,
+        "blanks": 0,
+        "lines": 10,
+        "inaccurate": false
+      },
+      {
+        "name": "Markdown",
+        "files": 146,
+        "code": 0,
+        "comments": 11527,
+        "blanks": 2905,
+        "lines": 14432,
+        "inaccurate": false
+      },
+      {
+        "name": "Plain Text",
+        "files": 1064,
+        "code": 0,
+        "comments": 11075,
+        "blanks": 1095,
+        "lines": 12170,
+        "inaccurate": false
+      }
+    ],
+    "scanned_at": "2026-12-28T15:50:07Z"
+  },
+  "git_health": {
+    "total_commits": 6651,
+    "commits_90d": 2734,
+    "commits_365d": 6554,
+    "author_count": 4,
+    "first_commit_utc": "2023-02-04T14:27:11Z",
+    "last_commit_utc": "2026-12-26T11:38:41-06:00",
+    "latest_tag": "v0.16.0",
+    "tag_count": 23,
+    "license": "MIT",
+    "workflow_count": 8,
+    "has_ci": true,
+    "swhid": "swh:1:snp:112f477bb931935493e9a8d4ce5a38436cc42713"
+  },
+  "sustainability": {
+    "bus_factor": 1,
+    "new_contributors_90d": 1,
+    "new_contributors_365d": 3,
+    "openssf_score": -1.0,
+    "libyears": 13.38,
+    "outdated_deps": 24,
+    "total_deps": 33,
+    "status": "ok",
+    "fetched_at": "2026-12-28T15:50:07Z"
+  },
+  "fairness": {
+    "passed_count": 8,
+    "total_count": 8,
+    "checks": [
+      {
+        "id": "FRSM-01",
+        "label": "Persistent Identifier (DOI / SWHID)",
+        "passed": true,
+        "detail": "DOI + Software Heritage SWHID present"
+      },
+      {
+        "id": "FRSM-02",
+        "label": "Citation Metadata (CITATION.cff / citations.toml)",
+        "passed": true,
+        "detail": "Both CITATION.cff and citations.toml present"
+      },
+      {
+        "id": "FRSM-03",
+        "label": "Software Metadata (codemeta.json / package manifest)",
+        "passed": true,
+        "detail": "codemeta.json present"
+      },
+      {
+        "id": "FRSM-04",
+        "label": "Open-Source License (SPDX)",
+        "passed": true,
+        "detail": "Detected license: MIT"
+      },
+      {
+        "id": "FRSM-05",
+        "label": "Documentation (README & docs/)",
+        "passed": true,
+        "detail": "README and docs/ directory present"
+      },
+      {
+        "id": "FRSM-06",
+        "label": "Versioned Releases (Git tags)",
+        "passed": true,
+        "detail": "23 version tag(s) detected"
+      },
+      {
+        "id": "FRSM-07",
+        "label": "Automated Testing / CI",
+        "passed": true,
+        "detail": "8 GitHub Actions workflow(s)"
+      },
+      {
+        "id": "FRSM-08",
+        "label": "Reproducible Lockfile / SBOM Readiness",
+        "passed": true,
+        "detail": "Present: Cargo.lock, pixi.lock"
+      }
+    ],
+    "checked_at": "2026-12-28T15:50:07Z"
+  }
 }
