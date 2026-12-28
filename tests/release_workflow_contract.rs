@@ -222,9 +222,11 @@ fn crate_publication_keeps_cargo_verification_enabled() {
     let workflow = release();
     let lines = every_script_line(&workflow);
 
-    assert!(lines
-        .iter()
-        .any(|(_, line)| line.starts_with("cargo publish")));
+    assert!(
+        lines
+            .iter()
+            .any(|(_, line)| line.starts_with("cargo publish"))
+    );
     for (name, line) in lines {
         assert!(!line.contains("--no-verify"), "job {name}: {line}");
     }
@@ -318,12 +320,16 @@ fn release_tags_match_every_public_package_version() {
     }
     assert!(lines.iter().any(|line| line.starts_with("cargo_version=")
         && line.contains("anneal_version.package_version()")));
-    assert!(lines
-        .iter()
-        .any(|line| line.starts_with("python_version=") && line.contains("pyproject.toml")));
-    assert!(lines
-        .iter()
-        .any(|line| line.starts_with("citation_version=") && line.contains("CITATION.cff")));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("python_version=") && line.contains("pyproject.toml"))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("citation_version=") && line.contains("CITATION.cff"))
+    );
     assert_blocking(&workflow, "validate-release");
     for dependent in ["native-libs", "sdist", "wheels"] {
         assert!(needs(job(&workflow, dependent)).contains("validate-release"));
@@ -665,9 +671,11 @@ fn native_release_compiles_a_consumer_against_the_archive() {
         }
     }
     assert!(!lines[pc_syntax].contains(libs_words));
-    assert!(lines[pc_link]
-        .split_whitespace()
-        .any(|word| word == libs_words));
+    assert!(
+        lines[pc_link]
+            .split_whitespace()
+            .any(|word| word == libs_words)
+    );
     for line in &lines {
         for name in [
             "PKG_CONFIG_LIBDIR",
@@ -841,7 +849,9 @@ fn the_wheel_matrix_covers_every_supported_platform() {
 fn every_publish_job_waits_for_the_artifacts_it_publishes() {
     let workflow = release();
 
-    assert!(needs(job(&workflow, "publish-pypi")).is_superset(&BTreeSet::from(["sdist", "wheels"])));
+    assert!(
+        needs(job(&workflow, "publish-pypi")).is_superset(&BTreeSet::from(["sdist", "wheels"]))
+    );
     // A crates.io upload cannot be undone, so it needs everything PyPI and
     // the GitHub release need and cannot happen while either is impossible.
     for irreversible in ["publish-crate", "github-release"] {
@@ -927,9 +937,11 @@ fn ci_runs_default_everywhere_and_gates_macos_python() {
     let (paths_at, paths) = step_with_id(changes, "paths");
     let (matrix_at, matrix) = step_with_id(changes, "matrix");
     assert!(paths_at < matrix_at);
-    assert!(paths["uses"]
-        .as_str()
-        .is_some_and(|uses| uses.starts_with("dorny/paths-filter@")));
+    assert!(
+        paths["uses"]
+            .as_str()
+            .is_some_and(|uses| uses.starts_with("dorny/paths-filter@"))
+    );
     let filters: Value =
         serde_yaml_ng::from_str(paths["with"]["filters"].as_str().expect("filters"))
             .expect("the path filters parse as YAML");
