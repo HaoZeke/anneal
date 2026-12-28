@@ -15,6 +15,7 @@ Covers shared and static C ABI builds across native and cross targets:
 from __future__ import annotations
 
 import argparse
+import filecmp
 import hashlib
 import json
 import os
@@ -23,7 +24,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
 _CACHE_WRAPPERS = {"ccache", "sccache", "distcc"}
@@ -174,8 +175,15 @@ def default_artifact_aliases(name: str, kind: str) -> tuple[str, ...]:
     )
 
 
-def copy_artifact(built: Path, wanted: str, dest: Path, aliases: Sequence[str]) -> None:
-    """Copy a Cargo library output (checking aliases and deps/) to ``dest``."""
+def copy_artifact(
+    built: Path,
+    wanted: str,
+    dest: Path,
+    aliases: Sequence[str],
+    *,
+    prepare: Callable[[Path], None] | None = None,
+) -> None:
+    """Publish a complete Cargo library and preserve unchanged Ninja outputs."""
     candidates: list[Path] = [built / wanted]
     for alias in aliases:
         path = built / alias
@@ -187,7 +195,18 @@ def copy_artifact(built: Path, wanted: str, dest: Path, aliases: Sequence[str]) 
     for path in candidates:
         if path.is_file():
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, dest)
+            # Keep the output usable through interrupted copies and archive
+            # processing. The staging directory shares the destination filesystem.
+            with tempfile.TemporaryDirectory(dir=dest.parent) as work:
+                staged = Path(work) / dest.name
+                shutil.copy2(path, staged)
+                if prepare is not None:
+                    prepare(staged)
+                if dest.is_file() and filecmp.cmp(staged, dest, shallow=False):
+                    return
+                # Cargo can restore an old timestamp even when the bytes change.
+                staged.touch()
+                staged.replace(dest)
             return
     listing = sorted(p.name for p in built.iterdir()) if built.is_dir() else []
     raise FileNotFoundError(
@@ -510,12 +529,11 @@ def localize_static_archive(
     prefixes: Sequence[str],
     objcopy: str,
     nm: str,
-    deterministic: bool,
     environment: Mapping[str, str],
 ) -> None:
     """Merge archive members and hide all symbols outside ``prefixes``."""
     ld = shutil.which("ld")
-    ar = resolve_archiver(environment) if deterministic else shutil.which("ar")
+    ar = resolve_archiver(environment)
     if ld is None or ar is None:
         raise RuntimeError(
             "ld and ar are required to localize symbols in a static archive"
@@ -540,18 +558,21 @@ def localize_static_archive(
             }
         )
         if exported:
+            # A COMDAT group whose symbol is local must go. A linker keeps one
+            # group of a name, so it would drop the one that another Rust
+            # archive needs, and that archive cannot see the local symbol.
             subprocess.check_call(
                 [
                     objcopy,
+                    "--remove-section=.group",
                     *(f"--keep-global-symbol={sym}" for sym in exported),
                     str(combined),
                 ]
             )
         archive.unlink()
-        if deterministic:
-            pack_deterministic_archive(ar, archive, [str(combined)])
-        else:
-            subprocess.check_call([ar, "crs", str(archive), str(combined)])
+        # Localizing a Rust archive creates a new object with the current
+        # timestamp. Keep that clock out of the archive hash.
+        pack_deterministic_archive(ar, archive, [str(combined)])
     finally:
         if combined.exists():
             combined.unlink()
@@ -837,13 +858,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                     out_shared,
                     default_artifact_aliases(args.shared_name, "shared"),
                 )
-            elif crate_type == "staticlib" and out_static is not None:
-                copy_artifact(
-                    built,
-                    args.static_name,
-                    out_static,
-                    default_artifact_aliases(args.static_name, "static"),
-                )
     else:
         cmd = list(base_cmd)
         if base_features:
@@ -859,28 +873,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             out_shared,
             default_artifact_aliases(args.shared_name, "shared"),
         )
+
+    if out_static is not None:
+        def prepare_archive(staged: Path) -> None:
+            prefixes = [
+                p.strip() for p in args.localize_prefix.split(",") if p.strip()
+            ]
+            if prefixes and args.objcopy and args.nm:
+                localize_static_archive(staged, prefixes, args.objcopy, args.nm, env)
+            elif deterministic:
+                normalize_archive(staged)
+
         copy_artifact(
             built,
             args.static_name,
             out_static,
             default_artifact_aliases(args.static_name, "static"),
+            prepare=prepare_archive,
         )
-
-    if out_static is not None:
-        localize_prefixes = [
-            p.strip() for p in args.localize_prefix.split(",") if p.strip()
-        ]
-        if localize_prefixes and args.objcopy and args.nm:
-            localize_static_archive(
-                out_static,
-                localize_prefixes,
-                args.objcopy,
-                args.nm,
-                deterministic,
-                env,
-            )
-        elif deterministic:
-            normalize_archive(out_static)
 
     return 0
 

@@ -128,21 +128,24 @@ executable('myprog', 'main.cpp', dependencies: anneal_core_dep)
 Meson builds the static archive with
 =scripts/meson_cargo_build.py=. Leave
 =ANNEAL_REPRODUCIBLE_ARCHIVE= unset for that ordinary build. The
-script then forwards the caller's Cargo environment. On hosts where
-Meson passes =objcopy= and =nm=, it packs the final object with
-=ar crs=. On macOS and Windows it ships Cargo's archive as built.
+script then forwards the caller's Cargo environment. On macOS and
+Windows it ships Cargo's archive as built.
+
+On hosts where Meson passes =objcopy= and =nm=, the members are
+joined with =ld -r=, and only the =anneal_= symbols stay global. A
+shared library can therefore hold this archive and another static
+library written in Rust. The archive is packed with =ar crsD= when
+that archiver accepts =D= (zero mtime, uid, and gid). An archiver
+that rejects =D= is packed with =ar crs= and the member headers are
+then rewritten to those same zeros. =AR= is used when it is set,
+otherwise =ar= on =PATH=, otherwise =llvm-ar=.
 
 Set ~ANNEAL_REPRODUCIBLE_ARCHIVE=1~ to change three things.
 
-Archiver flags. On hosts where Meson passes =objcopy= and =nm=,
-the members are joined with =ld -r= and the archive that ships is
-packed with =ar crsD= when that archiver accepts =D= (zero mtime,
-uid, and gid). An archiver that rejects =D= is packed with =ar crs=
-and the member headers are then rewritten to those same zeros. On
-that path =AR= is used when it is set, otherwise =ar= on =PATH=,
-otherwise =llvm-ar=. On macOS and Windows, Meson passes an empty
+Archive headers. On macOS and Windows, Meson passes an empty
 =objcopy= and =nm=, so no archiver runs: the copied Cargo archive's
-headers are rewritten in process and =AR= is ignored.
+headers are rewritten in process to a zero mtime, uid, and gid, and
+=AR= is ignored. Elsewhere the headers hold those zeros already.
 
 Remapped prefixes. Cargo runs with ~CARGO_INCREMENTAL=0~ and
 ~-Ccodegen-units=1~. =--remap-path-prefix= sends the source tree to
