@@ -28,7 +28,7 @@
 //! pairs of the old minimum do not describe the perturbed cluster, so the first
 //! step, up to 194 pair diameters over all coordinates, tears it apart. The
 //! hopping drivers therefore start every relaxation cold, with a new handle or
-//! after [`WarmLbfgs::forget`]. On a quadratic surface, where the curvature is
+//! after [`WarmLbfgs::forget`](crate::methods::warm_lbfgs::WarmLbfgs::forget). On a quadratic surface, where the curvature is
 //! the same everywhere, carrying it saves evaluations.
 //!
 //! Two facts from building it do transfer. Backtracking that enforces only
@@ -47,11 +47,11 @@
 //! converge, answers with a non-finite value or gradient. The line search
 //! takes that for a step that is too long and bisects back towards the
 //! accepted one. A refused start has no accepted step to return to and ends
-//! that relaxation at `+inf`. [`WarmLbfgs::refused`] counts such answers.
+//! that relaxation at `+inf`. [`WarmLbfgs::refused`](crate::methods::warm_lbfgs::WarmLbfgs::refused) counts such answers.
 //!
 //! The zoom may keep bisecting, and where the engine fails beside the
 //! accepted step as well every probe is a call it refuses.
-//! [`WarmLbfgs::refusal_spacing`] ends that line search instead, at the
+//! [`WarmLbfgs::refusal_spacing`](crate::methods::warm_lbfgs::WarmLbfgs::refusal_spacing) ends that line search instead, at the
 //! accepted step, once the next probe lies that close to a refused probe
 //! just before it.
 //!
