@@ -151,8 +151,14 @@ mod without_catalog {
             .expect("nm or llvm-nm is required to inspect symbols");
 
         let inspect = |path: &Path| {
-            let out = Command::new(nm)
-                .args(["-g", "--defined-only"])
+            let mut command = Command::new(nm);
+            command.args(["-g", "--defined-only"]);
+            // The objects of the standard library also carry bitcode. The nm
+            // of Xcode reads it first and refuses that of a newer LLVM.
+            if cfg!(target_os = "macos") {
+                command.arg("--no-llvm-bc");
+            }
+            let out = command
                 .arg(path)
                 .output()
                 .unwrap_or_else(|err| panic!("invoke {nm} on {}: {err}", path.display()));

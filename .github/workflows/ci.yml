@@ -530,11 +530,17 @@ jobs:
           print(rlib)
           print(static)
           ' > "$list"
+          # The objects of the standard library also carry bitcode. The nm of
+          # Xcode reads it first and refuses that of a newer LLVM.
+          inspect=(nm -g --defined-only)
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            inspect+=(--no-llvm-bc)
+          fi
           leaked=""
           while IFS= read -r artifact; do
             test -f "$artifact"
-            printf 'nm -g --defined-only %s\n' "$artifact"
-            symbols=$(nm -g --defined-only "$artifact")
+            printf '%s %s\n' "${inspect[*]}" "$artifact"
+            symbols=$("${inspect[@]}" "$artifact")
             hit=$(printf '%s\n' "$symbols" | grep -E '(_?rkr_|_?rkrdb_|_?mdb_|readcon_core|readcon_db)' || true)
             if [[ -n "$hit" ]]; then
               leaked="${leaked}${artifact}"$'\n'"${hit}"$'\n'
