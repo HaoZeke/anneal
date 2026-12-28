@@ -2,19 +2,22 @@
 //! The generic packing probe's potential calls are all on the ledger, and a
 //! walk that hits before the probe is offered does not pay for it.
 //!
-//! develop `983f6f69ea1555e51a71874870410966ac726616` has no probe. It hits
-//! Lennard-Jones 26, seed 2000, at 502 charged calls. The probe is offered
-//! at the top of the hop loop after `Config::packing_deferral` times nine
-//! hops, 36 hops by default, and the walk's hit comes after two hops. The
-//! default walk is therefore develop's walk and charges 502.
+//! Release 0.16.0 has no probe. It hits Lennard-Jones 26, seed 2000, at 425
+//! charged calls. The probe is offered at the top of the hop loop after
+//! `Config::packing_deferral` times nine hops, 36 hops by default, and the
+//! walk's hit comes after two hops. The default walk is therefore the walk
+//! of 0.16.0 and charges 425.
 //!
 //! With `packing_deferral = 0` the probe runs before the first hop and
-//! spends 325 potential calls, 931 before each candidate was screened
-//! against the walk's best. The same hit was then charged at
-//! 502 + 325 = 827. The candidates the screen refuses are audited one
-//! deferral later, here before the next hop, and the hit is now charged
-//! at 1712; with the audit never scheduled it is 827 again. The ledger,
-//! the improvement row and `outcome.charged` all say so.
+//! spends 324 potential calls, 1021 when each candidate is relaxed in full
+//! instead of screened against the walk's best. The same hit would then be
+//! charged at 425 + 324 = 749. The candidates the screen refuses are audited
+//! one deferral later, here before the next hop, for another 975 calls, and
+//! the hit is charged at 1724. The ledger, the improvement row and
+//! `outcome.charged` all say so.
+//!
+//! The counts belong to the quench of rgmin 1.6.2 and later. The one of
+//! 0.5.0 takes other steps: there the walk hits at 502.
 //!
 //! Lennard-Jones 38, seed 2000, is a walk that runs past the offer. The
 //! probe runs once, reaches the target and its calls are on the ledger.
@@ -33,8 +36,8 @@ const BUDGET: usize = 30_000;
 
 /// The energy-lattice arm charges its site scans straight to the ledger,
 /// with no potential call. The Lennard-Jones 26 walk is charged four calls
-/// that way. develop shows the same four: 498 potential calls against 502
-/// charged.
+/// that way. Release 0.16.0 shows the same four: 421 potential calls against
+/// 425 charged.
 const SITE_SCAN_CHARGE: usize = 4;
 
 struct Walk {
@@ -106,8 +109,8 @@ fn a_walk_hit_is_charged_for_every_potential_call_including_the_packing_probe() 
     let mut cfg = Config::recommended(26);
     cfg.packing_deferral = 0;
     let walk = walk(&cfg, 26, -108.315616);
-    assert_eq!(walk.at_hit, Some(1712), "hit spend");
-    assert_eq!(walk.outcome.charged, 1712, "charged calls");
+    assert_eq!(walk.at_hit, Some(1724), "hit spend");
+    assert_eq!(walk.outcome.charged, 1724, "charged calls");
     assert_eq!(walk.outcome.charged, walk.spent, "outcome and ledger agree");
     assert_eq!(
         walk.evaluations + SITE_SCAN_CHARGE,
@@ -118,12 +121,12 @@ fn a_walk_hit_is_charged_for_every_potential_call_including_the_packing_probe() 
 }
 
 #[test]
-fn a_walk_that_hits_before_the_offer_is_develops_walk_and_pays_nothing_for_the_probe() {
+fn a_walk_that_hits_before_the_offer_keeps_its_walk_and_pays_nothing_for_the_probe() {
     let cfg = Config::recommended(26);
     assert_eq!(cfg.packing_deferral, 4);
     let walk = walk(&cfg, 26, -108.315616);
-    assert_eq!(walk.at_hit, Some(502), "develop's hit spend");
-    assert_eq!(walk.outcome.charged, 502, "develop's charged calls");
+    assert_eq!(walk.at_hit, Some(425), "hit spend of 0.16.0");
+    assert_eq!(walk.outcome.charged, 425, "charged calls of 0.16.0");
     assert!(walk.outcome.hops < 36, "the hit came before the offer");
     assert_eq!(walk.evaluations + SITE_SCAN_CHARGE, walk.spent);
 }
@@ -138,12 +141,12 @@ fn a_walk_past_the_offer_runs_the_probe_once_and_charges_it() {
     );
     assert_eq!(
         walk.at_hit,
-        Some(3777),
-        "hit spend, develop's is 5527 and the unscreened probe's 3864"
+        Some(3726),
+        "hit spend, that of 0.16.0 is 9136 and the unscreened probe's 3853"
     );
-    assert_eq!(walk.outcome.charged, 3778, "charged calls");
+    assert_eq!(walk.outcome.charged, 3727, "charged calls");
     assert_eq!(walk.outcome.charged, walk.spent, "outcome and ledger agree");
-    assert_eq!(walk.evaluations, 3702, "potential calls");
+    assert_eq!(walk.evaluations, 3651, "potential calls");
     assert_eq!(
         walk.priced, 76,
         "lattice site scans priced, no potential call"
