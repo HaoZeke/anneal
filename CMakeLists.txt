@@ -26,12 +26,13 @@ string(REGEX REPLACE "^version = \"([^\"]+)\".*" "\\1" ANNEAL_VERSION "${_anneal
 project(anneal-core VERSION ${ANNEAL_VERSION} LANGUAGES C CXX)
 include(GNUInstallDirs)
 
-# Corrosion builds the Rust crate from Cargo.toml
+# Corrosion builds the Rust crate from Cargo.toml. Corrosion >= 0.6
+# implements corrosion_install for library targets (staticlib and cdylib).
 include(FetchContent)
 FetchContent_Declare(
     Corrosion
     GIT_REPOSITORY https://github.com/corrosion-rs/corrosion.git
-    GIT_TAG v0.5
+    GIT_TAG v0.6.1
 )
 FetchContent_MakeAvailable(Corrosion)
 
