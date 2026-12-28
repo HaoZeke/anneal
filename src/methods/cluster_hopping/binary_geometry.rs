@@ -190,7 +190,7 @@ pub(crate) fn polyicosahedral_cut(n: usize, join: IcosahedronJoin, nearest: f64)
     let mut centres = vec![0usize];
     while sites.len() < n {
         let host = match join {
-            IcosahedronJoin::Linear => *centres.last().expect("one centre"),
+            IcosahedronJoin::Linear => centres.last().copied().unwrap_or(0),
             IcosahedronJoin::Compact => (0..sites.len())
                 .filter(|site| !centres.contains(site))
                 .max_by(|&left, &right| {
@@ -381,11 +381,13 @@ fn icosahedron_vertices() -> [[f64; 3]; 12] {
 }
 
 fn icosahedron_faces(vertices: &[[f64; 3]; 12]) -> Vec<[[f64; 3]; 3]> {
-    let edge = (0..vertices.len())
+    let Some(edge) = (0..vertices.len())
         .flat_map(|i| ((i + 1)..vertices.len()).map(move |j| dist2(&vertices[i], &vertices[j])))
         .filter(|distance| *distance > 0.0)
         .min_by(f64::total_cmp)
-        .expect("an icosahedron has edges");
+    else {
+        return Vec::new();
+    };
     let tolerance = edge * f64::EPSILON.sqrt();
     let mut faces = Vec::new();
     for i in 0..vertices.len() {
