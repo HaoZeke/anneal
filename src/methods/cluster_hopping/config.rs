@@ -320,9 +320,10 @@ pub struct InvalidConfig(pub String);
 /// increase, and every index is below `n_atoms`.
 ///
 /// ```
-/// use anneal_core::methods::cluster_hopping::check_molecular_groups;
+/// use anneal_core::methods::cluster_hopping::{InvalidConfig, check_molecular_groups};
 /// assert!(check_molecular_groups(&[vec![0, 1, 2]], 3).is_ok());
-/// assert!(check_molecular_groups(&[vec![2, 1, 0]], 3).is_err());
+/// let refusal: InvalidConfig = check_molecular_groups(&[vec![2, 1, 0]], 3).unwrap_err();
+/// assert!(refusal.0.contains("increasing order"));
 /// assert!(check_molecular_groups(&[vec![0, 3]], 3).is_err());
 /// ```
 pub fn check_molecular_groups(groups: &[Vec<usize>], n_atoms: usize) -> Result<(), InvalidConfig> {

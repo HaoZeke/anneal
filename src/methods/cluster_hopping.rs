@@ -15617,7 +15617,15 @@ mod tests {
         use crate::potentials::PairPotential;
         // The spends of the open, the solving and the fully refused
         // catalogues, and of the refused catalogue's audit, counted at the
-        // potential.
+        // potential. Morse calls the exponential of the host's math library,
+        // which macOS and glibc round differently in the last bit, so its
+        // quenches take a different number of steps on each. Lennard-Jones
+        // has no such call and spends the same everywhere.
+        let morse = if cfg!(target_os = "macos") {
+            (1139, 446, 297, 1095)
+        } else {
+            (1014, 389, 297, 970)
+        };
         for (label, potential, reference, pinned) in [
             (
                 "lj38",
@@ -15625,12 +15633,7 @@ mod tests {
                 -173.928427,
                 (1458, 308, 296, 1412),
             ),
-            (
-                "m38r6",
-                PairPotential::morse(38, 6.0),
-                -157.477108,
-                (1014, 389, 297, 970),
-            ),
+            ("m38r6", PairPotential::morse(38, 6.0), -157.477108, morse),
         ] {
             let (open, open_spent, open_calls, _, open_audit, _) =
                 pair_catalogue(&potential, 38, &mut PackingScreen::open());

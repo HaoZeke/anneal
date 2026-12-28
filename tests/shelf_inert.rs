@@ -2,15 +2,17 @@
 //!
 //! The shelf quarantine records a geometry only after that plateau, and
 //! must not move a walk that never reaches one. Best, hops and charged
-//! calls pin LJ13, seed 2000, 1500 calls. `search_lennard_jones` is the
-//! monomorphized scalar walk.
+//! calls are the trajectory of release 0.16.0, which has no shelf, for LJ13,
+//! seed 2000, 1500 calls. They belong to the quench of rgmin 1.6.2 and later;
+//! the one of 0.5.0 takes other steps and makes 25 hops in the same calls.
+//! `search_lennard_jones` is the monomorphized scalar walk.
 
 use anneal_core::methods::cluster_hopping::{Config, Ledger};
 use anneal_core::methods::cluster_search::search_lennard_jones;
 use anneal_core::potentials::PairPotential;
 
 #[test]
-fn lj13_before_a_call_plateau_matches_develop() {
+fn lj13_before_a_call_plateau_keeps_the_walk_without_a_shelf() {
     anneal_core::install_rgpot_kernels!();
     let n = 13usize;
     let budget = 1500usize;

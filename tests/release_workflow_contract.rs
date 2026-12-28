@@ -917,7 +917,7 @@ fn ci_runs_default_everywhere_and_gates_macos_python() {
     let (_, macos) = step(features, "cargo test (all satisfiable features, macOS)");
     assert_eq!(
         script(linux),
-        [r#"cargo test --features "$CI_FEATURES,lammps""#]
+        [r#"cargo test --features "$CI_FEATURES,lammps,profile""#]
     );
     assert_eq!(script(macos), [r#"cargo test --features "$CI_FEATURES""#]);
     assert_eq!(linux["if"].as_str(), Some("runner.os != 'macOS'"));
@@ -1028,9 +1028,10 @@ fn ci_may_trim_debuginfo_never_optimisation_or_checks() {
     }
 }
 
-// Linux jobs add `lammps` to this list themselves. `gpr` has no package a
-// runner can fetch, and `nng-transport` gates no source and builds nng
-// through cmake.
+// Linux jobs add `lammps` to this list themselves, and the Linux test job
+// `profile`, which needs a `capnp` that macOS runners lack. `gpr` has no
+// package a runner can fetch, and `nng-transport` gates no source and builds
+// nng through cmake.
 #[test]
 fn ci_feature_list_names_only_features_a_runner_can_build() {
     let workflow = ci();
@@ -1043,7 +1044,7 @@ fn ci_feature_list_names_only_features_a_runner_can_build() {
     for wanted in ["ira", "capi", "python", "rgpot-ex"] {
         assert!(features.contains(&wanted), "CI_FEATURES lacks {wanted}");
     }
-    for excluded in ["lammps", "gpr", "nng-transport"] {
+    for excluded in ["lammps", "gpr", "nng-transport", "profile"] {
         assert!(
             !features.contains(&excluded),
             "CI_FEATURES holds {excluded}"
@@ -1052,20 +1053,19 @@ fn ci_feature_list_names_only_features_a_runner_can_build() {
 }
 
 /// A feature that a runner can build is tested in CI from the day it exists:
-/// it is in `CI_FEATURES`, or a feature in there turns it on.
+/// it is in `CI_FEATURES` or a default feature, or one of those turns it on.
+/// The feature job passes `--features` and keeps the default features.
 #[test]
 fn ci_feature_list_covers_every_feature_a_runner_can_build() {
-    let manifest: toml::Table = include_str!("../Cargo.toml").parse().expect("Cargo.toml");
+    let manifest: toml::Table = source_manifest().parse().expect("Cargo.toml");
     let features = manifest["features"].as_table().expect("[features]");
     let workflow = ci();
     let mut enabled: BTreeSet<&str> = workflow["env"]["CI_FEATURES"]
         .as_str()
         .expect("CI_FEATURES")
         .split(',')
+        .chain(["default"])
         .collect();
-    // `cargo test --features "$CI_FEATURES"` runs without `--no-default-features`,
-    // so `default` (and every feature it implies, such as `catalog`) is active too.
-    enabled.insert("default");
     loop {
         let implied: BTreeSet<&str> = enabled
             .iter()
@@ -1080,21 +1080,10 @@ fn ci_feature_list_covers_every_feature_a_runner_can_build() {
         enabled.extend(implied);
     }
 
-    // `profile` compiles Cap'n Proto schemas via `capnp`, which macOS runners
-    // do not install; the Linux `lint` job installs `capnproto` and checks it
-    // under `--all-features`.
-    let (_, lint_deps) = step(job(&workflow, "lint"), "Build all-feature dependencies");
-    assert!(
-        script(lint_deps)
-            .iter()
-            .any(|line| line.contains("capnproto")),
-        "lint job must install capnproto so --all-features covers profile"
-    );
-
-    // `lammps` joins the list on Linux, `profile` is linted under `--all-features`
-    // on Linux with `capnproto`, and `gpr` needs a library that no runner can
-    // fetch. `python-host` only leaves out the entry point that `python` compiles.
-    let elsewhere = ["default", "lammps", "gpr", "profile", "python-host"];
+    // `lammps` and `profile` join the list on Linux, and `gpr` needs a
+    // library that no runner can fetch. `python-host` only leaves out the
+    // entry point that `python` compiles.
+    let elsewhere = ["lammps", "profile", "gpr", "python-host"];
     let missing: Vec<&str> = features
         .keys()
         .map(String::as_str)
@@ -1743,15 +1732,11 @@ fn cbindgen_is_installed_at_one_exact_version_from_its_lockfile() {
     let mut installs = 0;
     for (file, workflow) in every_workflow() {
         for (name, job) in workflow["jobs"].as_mapping().expect("jobs") {
-            let Some(job_steps) = job.get("steps").and_then(Value::as_sequence) else {
-                assert!(
-                    job.get("uses").is_some(),
-                    "{file}, job {} has neither steps nor reusable workflow uses",
-                    name.as_str().unwrap()
-                );
+            // A job that calls a reusable workflow has no steps of its own.
+            if job.get("uses").is_some() {
                 continue;
-            };
-            for step in job_steps {
+            }
+            for step in steps(job) {
                 let at = format!(
                     "{file}, job {}, step {:?}",
                     name.as_str().unwrap(),
@@ -1981,7 +1966,8 @@ fn the_native_archive_ships_a_prefix_relative_pkg_config_file() {
 
     // What the .pc file names is what the archive holds: the library
     // cargo-c names, in lib/, and headers in include/.
-    let manifest: toml::Table = source_manifest().parse().unwrap();
+    let source = source_manifest();
+    let manifest: toml::Table = source.parse().unwrap();
     let capi = &manifest["package"]["metadata"]["capi"];
     let library = capi["library"]["name"].as_str().unwrap();
     let cells = native["strategy"]["matrix"]["include"]
@@ -2004,7 +1990,21 @@ fn the_native_archive_ships_a_prefix_relative_pkg_config_file() {
     std::fs::create_dir_all(root.join("include/dlpack")).unwrap();
     std::fs::create_dir_all(root.join("lib")).unwrap();
     std::fs::write(scratch.join("libs.txt"), "-lgcc_s -lm\n-ldl\n").unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    // The generator reads the manifest above its own folder. In an unpacked
+    // crate that is the one Cargo rewrote, without `[workspace.package]`, so
+    // it runs beside a copy of the source manifest, as in the release job.
+    let repo = scratch.join("repo");
+    std::fs::create_dir_all(repo.join("scripts")).unwrap();
+    std::fs::write(repo.join("Cargo.toml"), &source).unwrap();
+    for name in ["native_pkgconfig.py", "anneal_version.py"] {
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("scripts")
+                .join(name),
+            repo.join("scripts").join(name),
+        )
+        .unwrap();
+    }
     let run = Command::new("python3")
         .arg(repo.join("scripts/native_pkgconfig.py"))
         .arg(&root)
@@ -2078,7 +2078,6 @@ fn the_native_archive_ships_a_prefix_relative_pkg_config_file() {
             version
         );
     }
-    std::fs::remove_dir_all(&scratch).unwrap();
 
     // Without the list the generator still writes a .pc file, and an empty
     // list file is an error, not a silently incomplete static link line.
@@ -2095,6 +2094,7 @@ fn the_native_archive_ships_a_prefix_relative_pkg_config_file() {
         .unwrap();
     assert!(!run.status.success(), "an empty libs file was accepted");
     std::fs::remove_dir_all(&empty).unwrap();
+    std::fs::remove_dir_all(&scratch).unwrap();
 }
 
 #[test]
@@ -2184,22 +2184,39 @@ fn native_release_cross_builds_aarch64_linux_without_secrets() {
         Some("${{ matrix.target }}")
     );
 
-    // The release attaches every tarball the job uploads through the shared
-    // release action whose artifact glob matches `anneal-core-*`.
+    // The release attaches every tarball the job uploads. The shared release
+    // action downloads the artifacts its pattern names and attaches every
+    // file they hold.
     let release_job = job(&workflow, "github-release");
-    let uses = |prefix: &str| {
-        steps(release_job)
-            .iter()
-            .find(|s| s["uses"].as_str().is_some_and(|u| u.starts_with(prefix)))
-            .unwrap_or_else(|| panic!("github-release has no {prefix}"))
-    };
-    let shared_release = uses("stackhands/.github/.github/actions/release@");
-    let artifacts = shared_release["with"]["artifacts"]
+    assert!(needs(release_job).contains("native-libs"));
+    let action = first_use(release_job, "stackhands/.github/.github/actions/release@");
+    let publish = &steps(release_job)[action];
+    assert_binding(publish);
+    let patterns: Vec<&str> = publish["with"]["artifacts"]
         .as_str()
-        .expect("github-release artifacts glob");
-    assert!(
-        artifacts.contains("anneal-core-*"),
-        "github-release artifacts glob omits anneal-core-*: {artifacts}"
+        .and_then(|braced| braced.strip_prefix('{')?.strip_suffix('}'))
+        .expect("a brace list of artifact names")
+        .split(',')
+        .collect();
+    for name in &names {
+        assert!(
+            patterns
+                .iter()
+                .any(|pattern| match pattern.strip_suffix('*') {
+                    Some(prefix) => name.starts_with(prefix),
+                    None => name == pattern,
+                }),
+            "the release does not take {name}: {patterns:?}"
+        );
+    }
+    let upload = &steps(native)[first_use(native, "actions/upload-artifact@")];
+    assert_eq!(
+        upload["with"]["name"].as_str(),
+        Some("${{ matrix.artifact }}")
+    );
+    assert_eq!(
+        upload["with"]["path"].as_str(),
+        Some("${{ matrix.artifact }}.tar.gz")
     );
 }
 

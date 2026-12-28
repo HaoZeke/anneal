@@ -2,10 +2,10 @@
 //! `plateau_heat` is an acceptance temperature. Each test pins a walk
 //! that moves when one heated site is reverted.
 //!
-//! The fingerprints belong to the quench of rgmin 2.1.0. A quench that takes
-//! other steps gives other walks, and a walk can then miss the site its test
-//! names. Recording new values therefore includes reverting each site once,
-//! to see that its test fails.
+//! The fingerprints belong to the quench of rgmin 1.6.2 and later; 2.1.0 gives
+//! the same walks. A quench that takes other steps gives other walks, and a
+//! walk can then miss the site its test names. Recording new values therefore
+//! includes reverting each site once, to see that its test fails.
 
 use anneal_core::methods::cluster_hopping::{
     Config, ContinuousSymmetry, Ledger, Outcome, random_cluster_in_radius, run_with_gradient,
@@ -91,9 +91,12 @@ fn a_chain_without_a_plateau_walks_the_preset_trajectory() {
     assert_eq!(hot.accepted_transitions, cold.accepted_transitions);
 }
 
-/// `energy_lattice` is off, which also gates the generic packing probe
-/// in `run_full`. `cold` pins the preset walk and `hot` enables
-/// `plateau_heat` so `PLATEAU_HEAT_CAP` governs the metropolis heat.
+/// `energy_lattice` is off, which also gates the generic packing probe, so
+/// the shelf is the only thing between these walks and those of release
+/// 0.16.0. A plateau puts the geometry the chain stands on onto the shelf,
+/// and a landing on it is refused. The preset walk refuses eleven landings
+/// that way and the heated walk thirteen. With `tabu_on_stall` off nothing
+/// is put on the shelf, and both walks are those of 0.16.0, to the last bit.
 #[test]
 fn metropolis_heat_follows_the_plateau() {
     let mut cfg = Config::recommended(ATOMS);
@@ -105,11 +108,27 @@ fn metropolis_heat_follows_the_plateau() {
     assert_eq!(cold_fp, 0x0a3a1a424f5a0851, "preset walk");
     assert_ne!(hot_fp, cold_fp, "temperature *= heat");
     assert_eq!(hot_fp, 0x1220718af451c37c, "PLATEAU_HEAT_CAP");
+
+    cfg.tabu_on_stall = false;
+    let (cold, hot) = pair(&cfg, 30_000, 2000);
+    assert_eq!(
+        fingerprint(&cold),
+        0x419a9210b90e8965,
+        "without the shelf the preset walk is that of 0.16.0"
+    );
+    assert_eq!(
+        fingerprint(&hot),
+        0x8e2175d77a223cd6,
+        "without the shelf the heated walk is that of 0.16.0"
+    );
 }
 
-/// `energy_lattice` is on, combining the generic packing probe, its
-/// refusal audit, and the observed-basis stall probe. `cold` pins the
-/// preset walk and `hot` pins the `heat * cfg.temperature` exchange path.
+/// Two things move these walks from those of release 0.16.0: the shelf, as
+/// in the test above, and the generic packing probe. The probe is offered at
+/// hop 36 and its refusals are audited at hop 72, and both walks run past
+/// that, so its calls come out of the budget the walk has left. With the
+/// probe suppressed and the shelf off, both walks are those of 0.16.0, to
+/// the last bit.
 #[test]
 fn lattice_exchange_follows_the_plateau() {
     let mut cfg = Config::recommended(ATOMS);
@@ -121,11 +140,25 @@ fn lattice_exchange_follows_the_plateau() {
         0x452eb09c03389282,
         "heat * cfg.temperature"
     );
+
+    cfg.suppress_generic_packings = true;
+    cfg.tabu_on_stall = false;
+    let (cold, hot) = pair(&cfg, 30_000, 2000);
+    assert_eq!(
+        fingerprint(&cold),
+        0xab0188721d023661,
+        "without probe and shelf the preset walk is that of 0.16.0"
+    );
+    assert_eq!(
+        fingerprint(&hot),
+        0x19bbb027527de403,
+        "without probe and shelf the heated walk is that of 0.16.0"
+    );
 }
 
-/// `energy_lattice` is off and the observed-basis probe never fires in
-/// this 8_000-call walk, so these pins are the same on develop, on the
-/// branch before and after its merges, and on the merged tree.
+/// `energy_lattice` is off, so the generic packing probe is not offered, and
+/// no landing of this 8_000-call walk is on the shelf. Both pins are the
+/// walks of release 0.16.0.
 #[test]
 fn a_new_lowest_returns_the_walk_to_the_preset() {
     let mut cfg = Config::recommended(ATOMS);

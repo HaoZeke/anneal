@@ -19,11 +19,12 @@ env:
   # built. macOS runners do not install it, so this list stays without
   # it. `profile` also stays out of `CI_FEATURES` because `rgpot-core/profile`
   # compiles Cap'n Proto schemas via `capnp`, which macOS runners do not
-  # install; the Linux `lint` job installs `capnproto` so `--all-features`
-  # lints it. `gpr` stays out because `libgpr_optim` is not a package a
-  # runner can fetch. `nng-transport` is excluded because it gates no
-  # source at all yet and its dependency builds the nng C library
-  # through cmake; put it back the day it does.
+  # install. The Linux `lint` and `test` jobs install `capnproto`:
+  # `--all-features` lints it, and the Linux test step appends it. `gpr`
+  # stays out because `libgpr_optim` is not a package a runner can fetch.
+  # `nng-transport` is excluded because it gates no source at all yet and
+  # its dependency builds the nng C library through cmake; put it back the
+  # day it does.
   CI_FEATURES: ira,graphkey,featomic,rgdesc,conf,vesin-nl,bank-rpc,history-nng,capi,python,rgpot-ex
   # The test profile keeps opt-level 2, debug assertions and overflow
   # checks. Full DWARF in the ~270 anneal-core test and example units
@@ -287,7 +288,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends gfortran liblapack-dev liblammps-dev
+            sudo apt-get install -y --no-install-recommends gfortran liblapack-dev liblammps-dev capnproto
             test -f /usr/lib/x86_64-linux-gnu/liblammps.so
             echo "LAMMPS_LIB_DIR=/usr/lib/x86_64-linux-gnu" >> "$GITHUB_ENV"
             fortran=gfortran
@@ -341,7 +342,7 @@ jobs:
       # still passes the lookup flag when it builds the wheel.
       - name: cargo test (all satisfiable features)
         if: runner.os != 'macOS'
-        run: cargo test --features "$CI_FEATURES,lammps"
+        run: cargo test --features "$CI_FEATURES,lammps,profile"
 
       - name: cargo test (all satisfiable features, macOS)
         if: runner.os == 'macOS'

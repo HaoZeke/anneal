@@ -5891,7 +5891,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "low[0] must be strictly less than high[0]")]
+    #[should_panic(expected = "low must not exceed high in any coordinate")]
     fn portfolio_rejects_inverted_bounds() {
         struct BadBox {
             bounds: Bounds<f64>,
