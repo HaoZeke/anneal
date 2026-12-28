@@ -1,5 +1,5 @@
 # Copyright (c) anneal developers
-"""Opt-in reproducible archives from scripts/meson_cargo_build.py.
+"""Reproducible localized archives and optional path remapping from scripts/meson_cargo_build.py.
 
 The Linux tests build a tiny staticlib twice and also drive ``main`` through
 an ``ar`` shim on ``PATH``. CI collects this file because it lives under
@@ -603,33 +603,6 @@ def _real_ar_accepts_d(tmp_path: Path) -> bool:
     return result.returncode == 0 and archive.is_file()
 
 
-def _path_ar_stores_dates(tmp_path: Path) -> bool:
-    """True when ``ar`` on ``PATH`` stores the date of a member without ``D``.
-
-    Binutils decides this at its own build. Debian and Ubuntu choose the
-    deterministic default, the upstream default stores the real date.
-    """
-    ar = shutil.which("ar")
-    assert ar is not None
-    member = tmp_path / "dated-member"
-    member.write_bytes(b"member\n")
-    os.utime(member, (int(_STAMP_MTIME), int(_STAMP_MTIME)))
-    archive = tmp_path / "dated.a"
-    subprocess.check_call([ar, "rc", str(archive), str(member)])
-    return int(_headers(archive)[0]["mtime"]) == int(_STAMP_MTIME)
-
-
-def _without_dates(path: Path) -> bytes:
-    """The archive with a blank date in every header, all else unchanged."""
-    data = bytearray(path.read_bytes())
-    index = 8
-    for row in _headers(path):
-        data[index + 16 : index + 28] = b" " * 12
-        index += 60 + int(row["size"]) + int(row["size"]) % 2
-    assert index == len(data)
-    return bytes(data)
-
-
 def _assemble_object(tmp_path: Path) -> Path:
     obj = tmp_path / "foo.o"
     source = tmp_path / "foo.s"
@@ -639,9 +612,17 @@ def _assemble_object(tmp_path: Path) -> Path:
     return obj
 
 
-def _shipped_calls(log: Path, out: Path) -> list[list[str]]:
+def _shipped_calls(log: Path, out: Path, *, staged: bool = False) -> list[list[str]]:
     invocations = [ast.literal_eval(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    final = [args for args in invocations if str(out) in args]
+    final = []
+    for args in invocations:
+        archive = Path(args[2])
+        if staged:
+            if archive.name == out.name and archive.parent.parent == out.parent:
+                assert not archive.parent.exists()
+                final.append(args)
+        elif archive == out:
+            final.append(args)
     assert final, invocations
     return final
 
@@ -649,7 +630,7 @@ def _shipped_calls(log: Path, out: Path) -> list[list[str]]:
 def test_stamping_shim_is_cleared_only_on_the_shipped_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``ar`` on PATH writes a real mtime and uid. Opt-in zeros the archive that ships.
+    """``ar`` on PATH writes a real mtime and uid. Packing zeros the archive that ships.
 
     ``ar sD`` before ``ld -r`` does not: the shim stamps the final ``ar crs``
     write, and that is the archive a consumer links. This shim forwards to
@@ -757,17 +738,9 @@ def test_linux_shim_on_path_and_merged_rustflags(
         default_out,
         opt_in=False,
     )
-    default_headers = _headers(default_out)
-    assert any(int(row["mtime"]) == int(_STAMP_MTIME) for row in default_headers)
-    assert any(int(row["uid"]) == int(_STAMP_UID) for row in default_headers)
-    assert any(int(row["gid"]) == int(_STAMP_GID) for row in default_headers)
-    default_calls = [
-        ast.literal_eval(line)
-        for line in (tmp_path / "ar.log").read_text(encoding="utf-8").splitlines()
-    ]
-    default_final = [args for args in default_calls if str(default_out) in args]
-    assert default_final, default_calls
-    assert all(args[1] == "crs" for args in default_final), default_final
+    _assert_zero_owners(default_out)
+    default_final = _shipped_calls(tmp_path / "ar.log", default_out, staged=True)
+    assert all(args[1] == "crsD" for args in default_final), default_final
 
     # debuginfo is what embeds the absolute source path. Release does not.
     monkeypatch.setenv(
@@ -791,12 +764,7 @@ def test_linux_shim_on_path_and_merged_rustflags(
     assert f"{root.resolve()}=/source" in "".join(recorded)
     assert f"{cargo_home.resolve()}=/cargo" in "".join(recorded)
     assert flag_log.with_suffix(".rustflags").read_text(encoding="utf-8") == "<unset>"
-    opt_calls = [
-        ast.literal_eval(line)
-        for line in (tmp_path / "ar.log").read_text(encoding="utf-8").splitlines()
-    ]
-    opt_final = [args for args in opt_calls if str(opt_out) in args]
-    assert opt_final, opt_calls
+    opt_final = _shipped_calls(tmp_path / "ar.log", opt_out, staged=True)
     assert any(args[1] == "crsD" for args in opt_final), opt_final
     opt_bytes = opt_out.read_bytes()
     assert str(root).encode() not in opt_bytes
@@ -830,9 +798,8 @@ def test_archiver_without_d_still_ships_a_zeroed_archive(
     MODULE._AR_SUPPORTS_D.clear()
     _build(monkeypatch, cargo, root, tmp_path / "target", out, opt_in=True)
     _assert_zero_owners(out)
-    calls = [ast.literal_eval(line) for line in log.read_text(encoding="utf-8").splitlines()]
-    final = [args for args in calls if str(out) in args]
-    assert final, calls
+    final = _shipped_calls(log, out, staged=True)
+    assert all(args[1] == "crs" for args in final), final
     assert all("D" not in args[1] for args in final), final
 
 
@@ -858,27 +825,22 @@ def test_same_path_is_already_identical_and_opt_in_strips_paths(
         out_dir.mkdir()
         return target, out_dir / LIB_NAME
 
-    # Two clean builds of the same paths match with the opt-in unset; the
-    # script does not rewrite that archive. An `ar` that stores dates dates
-    # the symbol table and the member with the time of each build, so there
-    # the comparison leaves the dates out and nothing else.
-    contents = _without_dates if _path_ar_stores_dates(tmp_path) else Path.read_bytes
+    # Compare every byte, including the dates and owner fields.
     plain_target = tmp_path / "target-plain"
     plain_out = tmp_path / "out-plain" / LIB_NAME
     plain_out.parent.mkdir()
     _build(monkeypatch, cargo, root, plain_target, plain_out, opt_in=False)
-    plain_a = contents(plain_out)
+    plain_a = plain_out.read_bytes()
     shutil.rmtree(plain_target)
     plain_out.unlink()
     _build(monkeypatch, cargo, root, plain_target, plain_out, opt_in=False)
-    plain_b = contents(plain_out)
+    plain_b = plain_out.read_bytes()
     assert plain_a == plain_b
     assert str(root).encode() in plain_a
-    # GNU ar leaves the long-name member's date blank. The opt-in rewrite
-    # stores an explicit zero, so a blank date shows this build was not rewritten.
+    _assert_zero_owners(plain_out)
     string_table = [row for row in _headers(plain_out) if bytes(row["name"]).rstrip() == b"//"]
     assert string_table
-    assert bytes(string_table[0]["mtime"]).strip() == b""
+    assert bytes(string_table[0]["mtime"]).strip() == b"0"
 
     target_c, out_c = fresh("remap-a")
     _build(monkeypatch, cargo, root, target_c, out_c, opt_in=True)
