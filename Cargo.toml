@@ -184,16 +184,16 @@ proptest  = "1"
 tempfile = "3"
 capnp = "0.21"
 capnp-rpc = "0.21"
-# rgpot-core 3.8.0 generates its schema with capnp 0.20. The profile
+# rgpot-core 4.1.0 generates its schema with capnp 0.20. The profile
 # test builds a PotentialConfig with that same crate.
 capnp20 = { package = "capnp", version = "=0.20.6" }
 futures = "0.3"
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["compat"] }
-# rgpot-core 3.8.0 depends on eindir-core 0.6, which is not the copy this
-# crate uses.
+# The rgpot examples pass eindir-core types to rgpot-core, so both have to use
+# the same eindir-core.
 # Do not enable rgpot-core/rpc: that needs a host capnp compiler.
-rgpot-core = "3.8.0"
+rgpot-core = "4.1.0"
 libloading = "0.8"
 # The workflow contract tests parse .github/workflows/release.yml and ci.yml.
 serde_yaml_ng = "0.10"

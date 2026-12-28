@@ -587,11 +587,11 @@ pub const PETMAD_MODEL_NAME: &str = "pet-mad-xs-v1.5.0.pt";
 /// Device recorded for the PET-MAD force call.
 pub const PETMAD_DEVICE: &str = "cpu";
 
-/// rgpot-core checksum in `Cargo.lock`. The crate is registry 3.8.0.
-pub const RGPOT_REV: &str = "0c74535a45a0b7978a14c1451df8f49ce03b0bf10223d646a2e96013f8c5f57e";
+/// rgpot-core checksum in `Cargo.lock`. The crate is registry 4.1.0.
+pub const RGPOT_REV: &str = "185da55a181ebe4a32616421345d5570b543db266551132c34bf09027f88f177";
 
 /// rgpot-core version this tree links.
-pub const RGPOT_VERSION: &str = "3.8.0";
+pub const RGPOT_VERSION: &str = "4.1.0";
 
 /// rgpot commit of the GFN2 engine (`libxtb_engine.so`).
 ///

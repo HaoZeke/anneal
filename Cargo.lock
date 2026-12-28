@@ -53,7 +53,7 @@ dependencies = [
  "libc",
  "libloading",
  "libm",
- "linkcell",
+ "linkcell 0.8.8",
  "metatensor",
  "nauty-pet",
  "ndarray 0.17.2",
@@ -1539,6 +1539,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "linkcell"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96ccb455b7d772b0f9fa25149987a957110be6f605e727338b8e0ac381a97d32"
+dependencies = [
+ "cc",
+ "minimage",
+]
+
+[[package]]
 name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2533,7 +2543,7 @@ checksum = "53b746aa3edcf7bbba6fca837ec0b0683df26736312505bb06764a63e87c49b6"
 dependencies = [
  "faer",
  "libm",
- "linkcell",
+ "linkcell 0.8.8",
  "minimage",
  "ndarray 0.17.2",
  "rgsafemath-core 0.11.0",
@@ -2562,15 +2572,17 @@ dependencies = [
 
 [[package]]
 name = "rgpot-core"
-version = "3.8.0"
+version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c74535a45a0b7978a14c1451df8f49ce03b0bf10223d646a2e96013f8c5f57e"
+checksum = "185da55a181ebe4a32616421345d5570b543db266551132c34bf09027f88f177"
 dependencies = [
  "capnp 0.20.6",
  "capnpc",
+ "cc",
  "dlpk",
- "eindir-core 0.6.0",
+ "eindir-core 0.8.1",
  "libloading",
+ "linkcell 0.9.0",
  "maryada",
 ]
 
@@ -2593,7 +2605,7 @@ dependencies = [
  "eindir-core 0.6.0",
  "either",
  "faer",
- "linkcell",
+ "linkcell 0.8.8",
  "minimage",
  "ndarray 0.17.2",
  "rayon",
