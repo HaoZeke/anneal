@@ -6,7 +6,9 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use crate::cool::Cooling;
+use crate::error::InputError;
 use crate::history::{EpochLine, History, State};
+use crate::input;
 use crate::sampler::{Sampler, improves};
 use crate::variant::SaVariant;
 
@@ -334,6 +336,130 @@ where
         }
     }
     best_history.unwrap_or_else(|| panic!("n_starts.max(1) guarantees at least one chain"))
+}
+
+/// Refuse a run whose history no allocator can hold. Each epoch costs a line
+/// of five words, a flag, and a copy when the flags are computed.
+pub(crate) fn reserve_history(
+    n_epochs: usize,
+    steps_per_epoch: usize,
+    max_evals: Option<usize>,
+) -> Result<(), InputError> {
+    const WORDS_PER_EPOCH: usize = 8;
+    let epochs = match steps_within(max_evals).checked_div(steps_per_epoch) {
+        Some(full) => n_epochs.min(full.saturating_add(1)),
+        None => n_epochs,
+    };
+    input::reserve(
+        &format!("a history of {epochs} epochs"),
+        epochs.checked_mul(WORDS_PER_EPOCH),
+    )
+}
+
+fn some_evals(max_evals: Option<usize>) -> Result<(), InputError> {
+    if max_evals == Some(0) {
+        return Err(input::argument(
+            "max_evals must be at least 1: the start costs one evaluation",
+        ));
+    }
+    Ok(())
+}
+
+/// Checked form of [`run_rs_variant_from`].
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] unless the box is finite with `low < high` on each
+/// axis, [`InputError::Argument`] for an `x0` of the wrong length, not finite
+/// or outside the box, and for `max_evals` of zero, and
+/// [`InputError::Memory`] for a history that the allocator cannot hold.
+pub fn try_run_rs_variant_from<O, C, N, M, A>(
+    variant: SaVariant<f64, O, C, N, M, A>,
+    n_epochs: usize,
+    steps_per_epoch: usize,
+    seed: u64,
+    x0: Option<ndarray::Array1<f64>>,
+    max_evals: Option<usize>,
+) -> Result<History, InputError>
+where
+    O: eindir_core::Objective<f64> + Send + Sync,
+    C: Cooling<f64> + Clone,
+    N: crate::neigh::Neighborhood<f64>,
+    M: crate::movekernel::MoveKernel<f64>,
+    A: crate::accept::AcceptRule<f64>,
+{
+    let bounds = variant.obj.bounds();
+    input::search_box(bounds)?;
+    some_evals(max_evals)?;
+    if let Some(x0) = &x0 {
+        input::start_inside("x0", x0.view(), bounds)?;
+    }
+    reserve_history(n_epochs, steps_per_epoch, max_evals)?;
+    Ok(run_rs_variant_from(
+        variant,
+        n_epochs,
+        steps_per_epoch,
+        seed,
+        x0,
+        max_evals,
+    ))
+}
+
+/// Checked form of [`run_rs_qmc_variant_from`].
+///
+/// A fixed axis is allowed. So is an infinite wall, which the starts treat as
+/// [`run_rs_qmc_variant_from`] does; [`crate::try_boltzmann_in_box`] and its
+/// siblings refuse one for the moves that reflect at it.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] for a box that is empty, not ordered or not a
+/// number, [`InputError::Argument`] for an `x0` of the wrong length, not
+/// finite or outside the box, and for zero `n_starts` or `max_evals`, and
+/// [`InputError::Memory`] for starts or a history that the allocator cannot
+/// hold.
+pub fn try_run_rs_qmc_variant_from<O, C, N, M, A>(
+    variant: SaVariant<f64, O, C, N, M, A>,
+    n_starts: usize,
+    n_epochs: usize,
+    steps_per_epoch: usize,
+    seed: u64,
+    x0: Option<ndarray::Array1<f64>>,
+    max_evals: Option<usize>,
+) -> Result<History, InputError>
+where
+    O: eindir_core::Objective<f64> + Send + Sync,
+    C: Cooling<f64> + Clone,
+    N: crate::neigh::Neighborhood<f64>,
+    M: crate::movekernel::MoveKernel<f64>,
+    A: crate::accept::AcceptRule<f64>,
+{
+    let bounds = variant.obj.bounds();
+    input::try_bounds(bounds.low.clone(), bounds.high.clone(), bounds.slack)?;
+    if bounds.low.is_empty() {
+        return Err(InputError::Bounds(
+            "bounds must have at least one dimension".into(),
+        ));
+    }
+    input::at_least("n_starts", n_starts, 1)?;
+    some_evals(max_evals)?;
+    if let Some(x0) = &x0 {
+        input::start_inside("x0", x0.view(), bounds)?;
+    }
+    input::reserve(
+        &format!("n_starts = {n_starts} starts"),
+        n_starts.checked_mul(bounds.dims),
+    )?;
+    reserve_history(n_epochs, steps_per_epoch, max_evals)?;
+    Ok(run_rs_qmc_variant_from(
+        variant,
+        n_starts,
+        n_epochs,
+        steps_per_epoch,
+        seed,
+        x0,
+        max_evals,
+    ))
 }
 
 /// [`run_rs_variant_from`] with no evaluation cap.

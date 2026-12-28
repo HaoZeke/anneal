@@ -64,12 +64,18 @@ pub struct History {
 }
 
 impl History {
-    /// Constructs an empty `History` with the given epoch capacity.
+    /// Constructs an empty `History` for a run of up to `n_epochs` epochs.
+    ///
+    /// The capacity is a hint. `n_epochs` is the length of the cooling
+    /// schedule, which a cap on the evaluations can end long before, so no
+    /// more than 65536 epochs are reserved ahead of the run.
     pub fn with_capacity(n_epochs: usize, best: FPair<f64>) -> Self {
+        const RESERVED_EPOCHS: usize = 1 << 16;
+        let reserved = n_epochs.min(RESERVED_EPOCHS);
         Self {
-            epochs: Vec::with_capacity(n_epochs),
+            epochs: Vec::with_capacity(reserved),
             best,
-            stationarity_flags: Vec::with_capacity(n_epochs),
+            stationarity_flags: Vec::with_capacity(reserved),
         }
     }
 

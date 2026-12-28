@@ -67,6 +67,37 @@ impl SoapSpec {
             ..unit
         }
     }
+
+    /// Whether a descriptor can be built at this resolution.
+    ///
+    /// ```
+    /// use anneal_core::soap::SoapSpec;
+    /// assert!(SoapSpec::default().check().is_ok());
+    /// let empty = SoapSpec { n_max: 0, ..SoapSpec::default() };
+    /// assert!(empty.check().is_err());
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`](crate::InputError::Argument) without a radial
+    /// function or without a finite positive cutoff, and
+    /// [`InputError::Memory`](crate::InputError::Memory) for a row that does
+    /// not fit in memory.
+    pub fn check(&self) -> Result<(), crate::InputError> {
+        crate::input::at_least("n_max", self.n_max, 1)?;
+        crate::input::positive("rcut", self.rcut_nn)?;
+        // At most `(l_max + 1)^3` triples of angular momenta per radial
+        // function.
+        let row = self
+            .l_max
+            .checked_add(1)
+            .and_then(|l| l.checked_pow(3))
+            .and_then(|triples| triples.checked_mul(self.n_max));
+        crate::input::reserve(
+            "a descriptor row of n_max radial and l_max angular terms",
+            row,
+        )
+    }
 }
 
 /// Common-neighbour contact cutoff of [`SoapSpec::default`].

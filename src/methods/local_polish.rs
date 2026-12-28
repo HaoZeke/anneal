@@ -10,6 +10,8 @@ use rand::{Rng, SeedableRng};
 
 use crate::accept::{AcceptRule, TsallisAccept};
 use crate::cool::{Cooling, TsallisCool};
+use crate::error::InputError;
+use crate::input;
 use crate::movekernel::{MoveKernel, Reflected, TsallisVisit};
 
 const ARMIJO_SUFFICIENT_DECREASE: f64 = 1e-4;
@@ -1089,4 +1091,333 @@ where
         polished_projected_grad_norms,
         polished_stationary,
     }
+}
+
+fn polish_settings(step0: f64, grad_tol: f64) -> Result<(), InputError> {
+    input::positive("step0", step0)?;
+    input::non_negative("grad_tol", grad_tol)
+}
+
+/// Checked form of [`projected_gradient_polish`]. `x0` is clipped onto the
+/// box, and an axis with `low == high` keeps its value.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] for a box that is not finite or not ordered, and
+/// [`InputError::Argument`] for an `x0` of the wrong length or not finite, no
+/// `max_fevals`, a `step0` that is not finite and positive, or a `grad_tol`
+/// that is not finite and non-negative.
+pub fn try_projected_gradient_polish<O, G>(
+    obj: &O,
+    gradient: &G,
+    x0: Array1<f64>,
+    max_fevals: usize,
+    step0: f64,
+    grad_tol: f64,
+) -> Result<LocalPolishResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    let bounds = obj.bounds();
+    input::search_box_with_fixed_axes(bounds)?;
+    input::start("x0", x0.view(), bounds)?;
+    input::at_least("max_fevals", max_fevals, 1)?;
+    polish_settings(step0, grad_tol)?;
+    Ok(projected_gradient_polish(
+        obj, gradient, x0, max_fevals, step0, grad_tol,
+    ))
+}
+
+/// Numbers held by `n` screened starts: the design, its clipped copy, the
+/// values, and each kept point with its value.
+fn screening_size(n: usize, dim: usize) -> Option<usize> {
+    n.checked_mul(dim.checked_mul(3)?.checked_add(8)?)
+}
+
+/// Checked form of [`qmc_projected_gradient_polish`]. An axis with
+/// `low == high` keeps its value.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] for a box that is not finite or not ordered,
+/// [`InputError::Argument`] for no `n_starts` or `max_fevals_per_start`, a
+/// `step0` that is not finite and positive, or a `grad_tol` that is not
+/// finite and non-negative, and [`InputError::Memory`] for more starts than
+/// the allocator can hold.
+#[allow(clippy::too_many_arguments)]
+pub fn try_qmc_projected_gradient_polish<O, G>(
+    obj: &O,
+    gradient: &G,
+    n_starts: usize,
+    max_fevals_per_start: usize,
+    seed: u64,
+    step0: f64,
+    grad_tol: f64,
+    top_k: usize,
+) -> Result<QmcPolishResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    let bounds = obj.bounds();
+    input::search_box_with_fixed_axes(bounds)?;
+    input::at_least("n_starts", n_starts, 1)?;
+    input::at_least("max_fevals_per_start", max_fevals_per_start, 1)?;
+    polish_settings(step0, grad_tol)?;
+    input::reserve(
+        &format!("n_starts = {n_starts} starts"),
+        screening_size(n_starts, bounds.dims),
+    )?;
+    Ok(qmc_projected_gradient_polish(
+        obj,
+        gradient,
+        n_starts,
+        max_fevals_per_start,
+        seed,
+        step0,
+        grad_tol,
+        top_k,
+    ))
+}
+
+/// Checked form of [`qmc_best1bin_scout`]. An axis with `low == high` keeps
+/// its value.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] for a box that is not finite or not ordered.
+/// [`InputError::Argument`] for a `population_size` below 4, `max_evals`
+/// below `population_size`, a `weight_min` or `weight_span` that is not
+/// finite and non-negative or whose sum is not finite, or a `crossover_rate`
+/// outside [0, 1]. [`InputError::Memory`] for a population that the allocator
+/// cannot hold.
+pub fn try_qmc_best1bin_scout<O>(
+    obj: &O,
+    max_evals: usize,
+    seed: u64,
+    population_size: usize,
+    weight_min: f64,
+    weight_span: f64,
+    crossover_rate: f64,
+) -> Result<QmcPolishResult, InputError>
+where
+    O: Objective<f64>,
+{
+    let bounds = obj.bounds();
+    input::search_box_with_fixed_axes(bounds)?;
+    input::at_least("max_evals", max_evals, 1)?;
+    input::at_least("population_size", population_size, 4)?;
+    if max_evals < population_size {
+        return Err(input::argument(format!(
+            "max_evals must cover the initial population (got {max_evals} for {population_size})"
+        )));
+    }
+    input::non_negative("weight_min", weight_min)?;
+    input::non_negative("weight_span", weight_span)?;
+    input::finite("weight_min + weight_span", weight_min + weight_span)?;
+    input::fraction("crossover_rate", crossover_rate)?;
+    input::reserve(
+        &format!("a population of {population_size}"),
+        screening_size(population_size, bounds.dims),
+    )?;
+    Ok(qmc_best1bin_scout(
+        obj,
+        max_evals,
+        seed,
+        population_size,
+        weight_min,
+        weight_span,
+        crossover_rate,
+    ))
+}
+
+/// Checked form of [`qmc_gsa_global_search`].
+///
+/// # Errors
+///
+/// As [`try_qmc_gsa_global_search_from`].
+pub fn try_qmc_gsa_global_search<O>(
+    obj: &O,
+    max_evals: usize,
+    seed: u64,
+    n_chains: usize,
+    t_init: f64,
+    q_v: f64,
+    q_a: f64,
+) -> Result<QmcPolishResult, InputError>
+where
+    O: Objective<f64>,
+{
+    try_qmc_gsa_global_search_from(obj, max_evals, seed, n_chains, t_init, q_v, q_a, None)
+}
+
+/// Checked form of [`qmc_gsa_global_search_from`].
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] unless the box is finite with `low < high` on each
+/// axis. [`InputError::Argument`] for no `max_evals` or `n_chains`, a
+/// `t_init` that is not finite and positive, a `q_v` outside (1, 3), a `q_a`
+/// that is not finite, or an `x0` of the wrong length, not finite or outside
+/// the box. [`InputError::Memory`] for chains, or a last poll of the trust
+/// region, that the allocator cannot hold.
+#[allow(clippy::too_many_arguments)]
+pub fn try_qmc_gsa_global_search_from<O>(
+    obj: &O,
+    max_evals: usize,
+    seed: u64,
+    n_chains: usize,
+    t_init: f64,
+    q_v: f64,
+    q_a: f64,
+    x0: Option<ArrayView1<f64>>,
+) -> Result<QmcPolishResult, InputError>
+where
+    O: Objective<f64>,
+{
+    let bounds = obj.bounds();
+    input::search_box(bounds)?;
+    input::at_least("max_evals", max_evals, 1)?;
+    input::at_least("n_chains", n_chains, 1)?;
+    input::positive("t_init", t_init)?;
+    input::visiting_index(q_v)?;
+    input::finite("q_a", q_a)?;
+    if let Some(x0) = x0 {
+        input::start_inside("x0", x0, bounds)?;
+    }
+    let chains = n_chains.min(max_evals);
+    input::reserve(
+        &format!("n_chains = {n_chains} chains"),
+        screening_size(chains, bounds.dims),
+    )?;
+    reserve_poll(
+        bounds.dims,
+        max_evals / bounds.dims.saturating_add(1),
+        bounds.dims,
+        0,
+    )?;
+    Ok(qmc_gsa_global_search_from(
+        obj, max_evals, seed, n_chains, t_init, q_v, q_a, x0,
+    ))
+}
+
+/// Ask for the largest batch of points that a poll of the trust region draws.
+fn reserve_poll(
+    dim: usize,
+    max_evals: usize,
+    n_levels: usize,
+    points_per_level: usize,
+) -> Result<(), InputError> {
+    let remaining = max_evals.saturating_sub(1);
+    let batch = if points_per_level == 0 {
+        remaining.div_ceil(n_levels.max(1)).max(1)
+    } else {
+        points_per_level
+    }
+    .min(remaining);
+    let replicas = dim.min(batch).max(1);
+    input::reserve(
+        &format!("a poll of {batch} points per level"),
+        batch.div_ceil(replicas).checked_mul(dim),
+    )
+}
+
+/// Checked form of [`qmc_trust_region_poll`]. `center` is clipped onto the
+/// box, and an axis with `low == high` keeps its value.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] for a box that is not finite or not ordered,
+/// [`InputError::Argument`] for a `center` of the wrong length or not finite,
+/// no `max_evals` or `n_levels`, or a `radius_fraction` that is not finite
+/// and non-negative, and [`InputError::Memory`] for a batch that the
+/// allocator cannot hold.
+pub fn try_qmc_trust_region_poll<O>(
+    obj: &O,
+    center: Array1<f64>,
+    max_evals: usize,
+    seed: u64,
+    radius_fraction: f64,
+    n_levels: usize,
+    points_per_level: usize,
+) -> Result<QmcPolishResult, InputError>
+where
+    O: Objective<f64>,
+{
+    let bounds = obj.bounds();
+    input::search_box_with_fixed_axes(bounds)?;
+    input::start("center", center.view(), bounds)?;
+    input::at_least("max_evals", max_evals, 1)?;
+    input::non_negative("radius_fraction", radius_fraction)?;
+    input::at_least("n_levels", n_levels, 1)?;
+    reserve_poll(bounds.dims, max_evals, n_levels, points_per_level)?;
+    Ok(qmc_trust_region_poll(
+        obj,
+        center,
+        max_evals,
+        seed,
+        radius_fraction,
+        n_levels,
+        points_per_level,
+    ))
+}
+
+/// Checked form of [`shifted_qmc_projected_gradient_polish`]. An axis with
+/// `low == high` keeps its value.
+///
+/// # Errors
+///
+/// As [`try_qmc_projected_gradient_polish`], and [`InputError::Argument`] for
+/// no `n_replicates`.
+#[allow(clippy::too_many_arguments)]
+pub fn try_shifted_qmc_projected_gradient_polish<O, G>(
+    obj: &O,
+    gradient: &G,
+    n_starts: usize,
+    max_fevals_per_start: usize,
+    seed: u64,
+    n_replicates: usize,
+    step0: f64,
+    grad_tol: f64,
+    top_k: usize,
+) -> Result<QmcPolishResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    /// A value, a gradient norm and a flag for each polished start.
+    const RESULT: usize = 3;
+    let bounds = obj.bounds();
+    input::search_box_with_fixed_axes(bounds)?;
+    input::at_least("n_starts", n_starts, 1)?;
+    input::at_least("max_fevals_per_start", max_fevals_per_start, 1)?;
+    input::at_least("n_replicates", n_replicates, 1)?;
+    polish_settings(step0, grad_tol)?;
+    input::reserve(
+        &format!("n_starts = {n_starts} starts"),
+        screening_size(n_starts, bounds.dims),
+    )?;
+    let polished = if top_k == 0 {
+        n_starts
+    } else {
+        top_k.min(n_starts)
+    };
+    input::reserve(
+        &format!("n_starts = {n_starts} times n_replicates = {n_replicates}"),
+        n_starts
+            .checked_mul(n_replicates)
+            .and_then(|_| polished.checked_mul(n_replicates)?.checked_mul(RESULT)),
+    )?;
+    Ok(shifted_qmc_projected_gradient_polish(
+        obj,
+        gradient,
+        n_starts,
+        max_fevals_per_start,
+        seed,
+        n_replicates,
+        step0,
+        grad_tol,
+        top_k,
+    ))
 }

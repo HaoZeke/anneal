@@ -16,6 +16,8 @@ use rand::Rng;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
+use crate::error::InputError;
+use crate::input;
 use crate::methods::local_polish::projected_gradient_polish;
 use crate::movekernel::reflect_into_box;
 
@@ -259,6 +261,36 @@ where
         n_accept,
         last_mode,
     }
+}
+
+/// Checked form of [`bfwt_optimize`]. `x0` is clipped onto the box.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] unless the box is finite with `low < high` on each
+/// axis. [`InputError::Argument`] for no `budget`,
+/// a `barrier_hat` that is not finite and non-negative, or an `x0` of the
+/// wrong length or not finite.
+pub fn try_bfwt_optimize<O, G>(
+    obj: &O,
+    grad: Option<&G>,
+    budget: usize,
+    seed: u64,
+    barrier_hat: f64,
+    x0: Option<ArrayView1<f64>>,
+) -> Result<BfwtResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    let bounds = obj.bounds();
+    input::search_box(bounds)?;
+    input::at_least("budget", budget, 1)?;
+    input::non_negative("barrier_hat", barrier_hat)?;
+    if let Some(x0) = x0 {
+        input::start("x0", x0, bounds)?;
+    }
+    Ok(bfwt_optimize(obj, grad, budget, seed, barrier_hat, x0))
 }
 
 #[cfg(test)]

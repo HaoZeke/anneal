@@ -7,6 +7,8 @@ use ndarray::{Array1, ArrayView1};
 use rand::Rng;
 
 use crate::bias::{BasinBias, BasinMetric, Bias, EuclideanMetric, Fingerprint};
+use crate::error::InputError;
+use crate::input;
 use crate::methods::ensemble::HistoryMode;
 use crate::methods::minima_hopping::EscapeFeedback;
 use crate::shared_bias::SharedDeposits;
@@ -66,23 +68,14 @@ impl BoxCoverageConfig {
         }
     }
 
-    fn validate(&self) {
-        assert!(
-            self.radius.is_finite() && self.radius > 0.0,
-            "coverage radius must be finite and positive"
-        );
-        assert!(
-            self.height.is_finite() && self.height >= 0.0,
-            "coverage height must be finite and nonnegative"
-        );
-        assert!(
-            self.well_tempering.is_finite() && self.well_tempering > 1.0,
-            "coverage well-tempering must be finite and greater than one"
-        );
-        assert!(
-            self.peer_weight.is_finite() && self.peer_weight >= 0.0,
-            "coverage peer weight must be finite and nonnegative"
-        );
+    /// Refuse a `radius` that is not finite and positive, a `height` or
+    /// `peer_weight` that is not finite and non-negative, or a
+    /// `well_tempering` that is not finite and greater than one.
+    pub fn check(&self) -> Result<(), InputError> {
+        input::positive("coverage radius", self.radius)?;
+        input::non_negative("coverage height", self.height)?;
+        input::above_one("coverage well-tempering", self.well_tempering)?;
+        input::non_negative("coverage peer weight", self.peer_weight)
     }
 }
 
@@ -260,7 +253,7 @@ impl Coverage {
         config: &BoxCoverageConfig,
         foreign_cap: usize,
     ) -> Self {
-        config.validate();
+        config.check().unwrap_or_else(|err| panic!("{err}"));
         let coordinates = NormalizedCoordinates::new(bounds);
         let biases = (0..replicas)
             .map(|_| {

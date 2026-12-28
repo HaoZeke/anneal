@@ -8,10 +8,12 @@ use ndarray::{Array1, ArrayView1};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
+use crate::error::InputError;
+use crate::input;
 use crate::methods::box_hopping::coverage::{Coverage, RepulsionSnapshot};
 use crate::methods::box_hopping::{BoxCoverageConfig, CoverageStats};
 
-use super::{PortfolioPolicy, PortfolioResult, portfolio_optimize_interacting};
+use super::{PortfolioPolicy, PortfolioResult, check_portfolio, portfolio_optimize_interacting};
 
 /// Complete portfolio replicas under one aggregate work allowance.
 #[derive(Clone, Debug)]
@@ -196,6 +198,44 @@ where
         replicas,
         coverage,
     }
+}
+
+/// Checked form of [`portfolio_ensemble_optimize`]. `x0` is clipped onto the
+/// box.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] unless the box is finite with `low < high` on each
+/// axis. [`InputError::Argument`] for no `replicas` or `budget`, a
+/// `noise_sigma` that is not finite and positive, a coverage that
+/// [`BoxCoverageConfig::check`] refuses, or an `x0` of the wrong length or
+/// not finite. [`InputError::Memory`] for more replicas than the allocator
+/// can hold.
+pub fn try_portfolio_ensemble_optimize<O, G>(
+    obj: &O,
+    grad: Option<&G>,
+    seed: u64,
+    x0: Option<ArrayView1<f64>>,
+    config: &PortfolioEnsembleConfig,
+) -> Result<PortfolioEnsembleResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    /// A controller keeps the latest sample of every other controller.
+    const PER_PEER: usize = 4;
+    const PER_CONTROLLER: usize = 256;
+    check_portfolio(obj.bounds(), config.budget, config.noise_sigma, x0)?;
+    input::at_least("replicas", config.replicas, 1)?;
+    config.coverage.check()?;
+    let count = config.replicas.min(config.budget);
+    input::reserve(
+        &format!("replicas = {count} controllers"),
+        count
+            .checked_mul(PER_PEER)
+            .and_then(|peers| peers.checked_add(PER_CONTROLLER)?.checked_mul(count)),
+    )?;
+    Ok(portfolio_ensemble_optimize(obj, grad, seed, x0, config))
 }
 
 struct State {

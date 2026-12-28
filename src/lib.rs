@@ -171,6 +171,8 @@ pub mod hmc;
 pub mod hypersphere;
 /// Unified information-theoretic descriptor-RL global optimization engine.
 pub mod info_rl;
+/// Checked boxes, starts and counts for the `try_` form of each driver.
+pub mod input;
 /// Invert known wells so rgmin does not walk a Leave back into them.
 pub mod known_basin;
 /// Sketch-map embedding of a minima book: farthest-point landmarks, MDS
@@ -311,14 +313,17 @@ pub use accept::AcceptRule;
 pub use adapter::{Adapter, IdentityAdapter};
 pub use bias::{Bias, WellTemperedBias};
 pub use cool::Cooling;
-pub use error::Error;
+pub use error::{Error, InputError};
 pub use exchange::{Exchange, MetropolisExchange, TsallisExchange};
 pub use free_energy::BarEstimator;
 pub use grad::{AnalyticGradient, DifferentiableObjective, FiniteDiffGradient, Gradient};
 pub use history::{EpochLine, History, State, trajectory_stationarity_flags};
 pub use hmc::{
     HmcIntegrator, HmcSaSampler, LeapfrogIntegrator, LeapfrogResult, NutsSaSampler, NutsTransition,
-    OMELYAN_LAMBDA, OmelyanIntegrator,
+    OMELYAN_LAMBDA, OmelyanIntegrator, try_hmc_sa,
+};
+pub use input::{
+    try_bounds, try_low_discrepancy_points, try_search_box, try_search_box_with_fixed_axes,
 };
 pub use laws::LawViolation;
 pub use methods::{
@@ -340,7 +345,16 @@ pub use methods::{
     projected_gradient_polish, qmc_best1bin_scout, qmc_gsa_global_search,
     qmc_gsa_global_search_from, qmc_projected_gradient_polish, qmc_trust_region_poll,
     regime_exploit_prob, regime_exploit_width, require_accept_compatible, run_dmc_population,
-    select_regime, shifted_qmc_projected_gradient_polish, walker_weight,
+    select_regime, shifted_qmc_projected_gradient_polish, try_additive_independence_sa,
+    try_amsa_optimize, try_bfwt_optimize, try_box_ensemble_optimize,
+    try_box_ensemble_optimize_with_coverage, try_dmc_population_optimize,
+    try_ensemble_hop_optimize, try_ensemble_hop_optimize_with_config, try_estimate_gle_omega0,
+    try_gle_langevin_adaptive_sa, try_gle_langevin_preconditioned_sa, try_gle_langevin_sa,
+    try_gpmd_optimize, try_pilot_draws_qmc, try_portfolio_ensemble_optimize,
+    try_portfolio_optimize_from, try_projected_gradient_polish, try_qmc_best1bin_scout,
+    try_qmc_gsa_global_search, try_qmc_gsa_global_search_from, try_qmc_projected_gradient_polish,
+    try_qmc_trust_region_poll, try_run_dmc_population_seeded,
+    try_shifted_qmc_projected_gradient_polish, walker_weight,
 };
 pub use movekernel::{MoveKernel, Reflected};
 pub use neigh::Neighborhood;
@@ -349,7 +363,7 @@ pub use runner::{
     qmc_skip_from_seed, run_rs, run_rs_qmc_variant, run_rs_qmc_variant_from,
     run_rs_qmc_variant_from_position, run_rs_qmc_variant_start, run_rs_variant, run_rs_variant_at,
     run_rs_variant_from, run_rs_variant_from_position, run_rs_variant_resumed,
-    run_rs_variant_start,
+    run_rs_variant_start, try_run_rs_qmc_variant_from, try_run_rs_variant_from,
 };
 pub use sampler::Sampler;
 pub use target_tol::{DEFAULT_HIT_TOL, SEARCH_HIT_TOL, energy_hits};
@@ -357,7 +371,7 @@ pub use tempering::{
     IndexProcess, Ladder, ReplicaMove, ReplicaTarget, SwapScheme, TARGET_SWAP_ACCEPT,
     beta_step_for_acceptance, biased_swap_log_ratio, swap_log_ratio, swap_probability,
 };
-pub use variant::SaVariant;
+pub use variant::{SaVariant, try_boltzmann_in_box, try_fast_in_box, try_gsa_in_box};
 pub use version::ANNEAL_VERSION;
 
 /// Counts heap allocations on the test thread while a body runs.

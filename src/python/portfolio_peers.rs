@@ -3,16 +3,18 @@
 use std::collections::BTreeMap;
 
 use eindir_core::{Gradient, Objective};
+use ndarray::ArrayView1;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use crate::methods::portfolio::{PortfolioEnsembleConfig, portfolio_ensemble_optimize};
+use crate::methods::portfolio::{PortfolioEnsembleConfig, try_portfolio_ensemble_optimize};
 
 pub(super) fn run<O, G>(
     py: Python<'_>,
     obj: &O,
     grad: Option<&G>,
     seed: u64,
+    x0: Option<ArrayView1<f64>>,
     config: &PortfolioEnsembleConfig,
 ) -> PyResult<Py<PyDict>>
 where
@@ -20,8 +22,8 @@ where
     G: Gradient<f64>,
 {
     let result = super::with_replica_threads(py, || {
-        portfolio_ensemble_optimize(obj, grad, seed, None, config)
-    });
+        try_portfolio_ensemble_optimize(obj, grad, seed, x0, config)
+    })?;
     let mut totals = BTreeMap::new();
     for replica in &result.replicas {
         for arm in &replica.arm_stats {

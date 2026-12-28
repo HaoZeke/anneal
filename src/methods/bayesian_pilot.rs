@@ -31,6 +31,9 @@ use rand::Rng;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
+use crate::error::InputError;
+use crate::input;
+
 /// Roberts/Rosenthal 2001 doi:10.1214/ss/1015346320: the asymptotically
 /// optimal acceptance rate for random-walk Metropolis on a generic
 /// product target. SA at high T behaves random-walk-like, so this is
@@ -410,6 +413,20 @@ pub fn pilot_draws(prior: &PilotPrior, n_pilot: usize, seed: u64) -> Vec<(f64, f
     (0..n_pilot)
         .map(|_| sample_prior(prior, &mut rng))
         .collect()
+}
+
+/// Checked form of [`pilot_draws_qmc`].
+///
+/// # Errors
+///
+/// [`InputError::Memory`] for more draws than the allocator can hold.
+pub fn try_pilot_draws_qmc(
+    prior: &PilotPrior,
+    n_pilot: usize,
+    seed: u64,
+) -> Result<Vec<(f64, f64, f64)>, InputError> {
+    input::reserve(&format!("n = {n_pilot} draws"), n_pilot.checked_mul(3))?;
+    Ok(pilot_draws_qmc(prior, n_pilot, seed))
 }
 
 /// Low-discrepancy design over the bounded high-mass prior region.

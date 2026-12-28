@@ -13,6 +13,8 @@ use rand::Rng;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
+use crate::error::InputError;
+use crate::input;
 use crate::methods::local_polish::projected_gradient_polish;
 use crate::movekernel::reflect_into_box;
 
@@ -304,6 +306,33 @@ where
         n_accept,
         n_propose,
     }
+}
+
+/// Checked form of [`gpmd_optimize`]. `x0` is clipped onto the box.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] unless the box is finite with `low < high` on each
+/// axis. [`InputError::Argument`] for no `budget` or an `x0` of the
+/// wrong length or not finite.
+pub fn try_gpmd_optimize<O, G>(
+    obj: &O,
+    grad: Option<&G>,
+    budget: usize,
+    seed: u64,
+    x0: Option<ArrayView1<f64>>,
+) -> Result<GpmdResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    let bounds = obj.bounds();
+    input::search_box(bounds)?;
+    input::at_least("budget", budget, 1)?;
+    if let Some(x0) = x0 {
+        input::start("x0", x0, bounds)?;
+    }
+    Ok(gpmd_optimize(obj, grad, budget, seed, x0))
 }
 
 #[cfg(test)]

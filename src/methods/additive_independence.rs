@@ -19,6 +19,9 @@ use rand::Rng;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
+use crate::error::InputError;
+use crate::input;
+
 /// Result of a rank-1 independence-sampler run.
 #[derive(Clone, Debug)]
 pub struct AdditiveIndependenceResult {
@@ -58,10 +61,7 @@ pub fn additive_independence_sa<O: Objective<f64>>(
     // fit needs; a Halton design degrades on the high-prime axes in high
     // dimension and would starve the surrogate on those coordinates. Cap the
     // pilot at half the budget so the independence sampler always gets to run.
-    let n_pilot = n_pilot
-        .max(degree + 2)
-        .min((max_fevals / 2).max(degree + 2))
-        .min(max_fevals);
+    let n_pilot = pilot_size(n_pilot, degree, max_fevals);
     let mut pilot = Array2::<f64>::zeros((n_pilot, dim));
     for i in 0..n_pilot {
         for j in 0..dim {
@@ -156,6 +156,110 @@ pub fn additive_independence_sa<O: Objective<f64>>(
         best_val,
         n_evals,
     }
+}
+
+/// Pilot points of a run: enough to fit `degree`, and otherwise no more than
+/// half the budget.
+fn pilot_size(n_pilot: usize, degree: usize, max_fevals: usize) -> usize {
+    let least = degree.saturating_add(2);
+    n_pilot
+        .max(least)
+        .min((max_fevals / 2).max(least))
+        .min(max_fevals)
+}
+
+/// Numbers held at once by the pilot, its fit, the sampling grid and one
+/// epoch's block of proposals. `None` when the count overflows.
+fn working_set(
+    dim: usize,
+    max_fevals: usize,
+    degree: usize,
+    grid_m: usize,
+    n_epochs: usize,
+    pilot: usize,
+) -> Option<usize> {
+    /// A proposal is a row of the block and a vector of its own, whose
+    /// header and heap block take about six words.
+    const HEADER: usize = 6;
+    let design = pilot.checked_mul(dim.checked_add(1)?)?;
+    let remaining = max_fevals - pilot;
+    if remaining == 0 {
+        return Some(design);
+    }
+    // One centred design and one Gram factor for each axis.
+    let fit = pilot
+        .checked_mul(degree)?
+        .checked_add(degree.checked_mul(degree)?)?
+        .checked_mul(dim)?;
+    let block = (remaining / n_epochs.clamp(1, remaining)).max(1);
+    let proposals = block.checked_mul(dim.checked_mul(2)?.checked_add(HEADER)?)?;
+    design
+        .checked_add(fit)?
+        .checked_add(grid_m.checked_mul(2)?)?
+        .checked_add(proposals)
+}
+
+/// Checked form of [`additive_independence_sa`]. An axis with `low == high`
+/// keeps its value.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] for a box that is not finite or not ordered,
+/// [`InputError::Argument`] for no `max_fevals` or `degree` or a `local_frac`
+/// outside [0, 1], and [`InputError::Memory`] when the allocator cannot hold
+/// the pilot, its fit, the grid and one epoch's proposals.
+///
+/// ```
+/// use anneal_core::methods::try_additive_independence_sa;
+/// use anneal_core::{InputError, try_search_box};
+/// use eindir_core::{Bounds, Objective};
+/// use ndarray::{ArrayView1, array};
+///
+/// struct Bowl(Bounds<f64>);
+/// impl Objective<f64> for Bowl {
+///     fn eval(&self, x: ArrayView1<f64>) -> f64 {
+///         x.dot(&x)
+///     }
+///     fn bounds(&self) -> &Bounds<f64> {
+///         &self.0
+///     }
+///     fn dim(&self) -> usize {
+///         self.0.dims
+///     }
+/// }
+///
+/// let bowl = Bowl(try_search_box(array![-1.0, -1.0], array![1.0, 1.0])?);
+/// let run = |budget| try_additive_independence_sa(&bowl, 0, budget, 8, 65, 0.2, 40, 256);
+/// assert!(run(2000)?.best_val < 1e-2);
+/// assert!(matches!(run(1 << 63), Err(InputError::Memory(_))));
+/// # Ok::<(), InputError>(())
+/// ```
+#[allow(clippy::too_many_arguments)]
+pub fn try_additive_independence_sa<O: Objective<f64>>(
+    obj: &O,
+    seed: u64,
+    max_fevals: usize,
+    degree: usize,
+    grid_m: usize,
+    local_frac: f64,
+    n_epochs: usize,
+    n_pilot: usize,
+) -> Result<AdditiveIndependenceResult, InputError> {
+    let bounds = obj.bounds();
+    input::search_box_with_fixed_axes(bounds)?;
+    input::at_least("max_fevals", max_fevals, 1)?;
+    input::at_least("degree", degree, 1)?;
+    input::fraction("local_frac", local_frac)?;
+    let pilot = pilot_size(n_pilot, degree, max_fevals);
+    input::reserve(
+        &format!(
+            "the working set of max_fevals = {max_fevals}, degree = {degree}, grid_m = {grid_m}"
+        ),
+        working_set(bounds.dims, max_fevals, degree, grid_m, n_epochs, pilot),
+    )?;
+    Ok(additive_independence_sa(
+        obj, seed, max_fevals, degree, grid_m, local_frac, n_epochs, n_pilot,
+    ))
 }
 
 #[cfg(test)]

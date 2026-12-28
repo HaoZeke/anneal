@@ -29,4 +29,4 @@ pub use integrator::{
 };
 pub use momentum::{GaussianMomentum, Momentum, QGaussianMomentum};
 pub use nuts::{NutsSaSampler, NutsTransition, nuts_step};
-pub use sampler::HmcSaSampler;
+pub use sampler::{HmcSaSampler, try_hmc_sa};

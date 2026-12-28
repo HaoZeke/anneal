@@ -880,6 +880,8 @@ impl PyGminTip4p {
 }
 
 /// Convert Cartesian `(O, H, H)` triples (`9 * n` numbers) to block Rodrigues coordinates (`6 * n`).
+///
+/// Raises `InvalidArgumentError` for an array of another length.
 #[pyfunction(name = "rigid_from_ohh")]
 fn py_rigid_from_ohh<'py>(
     py: Python<'py>,
@@ -896,6 +898,8 @@ fn py_rigid_from_ohh<'py>(
 }
 
 /// Evaluate rigid TIP4P energy directly on Cartesian `(O, H, H)` triples (`9 * n` numbers).
+///
+/// Raises `InvalidArgumentError` for an array of another length.
 #[pyfunction(name = "energy_ohh")]
 fn py_energy_ohh(cartesian: PyReadonlyArray1<'_, f64>) -> PyResult<f64> {
     let slice = cartesian.as_slice()?;
@@ -908,6 +912,8 @@ fn py_energy_ohh(cartesian: PyReadonlyArray1<'_, f64>) -> PyResult<f64> {
 }
 
 /// Reorder interleaved GMIN `(c, omega)` rows (`6 * n`) to block `(centres, omega)`.
+///
+/// Raises `InvalidArgumentError` for an array of another length.
 #[pyfunction(name = "block_from_interleaved_gmin")]
 fn py_block_from_interleaved_gmin<'py>(
     py: Python<'py>,
@@ -923,6 +929,8 @@ fn py_block_from_interleaved_gmin<'py>(
 }
 
 /// Reorder block `(centres, omega)` (`6 * n`) to interleaved GMIN `(c, omega)` rows.
+///
+/// Raises `InvalidArgumentError` for an array of another length.
 #[pyfunction(name = "interleaved_gmin_from_block")]
 fn py_interleaved_gmin_from_block<'py>(
     py: Python<'py>,

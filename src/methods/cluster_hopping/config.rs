@@ -2,6 +2,8 @@
 
 use super::preset::{LennardJonesPreset, MolecularPreset};
 use super::*;
+use crate::error::InputError;
+use crate::input;
 
 /// Which descriptor a run keys basins on.
 ///
@@ -347,6 +349,27 @@ pub fn check_molecular_groups(groups: &[Vec<usize>], n_atoms: usize) -> Result<(
         }
     }
     Ok(())
+}
+
+fn check_molecular_parts(
+    species: &[u32],
+    groups: &[Vec<usize>],
+    energy_scale: f64,
+) -> Result<(), InvalidConfig> {
+    if species.is_empty() {
+        return Err(InvalidConfig("species must not be empty".into()));
+    }
+    if !(energy_scale.is_finite() && energy_scale > 0.0) {
+        return Err(InvalidConfig(format!(
+            "energy_scale must be finite and positive (got {energy_scale})"
+        )));
+    }
+    if !species.iter().any(|&z| covalent_radius(z) > 0.0) {
+        return Err(InvalidConfig(
+            "species must have known covalent radii".into(),
+        ));
+    }
+    check_molecular_groups(groups, species.len())
 }
 
 /// Parsed `H2H_PRIORS` setting after rejecting removed prior switches.
@@ -2772,6 +2795,85 @@ impl Config {
         };
         cfg.species = Some(species);
         cfg
+    }
+
+    /// Whether a configuration for `n` points can be built.
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for fewer than two points or a state length
+    /// that overflows, and [`InputError::Memory`] for a state that the
+    /// allocator cannot hold.
+    pub fn check_points(n: usize) -> Result<(), InputError> {
+        input::at_least("n", n, 2)?;
+        let len = crate::memory::state_len(n, 6).map_err(|_| {
+            input::argument(format!(
+                "n = {n} is too large: 6*n does not fit in a machine word"
+            ))
+        })?;
+        crate::memory::reserve_vectors(len, 2).map_err(|err| {
+            InputError::Memory(format!("n = {n} needs two vectors of {len} numbers: {err}"))
+        })
+    }
+
+    /// Checked form of the presets that take a number of points.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::check_points`].
+    ///
+    /// ```
+    /// use anneal_core::InputError;
+    /// use anneal_core::methods::cluster_hopping::Config;
+    /// assert_eq!(Config::try_for_points(3, Config::for_tip4p)?.n_points, 3);
+    /// let huge = Config::try_for_points(1 << 50, Config::for_tip4p);
+    /// assert!(matches!(huge, Err(InputError::Memory(_))));
+    /// # Ok::<(), InputError>(())
+    /// ```
+    pub fn try_for_points(
+        n: usize,
+        preset: impl FnOnce(usize) -> Self,
+    ) -> Result<Self, InputError> {
+        Self::check_points(n)?;
+        Ok(preset(n))
+    }
+
+    /// Checked form of [`Self::for_molecular`].
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] for no `species` or only species without a covalent
+    /// radius, an `energy_scale` that is not finite and positive, or groups
+    /// that [`check_molecular_groups`] refuses.
+    ///
+    /// ```
+    /// use anneal_core::methods::cluster_hopping::Config;
+    /// let water = |groups| Config::try_for_molecular(vec![8, 1, 1], groups, 1.0);
+    /// assert!(water(vec![vec![0, 1, 2]]).is_ok());
+    /// let refusal = water(vec![vec![2, 1, 0]]).unwrap_err();
+    /// assert!(refusal.0.contains("increasing order"));
+    /// ```
+    pub fn try_for_molecular(
+        species: Vec<u32>,
+        groups: Vec<Vec<usize>>,
+        energy_scale: f64,
+    ) -> Result<Self, InvalidConfig> {
+        check_molecular_parts(&species, &groups, energy_scale)?;
+        Ok(Self::for_molecular(species, groups, energy_scale))
+    }
+
+    /// Checked form of [`Self::recommended_molecular`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::try_for_molecular`].
+    pub fn try_recommended_molecular(
+        species: Vec<u32>,
+        groups: Vec<Vec<usize>>,
+        energy_scale: f64,
+    ) -> Result<Self, InvalidConfig> {
+        check_molecular_parts(&species, &groups, energy_scale)?;
+        Ok(Self::recommended_molecular(species, groups, energy_scale))
     }
 
     /// Measured allocation and stall controls over a molecular move library.

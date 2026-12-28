@@ -1119,6 +1119,18 @@ impl Ledger {
         }
     }
 
+    /// Checked form of [`Ledger::stop_below`], which ignores such a value.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::InputError::Argument`] unless `energy` is finite. The
+    /// threshold installed before stays.
+    pub fn try_stop_below(&mut self, energy: f64) -> Result<(), crate::InputError> {
+        crate::input::finite("energy", energy)?;
+        self.stop_below(energy);
+        Ok(())
+    }
+
     /// Threshold installed by [`Ledger::stop_below`], if any.
     pub fn target(&self) -> Option<f64> {
         self.target

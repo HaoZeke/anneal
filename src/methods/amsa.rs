@@ -15,6 +15,8 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand_distr::Distribution;
 
+use crate::error::InputError;
+use crate::input;
 use crate::methods::local_polish::projected_gradient_polish;
 use crate::movekernel::reflect_into_box;
 
@@ -382,6 +384,42 @@ where
         n_grads: ng,
         n_reseeds,
     }
+}
+
+/// Checked form of [`amsa_optimize`]. `x0` is clipped onto the box.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] unless the box is finite with `low < high` on each
+/// axis. [`InputError::Argument`] for no `budget` or an `x0` of the
+/// wrong length or not finite.
+/// [`InputError::Memory`] for a covariance that the allocator cannot hold.
+pub fn try_amsa_optimize<O, G>(
+    obj: &O,
+    grad: Option<&G>,
+    budget: usize,
+    seed: u64,
+    x0: Option<ArrayView1<f64>>,
+) -> Result<AmsaResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    let bounds = obj.bounds();
+    input::search_box(bounds)?;
+    input::at_least("budget", budget, 1)?;
+    if let Some(x0) = x0 {
+        input::start("x0", x0, bounds)?;
+    }
+    // The covariance, its two factors and their copies during a refactor.
+    input::reserve(
+        &format!("a covariance over {} coordinates", bounds.dims),
+        bounds
+            .dims
+            .checked_mul(bounds.dims)
+            .and_then(|entries| entries.checked_mul(6)),
+    )?;
+    Ok(amsa_optimize(obj, grad, budget, seed, x0))
 }
 
 #[cfg(test)]

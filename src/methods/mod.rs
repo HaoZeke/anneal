@@ -93,42 +93,52 @@ pub mod tric_opt;
 /// Handle around [`rgmin::Lbfgs`].
 pub mod warm_lbfgs;
 
-pub use additive_independence::{AdditiveIndependenceResult, additive_independence_sa};
-pub use amsa::{AmsaResult, amsa_optimize};
+pub use additive_independence::{
+    AdditiveIndependenceResult, additive_independence_sa, try_additive_independence_sa,
+};
+pub use amsa::{AmsaResult, amsa_optimize, try_amsa_optimize};
 pub use bayesian_mixing::{BayesianMixingResult, BayesianMixingSampler};
 pub use bayesian_pilot::{
     LaplacePosterior, PilotObservation, PilotPrior, Q_V_MAX, Q_V_MIN, TARGET_ACCEPT_RATE,
     empirical_prior_from_observations, fit_laplace, fit_laplace_skew_corrected, pilot_draws,
-    pilot_draws_qmc,
+    pilot_draws_qmc, try_pilot_draws_qmc,
 };
 pub use bfwt::{
     BfwtMode, BfwtResult, EULER_E, THETA_STAR as BFWT_THETA_STAR, bfwt_optimize,
-    budget_feasible_temp, t_des, t_hi, t_lo, window_nonempty,
+    budget_feasible_temp, t_des, t_hi, t_lo, try_bfwt_optimize, window_nonempty,
 };
 pub use box_hopping::{
     BoxCoverageConfig, BoxEnsembleConfig, BoxEnsembleResult, BoxEscape, CoverageDecisionStats,
     CoverageStats, EnsembleHopResult, GleEscapeConfig, box_ensemble_optimize,
     box_ensemble_optimize_with_coverage, box_values_ensemble_optimize,
     box_values_ensemble_optimize_with_coverage, ensemble_hop_optimize,
-    ensemble_hop_optimize_with_config,
+    ensemble_hop_optimize_with_config, try_box_ensemble_optimize,
+    try_box_ensemble_optimize_with_coverage, try_ensemble_hop_optimize,
+    try_ensemble_hop_optimize_with_config,
 };
 pub use dmc_population::{
     DEFAULT_BETA0, DEFAULT_STEPS_PER_CONTROL, DEFAULT_TARGET_WALKERS, DmcPopulationResult,
     Population, Walker, default_sigma, diffusion_displace, dmc_population_optimize,
-    population_control, run_dmc_population, walker_weight,
+    population_control, run_dmc_population, try_dmc_population_optimize,
+    try_run_dmc_population_seeded, walker_weight,
 };
 pub use gle_langevin::{
     GleLangevinResult, GlePreconditioner, estimate_gle_omega0, estimate_gle_preconditioner,
     gle_langevin_adaptive_sa, gle_langevin_preconditioned_sa, gle_langevin_sa,
+    try_estimate_gle_omega0, try_gle_langevin_adaptive_sa, try_gle_langevin_preconditioned_sa,
+    try_gle_langevin_sa,
 };
 pub use gpmd::{
     ALPHA_TARGET, GpmdResult, POLISH_FRACTION, THETA_STAR, gap_proportional_temp, gpmd_optimize,
-    run_gpmd,
+    run_gpmd, try_gpmd_optimize,
 };
 pub use local_polish::{
     LocalPolishResult, QmcPolishResult, projected_gradient_polish, qmc_best1bin_scout,
     qmc_gsa_global_search, qmc_gsa_global_search_from, qmc_projected_gradient_polish,
-    qmc_trust_region_poll, shifted_qmc_projected_gradient_polish,
+    qmc_trust_region_poll, shifted_qmc_projected_gradient_polish, try_projected_gradient_polish,
+    try_qmc_best1bin_scout, try_qmc_gsa_global_search, try_qmc_gsa_global_search_from,
+    try_qmc_projected_gradient_polish, try_qmc_trust_region_poll,
+    try_shifted_qmc_projected_gradient_polish,
 };
 pub use mcmc_sa::{GelmanRubin, MultiChainResult, MultiChainSampler, MultiChainState};
 pub use parallel_tempering::{ParallelTemperingSampler, PtChainState, PtResult, geometric_ladder};
@@ -136,6 +146,7 @@ pub use portfolio::{
     ArmStat, PortfolioEnsembleConfig, PortfolioEnsembleResult, PortfolioPolicy, PortfolioResult,
     portfolio_ensemble_optimize, portfolio_optimize, portfolio_optimize_from,
     portfolio_optimize_seeded, portfolio_optimize_with_policy, portfolio_values_ensemble_optimize,
+    try_portfolio_ensemble_optimize, try_portfolio_optimize_from,
 };
 pub use regime::{
     OptimizationRegime, ProblemFeatures, RegimeError, arm_prior_boost, arm_slice_multiplier,
