@@ -52,14 +52,14 @@ anneal_header_build = custom_target(
         '@INPUT1@',
     ],
     install: true,
-    install_dir: 'include',
+    install_dir: get_option('includedir'),
     build_by_default: true,
 )
 
 # anneal-core.h includes dlpack/dlpack.h. Ship that header on the same
 # include prefix the generated header uses.
 install_headers('include/dlpack/dlpack.h', subdir: 'dlpack')
-install_headers('include/anneal-version.h')
+install_headers('include/anneal-version.h', 'include/anneal-core.hpp')
 
 cargo_prog = find_program('cargo', required: true)
 objcopy_prog = find_program('objcopy', 'llvm-objcopy', required: host_machine.system() == 'linux')
@@ -105,6 +105,8 @@ anneal_cargo = custom_target(
         '--nm', host_machine.system() == 'linux' ? nm_prog.full_path() : '',
     ],
     console: true,
+    install: true,
+    install_dir: get_option('libdir'),
     build_by_default: true,
 )
 _rust_sys_deps = []
@@ -146,20 +148,28 @@ anneal_dep = declare_dependency(
 )
 meson.override_dependency('anneal-core', anneal_dep)
 
-# Examples
 if get_option('with_examples')
-    subdir('examples')
+    c_example = executable('anneal-ffi', 'tests/ffi_smoke.c', dependencies: anneal_dep)
+    test('anneal-ffi', c_example)
+endif
+if get_option('with_cpp')
+    add_languages('cpp', native: false)
+    cpp_example = executable(
+        'anneal-box-options',
+        'examples/box_options.cpp',
+        dependencies: anneal_dep,
+        override_options: ['cpp_std=c++17'],
+    )
+    test('anneal-box-options', cpp_example)
 endif
 
-# Pkgconf generation
-
+# Carry the native dependencies in Libs because this build installs a
+# static library. Both C and C++ clients use the same public headers.
 pkg = import('pkgconfig')
-pkg_ver = meson.project_version()
-pkg_install_dir = join_paths(get_option('datadir'), 'pkgconfig')
 pkg.generate(
     name: 'anneal-core',
-    filebase: 'meson-anneal-core',
+    filebase: 'anneal-core',
     description: 'Simulated annealing components on the eindir typed primitives',
-    version: f'@pkg_ver@_meson',
-    install_dir: pkg_install_dir,
+    version: meson.project_version(),
+    libraries: [anneal_cargo] + _rust_sys_deps,
 )

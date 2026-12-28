@@ -130,6 +130,24 @@ directory. The dependency supplies the include path. Editing the C ABI
 regenerates the header for both consumers and installation without writing
 into the source tree.
 
+The standalone Meson install supplies =anneal-core.pc= and a static library.
+With =PKG_CONFIG_PATH= pointing at the install's =lib/pkgconfig= directory,
+the same flags link both examples. The C program minimizes a function of
+a DLPack tensor. The C++ program reads the default replica count and
+checks that the installed header and library agree on the version.
+
+#+BEGIN_SRC bash
+meson setup build -Dwith_examples=true -Dwith_cpp=true --prefix="$PWD/stage" --libdir=lib
+meson compile -C build
+meson test -C build --print-errorlogs
+meson install -C build
+export PKG_CONFIG_PATH="$PWD/stage/lib/pkgconfig"
+cc tests/ffi_smoke.c $(pkg-config --cflags --libs anneal-core) -o build/check-c
+c++ -std=c++17 examples/box_options.cpp $(pkg-config --cflags --libs anneal-core) -o build/check-cpp
+build/check-c
+build/check-cpp
+#+END_SRC
+
 The =vendor/= directory contains selected path dependencies. Meson leaves
 network access to Cargo. A first build can fetch the remaining packages
 pinned in =Cargo.lock=. For an offline build, populate the Cargo cache
