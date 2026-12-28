@@ -1641,16 +1641,9 @@ const ALLOW: &[Allow] = &[
     },
     Allow {
         path: "src/methods/cluster_hopping/binary_geometry.rs",
-        needle: "IcosahedronJoin::Linear => *centres.last().expect(\"one",
+        needle: "IcosahedronJoin::Linear => centres.last().copied().unwrap_or(0),",
         count: 1,
-        digest: 0x84a0f5836c014de1,
-        reason: "generic packing candidate built for any cluster size",
-    },
-    Allow {
-        path: "src/methods/cluster_hopping/binary_geometry.rs",
-        needle: "let edge = (0..vertices.len()) .flat_map(|i| ((i +",
-        count: 1,
-        digest: 0x20352586677b6e63,
+        digest: 0x57705f7584ecf167,
         reason: "generic packing candidate built for any cluster size",
     },
     Allow {
