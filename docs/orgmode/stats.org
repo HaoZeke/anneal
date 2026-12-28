@@ -2,8 +2,8 @@
 #+TITLE: Usage & Adoption Statistics
 #+AUTHOR: Rohit Goswami
 
-Public, aggregate adoption and distribution metrics for ~anneal~ are refreshed automatically each week from public registry and scholarly APIs.
-Machine-readable snapshot (including longitudinal history): [[https://anneal.rgoswami.me/_static/stats.json][stats.json]].
+Public, aggregate adoption and distribution metrics for =anneal= are refreshed automatically each week from public registry and scholarly APIs.
+Machine-readable snapshot (including longitudinal history): [[https://anneal.rgoswami.me/_static/stats.json][stats.json]] / [[https://anneal.rgoswami.me/_static/stats.capnp.bin][stats.capnp.bin]].
 
 #+begin_export rst
 .. note::
@@ -18,33 +18,33 @@ Machine-readable snapshot (including longitudinal history): [[https://anneal.rgo
      - Value
      - Scope
    * - **Total Downloads**
-     - **3,940**
+     - **4,778**
      - crates.io + PyPI + GitHub + Zenodo
    * - **GitHub Community**
      - **6 stars | 0 forks**
-     - 11 releases (v0.12.0)
+     - 14 releases (v0.16.0)
    * - **Scholarly Citations**
      - **0**
      - 2 tracked DOI(s)
-   * - **Docs Traffic (30d)**
-     - **136,972 views**
-     - 53,042 visitor-days (Antics)
+   * - **Codebase (tokei)**
+     - **545,288 SLOC**
+     - 3,424 files across 26 languages
 
 .. figure:: /_static/adoption_summary.svg
    :alt: Bar chart of anneal cumulative downloads by distribution channel
    :align: center
    :width: 100%
 
-   Cumulative tracked downloads as of 2026-12-21 UTC (updated weekly via GitHub Actions).
+   Cumulative tracked downloads as of 2026-12-28 UTC (updated weekly via GitHub Actions).
 #+end_export
 
 * Package Registries & Releases
 
 | Channel | Package / Artifact | Latest | Total Downloads | Recent / Notes |
 |---------+--------------------+--------+-----------------+----------------|
-| [[https://crates.io/crates/anneal-core][crates.io]] | =anneal-core= | =0.9.0= | 144 | 6 (90d), 6 versions |
-| [[https://pypi.org/project/anneal/][PyPI]] | =anneal= | =0.11.1= | 3,551 | 396 (30d), 18 releases |
-| [[https://github.com/HaoZeke/anneal/releases][GitHub Releases]] | =Release assets & installers= | =v0.12.0= | 58 | 11 tagged releases |
+| [[https://crates.io/crates/anneal-core][crates.io]] | =anneal-core= | =0.16.0= | 170 | 32 (90d), 9 versions |
+| [[https://pypi.org/project/anneal/][PyPI]] | =anneal= | =0.16.0= | 4,334 | 1,125 (30d), 21 releases |
+| [[https://github.com/HaoZeke/anneal/releases][GitHub Releases]] | =Release assets & installers= | =v0.16.0= | 83 | 14 tagged releases |
 
 * Scholarly Impact & Reproducibility Archives
 
@@ -52,27 +52,69 @@ Machine-readable snapshot (including longitudinal history): [[https://anneal.rgo
 |--------+------------+-----------------------+---------------|
 | anneal (Zenodo) | [[https://doi.org/10.5281/zenodo.10672746][doi:10.5281/zenodo.10672746]] | 0 (Crossref) / 0 (OpenAlex) | paper |
 | SA Design Patterns (2023) | [[https://doi.org/10.48550/arXiv.2302.02811][doi:10.48550/arXiv.2302.02811]] | 0 (Crossref) / 0 (OpenAlex) | paper |
-| Zenodo Software Concept Archive | [[https://doi.org/10.5281/zenodo.10672746][doi:10.5281/zenodo.10672746]] | 102 unique downloads | 777 unique views all versions |
-| Zenodo Reproducibility Archive | [[https://doi.org/10.5281/zenodo.20672620][doi:10.5281/zenodo.20672620]] | 85 unique downloads | 107 unique views paper data |
+| Zenodo Software Concept Archive | [[https://doi.org/10.5281/zenodo.10672746][doi:10.5281/zenodo.10672746]] | 104 unique downloads | 806 unique views all versions |
+| Zenodo Reproducibility Archive | [[https://doi.org/10.5281/zenodo.20672620][doi:10.5281/zenodo.20672620]] | 87 unique downloads | 111 unique views paper data |
+
+* Codebase Composition (tokei)
+
+Measured natively with =tokei=: *545,288* source lines of code across *3,424* files (50,223 comments, 62,273 blanks).
+
+| Language | Files | Code | Comments | Blanks | Share |
+|----------+-------+------+----------+--------+-------|
+| Rust | 604 | 297,925 | 8,594 | 18,975 | 54.6% |
+| Python | 534 | 128,313 | 2,294 | 16,208 | 23.5% |
+| C | 212 | 65,627 | 6,264 | 11,092 | 12.0% |
+| AsciiDoc | 339 | 16,821 | 2,887 | 6,472 | 3.1% |
+| Shell | 206 | 12,867 | 1,420 | 924 | 2.4% |
+| Org | 52 | 8,782 | 21 | 1,789 | 1.6% |
+| C Header | 93 | 5,565 | 4,149 | 1,742 | 1.0% |
+| JSON | 55 | 3,128 | 0 | 0 | 0.6% |
+| CMake | 51 | 1,555 | 632 | 325 | 0.3% |
+| TOML | 27 | 1,082 | 199 | 165 | 0.2% |
+
+Repository health: *6,651* commits (2,734 in the last 90d, 6,554 in 365d), *4* authors, *23* tags (latest =v0.16.0=), *8* CI workflow(s), license =MIT=.
+
+* CHAOSS Sustainability & Security
+
+| Metric | Value | Source |
+|--------+-------+--------|
+| CHAOSS Bus Factor (50% commit share) | 1 | Local git log |
+| New Contributors (90d / 365d) | 1 / 3 | Local git log |
+| Dependency Freshness (Libyears) | 13.38 libyears (24/33 outdated) | Cargo.lock + crates.io index |
+| Software Heritage Archive | =swh:1:snp:112f477bb931935493e9a8d4ce5a38436cc42713= | archive.softwareheritage.org |
+
+* FAIR4RS Readiness (8/8)
+
+| Check | Status | Detail |
+|-------+--------+--------|
+| FRSM-01 (Persistent Identifier (DOI / SWHID)) | PASS | DOI + Software Heritage SWHID present |
+| FRSM-02 (Citation Metadata (CITATION.cff / citations.toml)) | PASS | Both CITATION.cff and citations.toml present |
+| FRSM-03 (Software Metadata (codemeta.json / package manifest)) | PASS | codemeta.json present |
+| FRSM-04 (Open-Source License (SPDX)) | PASS | Detected license: MIT |
+| FRSM-05 (Documentation (README & docs/)) | PASS | README and docs/ directory present |
+| FRSM-06 (Versioned Releases (Git tags)) | PASS | 23 version tag(s) detected |
+| FRSM-07 (Automated Testing / CI) | PASS | 8 GitHub Actions workflow(s) |
+| FRSM-08 (Reproducible Lockfile / SBOM Readiness) | PASS | Present: Cargo.lock, pixi.lock |
 
 * Documentation Traffic
 
-Documentation pages on =anneal.rgoswami.me= use cookieless, privacy-respecting [[https://antics.turtletech.us/][Antics]] analytics. View the live read-only public dashboard: [[https://antics.turtletech.us/share/4f98cfe6-7430-4cfb-b736-77de5ba6f8ae][Antics public dashboard]].
+Documentation pages on =anneal.rgoswami.me= use cookieless, privacy-respecting [[https://antics.turtletech.us/][Antics]] analytics.
+View the live read-only public dashboard: [[https://antics.turtletech.us/share/4f98cfe6-7430-4cfb-b736-77de5ba6f8ae][Antics public dashboard]].
 
 | Metric (30d snapshot) | Count |
 |---+---|
-| Visitor-days | 53,042 |
-| Pageviews | 136,972 |
+| Visitor-days | 54,658 |
+| Pageviews | 141,106 |
 
 | Top Documentation Pages | Visitor-days | Pageviews |
 |---+---+---|
-| =/crates/anneal_core= | 48,347 | 122,444 |
-| =Crawler= | 5,391 | 13,769 |
-| =/tutorials/methods= | 148 | 148 |
-| =/explanation/methods= | 78 | 121 |
-| =/= | 52 | 107 |
+| =/crates/anneal_core= | 48,931 | 123,613 |
+| =Crawler= | 6,521 | 16,749 |
+| =/tutorials/methods= | 149 | 149 |
+| =/explanation/methods= | 84 | 127 |
+| =/= | 72 | 122 |
 
 * Updating These Statistics
 
 This page and =docs/source/_static/stats.json= are regenerated automatically each week by =.github/workflows/update_stats.yml= using =TurtleTech-ehf/meerkat=.
-Last updated: *2026-12-21T14:32:42Z*.
+Last updated: *2026-12-28T15:50:07Z*.
