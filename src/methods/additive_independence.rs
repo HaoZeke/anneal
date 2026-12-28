@@ -205,4 +205,33 @@ mod tests {
         }
         assert!(hits >= 4, "expected >=4/5 global-basin hits, got {hits}");
     }
+
+    /// A bowl with a forbidden slab, as two atoms on one site give.
+    struct WalledBowl {
+        bounds: Bounds<f64>,
+    }
+    impl Objective<f64> for WalledBowl {
+        fn eval(&self, x: ArrayView1<f64>) -> f64 {
+            if x[0] > 1.0 {
+                f64::INFINITY
+            } else {
+                x.iter().map(|&v| (v + 1.0).powi(2)).sum()
+            }
+        }
+        fn bounds(&self) -> &Bounds<f64> {
+            &self.bounds
+        }
+        fn dim(&self) -> usize {
+            self.bounds.dims
+        }
+    }
+
+    #[test]
+    fn an_infinite_pilot_value_does_not_stop_the_search() {
+        let bounds = Bounds::new(Array1::from_elem(2, -2.0), Array1::from_elem(2, 2.0), 0.0);
+        let obj = WalledBowl { bounds };
+        let res = additive_independence_sa(&obj, 3, 2256, 8, 65, 0.2, 40, 256);
+        assert_eq!(res.n_evals, 2256);
+        assert!(res.best_val < 1e-2, "best value {}", res.best_val);
+    }
 }
