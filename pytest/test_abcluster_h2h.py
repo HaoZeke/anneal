@@ -220,6 +220,8 @@ def test_runner_refuses_other_hostnames():
 
 
 def test_shim_compiles_without_warnings(tmp_path):
+    if sys.platform != "linux":
+        pytest.skip("abc_shim.c is a Linux LD_PRELOAD library")
     gcc = shutil.which("gcc")
     if gcc is None:
         pytest.skip("gcc is not installed")
