@@ -222,9 +222,11 @@ fn crate_publication_keeps_cargo_verification_enabled() {
     let workflow = release();
     let lines = every_script_line(&workflow);
 
-    assert!(lines
-        .iter()
-        .any(|(_, line)| line.starts_with("cargo publish")));
+    assert!(
+        lines
+            .iter()
+            .any(|(_, line)| line.starts_with("cargo publish"))
+    );
     for (name, line) in lines {
         assert!(!line.contains("--no-verify"), "job {name}: {line}");
     }
@@ -318,12 +320,16 @@ fn release_tags_match_every_public_package_version() {
     }
     assert!(lines.iter().any(|line| line.starts_with("cargo_version=")
         && line.contains("anneal_version.package_version()")));
-    assert!(lines
-        .iter()
-        .any(|line| line.starts_with("python_version=") && line.contains("pyproject.toml")));
-    assert!(lines
-        .iter()
-        .any(|line| line.starts_with("citation_version=") && line.contains("CITATION.cff")));
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("python_version=") && line.contains("pyproject.toml"))
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("citation_version=") && line.contains("CITATION.cff"))
+    );
     assert_blocking(&workflow, "validate-release");
     for dependent in ["native-libs", "sdist", "wheels"] {
         assert!(needs(job(&workflow, dependent)).contains("validate-release"));
@@ -665,9 +671,11 @@ fn native_release_compiles_a_consumer_against_the_archive() {
         }
     }
     assert!(!lines[pc_syntax].contains(libs_words));
-    assert!(lines[pc_link]
-        .split_whitespace()
-        .any(|word| word == libs_words));
+    assert!(
+        lines[pc_link]
+            .split_whitespace()
+            .any(|word| word == libs_words)
+    );
     for line in &lines {
         for name in [
             "PKG_CONFIG_LIBDIR",
@@ -841,7 +849,9 @@ fn the_wheel_matrix_covers_every_supported_platform() {
 fn every_publish_job_waits_for_the_artifacts_it_publishes() {
     let workflow = release();
 
-    assert!(needs(job(&workflow, "publish-pypi")).is_superset(&BTreeSet::from(["sdist", "wheels"])));
+    assert!(
+        needs(job(&workflow, "publish-pypi")).is_superset(&BTreeSet::from(["sdist", "wheels"]))
+    );
     // A crates.io upload cannot be undone, so it needs everything PyPI and
     // the GitHub release need and cannot happen while either is impossible.
     for irreversible in ["publish-crate", "github-release"] {
@@ -907,7 +917,7 @@ fn ci_runs_default_everywhere_and_gates_macos_python() {
     let (_, macos) = step(features, "cargo test (all satisfiable features, macOS)");
     assert_eq!(
         script(linux),
-        [r#"cargo test --features "$CI_FEATURES,lammps""#]
+        [r#"cargo test --features "$CI_FEATURES,lammps,profile""#]
     );
     assert_eq!(script(macos), [r#"cargo test --features "$CI_FEATURES""#]);
     assert_eq!(linux["if"].as_str(), Some("runner.os != 'macOS'"));
@@ -927,9 +937,11 @@ fn ci_runs_default_everywhere_and_gates_macos_python() {
     let (paths_at, paths) = step_with_id(changes, "paths");
     let (matrix_at, matrix) = step_with_id(changes, "matrix");
     assert!(paths_at < matrix_at);
-    assert!(paths["uses"]
-        .as_str()
-        .is_some_and(|uses| uses.starts_with("dorny/paths-filter@")));
+    assert!(
+        paths["uses"]
+            .as_str()
+            .is_some_and(|uses| uses.starts_with("dorny/paths-filter@"))
+    );
     let filters: Value =
         serde_yaml_ng::from_str(paths["with"]["filters"].as_str().expect("filters"))
             .expect("the path filters parse as YAML");
@@ -1016,9 +1028,10 @@ fn ci_may_trim_debuginfo_never_optimisation_or_checks() {
     }
 }
 
-// Linux jobs add `lammps` to this list themselves. `gpr` has no package a
-// runner can fetch, and `nng-transport` gates no source and builds nng
-// through cmake.
+// Linux jobs add `lammps` to this list themselves, and the Linux test job
+// `profile`, which needs a `capnp` that macOS runners lack. `gpr` has no
+// package a runner can fetch, and `nng-transport` gates no source and builds
+// nng through cmake.
 #[test]
 fn ci_feature_list_names_only_features_a_runner_can_build() {
     let workflow = ci();
@@ -1031,7 +1044,7 @@ fn ci_feature_list_names_only_features_a_runner_can_build() {
     for wanted in ["ira", "capi", "python", "rgpot-ex"] {
         assert!(features.contains(&wanted), "CI_FEATURES lacks {wanted}");
     }
-    for excluded in ["lammps", "gpr", "nng-transport"] {
+    for excluded in ["lammps", "gpr", "nng-transport", "profile"] {
         assert!(
             !features.contains(&excluded),
             "CI_FEATURES holds {excluded}"
@@ -1040,16 +1053,18 @@ fn ci_feature_list_names_only_features_a_runner_can_build() {
 }
 
 /// A feature that a runner can build is tested in CI from the day it exists:
-/// it is in `CI_FEATURES`, or a feature in there turns it on.
+/// it is in `CI_FEATURES` or a default feature, or one of those turns it on.
+/// The feature job passes `--features` and keeps the default features.
 #[test]
 fn ci_feature_list_covers_every_feature_a_runner_can_build() {
-    let manifest: toml::Table = include_str!("../Cargo.toml").parse().expect("Cargo.toml");
+    let manifest: toml::Table = source_manifest().parse().expect("Cargo.toml");
     let features = manifest["features"].as_table().expect("[features]");
     let workflow = ci();
     let mut enabled: BTreeSet<&str> = workflow["env"]["CI_FEATURES"]
         .as_str()
         .expect("CI_FEATURES")
         .split(',')
+        .chain(["default"])
         .collect();
     loop {
         let implied: BTreeSet<&str> = enabled
@@ -1065,10 +1080,10 @@ fn ci_feature_list_covers_every_feature_a_runner_can_build() {
         enabled.extend(implied);
     }
 
-    // `lammps` joins the list on Linux, and `gpr` needs a library that no
-    // runner can fetch. `python-host` only leaves out the entry point that
-    // `python` compiles.
-    let elsewhere = ["default", "lammps", "gpr", "python-host"];
+    // `lammps` and `profile` join the list on Linux, and `gpr` needs a
+    // library that no runner can fetch. `python-host` only leaves out the
+    // entry point that `python` compiles.
+    let elsewhere = ["lammps", "profile", "gpr", "python-host"];
     let missing: Vec<&str> = features
         .keys()
         .map(String::as_str)
@@ -1717,6 +1732,10 @@ fn cbindgen_is_installed_at_one_exact_version_from_its_lockfile() {
     let mut installs = 0;
     for (file, workflow) in every_workflow() {
         for (name, job) in workflow["jobs"].as_mapping().expect("jobs") {
+            // A job that calls a reusable workflow has no steps of its own.
+            if job.get("uses").is_some() {
+                continue;
+            }
             for step in steps(job) {
                 let at = format!(
                     "{file}, job {}, step {:?}",
@@ -1947,7 +1966,8 @@ fn the_native_archive_ships_a_prefix_relative_pkg_config_file() {
 
     // What the .pc file names is what the archive holds: the library
     // cargo-c names, in lib/, and headers in include/.
-    let manifest: toml::Table = include_str!("../Cargo.toml").parse().unwrap();
+    let source = source_manifest();
+    let manifest: toml::Table = source.parse().unwrap();
     let capi = &manifest["package"]["metadata"]["capi"];
     let library = capi["library"]["name"].as_str().unwrap();
     let cells = native["strategy"]["matrix"]["include"]
@@ -1970,7 +1990,21 @@ fn the_native_archive_ships_a_prefix_relative_pkg_config_file() {
     std::fs::create_dir_all(root.join("include/dlpack")).unwrap();
     std::fs::create_dir_all(root.join("lib")).unwrap();
     std::fs::write(scratch.join("libs.txt"), "-lgcc_s -lm\n-ldl\n").unwrap();
-    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    // The generator reads the manifest above its own folder. In an unpacked
+    // crate that is the one Cargo rewrote, without `[workspace.package]`, so
+    // it runs beside a copy of the source manifest, as in the release job.
+    let repo = scratch.join("repo");
+    std::fs::create_dir_all(repo.join("scripts")).unwrap();
+    std::fs::write(repo.join("Cargo.toml"), &source).unwrap();
+    for name in ["native_pkgconfig.py", "anneal_version.py"] {
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("scripts")
+                .join(name),
+            repo.join("scripts").join(name),
+        )
+        .unwrap();
+    }
     let run = Command::new("python3")
         .arg(repo.join("scripts/native_pkgconfig.py"))
         .arg(&root)
@@ -2044,7 +2078,6 @@ fn the_native_archive_ships_a_prefix_relative_pkg_config_file() {
             version
         );
     }
-    std::fs::remove_dir_all(&scratch).unwrap();
 
     // Without the list the generator still writes a .pc file, and an empty
     // list file is an error, not a silently incomplete static link line.
@@ -2061,6 +2094,7 @@ fn the_native_archive_ships_a_prefix_relative_pkg_config_file() {
         .unwrap();
     assert!(!run.status.success(), "an empty libs file was accepted");
     std::fs::remove_dir_all(&empty).unwrap();
+    std::fs::remove_dir_all(&scratch).unwrap();
 }
 
 #[test]
@@ -2150,20 +2184,39 @@ fn native_release_cross_builds_aarch64_linux_without_secrets() {
         Some("${{ matrix.target }}")
     );
 
-    // The release attaches every tarball the job uploads.
+    // The release attaches every tarball the job uploads. The shared release
+    // action downloads the artifacts its pattern names and attaches every
+    // file they hold.
     let release_job = job(&workflow, "github-release");
-    let uses = |prefix: &str| {
-        steps(release_job)
-            .iter()
-            .find(|s| s["uses"].as_str().is_some_and(|u| u.starts_with(prefix)))
-            .unwrap_or_else(|| panic!("github-release has no {prefix}"))
-    };
-    let download = uses("actions/download-artifact");
-    assert_eq!(download["with"]["merge-multiple"].as_bool(), Some(true));
-    let create = uses("softprops/action-gh-release");
+    assert!(needs(release_job).contains("native-libs"));
+    let action = first_use(release_job, "stackhands/.github/.github/actions/release@");
+    let publish = &steps(release_job)[action];
+    assert_binding(publish);
+    let patterns: Vec<&str> = publish["with"]["artifacts"]
+        .as_str()
+        .and_then(|braced| braced.strip_prefix('{')?.strip_suffix('}'))
+        .expect("a brace list of artifact names")
+        .split(',')
+        .collect();
+    for name in &names {
+        assert!(
+            patterns
+                .iter()
+                .any(|pattern| match pattern.strip_suffix('*') {
+                    Some(prefix) => name.starts_with(prefix),
+                    None => name == pattern,
+                }),
+            "the release does not take {name}: {patterns:?}"
+        );
+    }
+    let upload = &steps(native)[first_use(native, "actions/upload-artifact@")];
     assert_eq!(
-        create["with"]["files"].as_str().unwrap(),
-        format!("{}*.tar.gz", download["with"]["path"].as_str().unwrap())
+        upload["with"]["name"].as_str(),
+        Some("${{ matrix.artifact }}")
+    );
+    assert_eq!(
+        upload["with"]["path"].as_str(),
+        Some("${{ matrix.artifact }}.tar.gz")
     );
 }
 
