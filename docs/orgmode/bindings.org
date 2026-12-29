@@ -151,7 +151,7 @@ build/check-cpp
 The =vendor/= directory contains selected path dependencies. Meson leaves
 network access to Cargo. A first build can fetch the remaining packages
 pinned in =Cargo.lock=. For an offline build, populate the Cargo cache
-first and set =CARGO_NET_OFFLINE=true=.
+first and set ~CARGO_NET_OFFLINE=true~.
 
 ** Reproducible static archive
 
