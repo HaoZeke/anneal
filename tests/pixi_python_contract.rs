@@ -114,3 +114,51 @@ fn maturin_features_have_one_definition() {
         hits.join("\n")
     );
 }
+
+fn pythonpath_entries(value: &str) -> Vec<String> {
+    let inner = value
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim();
+    if inner.is_empty() {
+        return Vec::new();
+    }
+    inner
+        .split(',')
+        .map(|item| item.trim().trim_matches('"').trim_matches('\'').to_string())
+        .collect()
+}
+
+fn pytest_pythonpath(pyproject: &str) -> Option<Vec<String>> {
+    let table = pyproject.split("\n[tool.pytest.ini_options]\n").nth(1)?;
+    let table = table.split("\n[").next().unwrap_or(table);
+    let listed = table.lines().find_map(|line| {
+        let trimmed = line.trim();
+        trimmed
+            .strip_prefix("pythonpath")
+            .and_then(|rest| rest.trim_start().strip_prefix('='))
+            .map(str::trim)
+    })?;
+    Some(pythonpath_entries(listed))
+}
+
+// `pytest pytest/` puts `pytest/` on `sys.path`. `python -m pytest` puts
+// the checkout there. `pythonpath` is the one path both commands read.
+// It is the checkout root, not `python/`, so an sdist test imports the
+// installed package.
+#[test]
+fn pytest_import_path_is_the_checkout_root() {
+    let pyproject = read_rel("pyproject.toml");
+    assert_eq!(
+        pytest_pythonpath(&pyproject),
+        Some(vec![".".to_string()]),
+        "pytest pythonpath is the checkout root and does not include python/"
+    );
+    if !root().join("Cargo.toml.orig").is_file() {
+        assert!(
+            root().join("experiments/__init__.py").is_file(),
+            "experiments is a package at the checkout root"
+        );
+    }
+}
