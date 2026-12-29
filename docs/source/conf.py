@@ -20,6 +20,8 @@ html_favicon = "_static/favicon.png"
 extensions = [
     "sphinx.ext.autodoc",
     "sphinxcontrib_rust",
+    # Restores the stock Markdown link rule after sphinxcontrib_rust.
+    "markdown_links",
     "sphinx_rustdoc_postprocess",
     "anneal_docutils",
     "meerkat.sphinx_site",
