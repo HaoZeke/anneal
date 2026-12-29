@@ -1,6 +1,6 @@
 [workspace]
 name      = "anneal"
-version   = "0.17.1"
+version   = "0.17.2"
 description = "Simulated annealing components on the eindir typed primitives."
 channels  = ["conda-forge"]
 platforms = ["linux-64", "osx-arm64", "osx-64"]

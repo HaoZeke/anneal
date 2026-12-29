@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 <!-- towncrier release notes start -->
 
+## [0.17.2](https://github.com/HaoZeke/anneal/tree/v0.17.2) - 2026-12-29
+
+### Developer
+
+- Remove redundant explicit intra-doc link targets in ``src/`` so ``RUSTDOCFLAGS="-D warnings" cargo doc`` passes on Rust 1.101.0.
+
+### Fixed
+
+- Cap the ``rgmin`` dependency to ``>=2.1.0, <2.3`` in ``Cargo.toml`` so fresh downstream lockfiles stay on ``eindir-core`` 0.6 and do not pull ``rgmin`` 2.3's ``eindir-core`` 0.8 alongside it.
+- The Linux native-library release consumer check links ``tests/ffi_smoke.c`` with ``-lm`` for its ``cos`` and ``sin`` callbacks, matching the CI FFI smoke job.
+- Undefined bracket spans in Markdown docs stay text, so a later changelog entry cannot become a broken fragment link.
+
+
 ## [0.17.1](https://github.com/HaoZeke/anneal/tree/v0.17.1) - 2026-12-29
 
 ### Fixed
