@@ -63,6 +63,15 @@ plus =screens=, =same_floor=, =artn=, and =best_at= under ~ras=True~).
 =box_ensemble_optimize= and =ensemble_optimize= report
 =history_attempts= alongside =charged=.
 
+Rejected Python input raises a typed exception.
+=anneal.AnnealError= derives from =ValueError=.
+Its subclasses are =InvalidArgumentError=, =BoundsError=, =ConfigError=, =RemovedConfigKeyError=, =NoFiniteStartError= and =FeatureUnavailableError=.
+A working set the allocator refuses raises the builtin =MemoryError=.
+The checks are in the Rust core: Python calls the =try_= form of a function and raises the =InputError= that it returns.
+[[file:reference/presets-and-advanced.org][Which call raises which error]] lists the errors of each call.
+=anneal.Bounds= checks its arrays and slack before it builds the =eindir-core= box.
+=Config.field_names()= and =Config.to_dict()= read the resolved settings, and =Ledger.quench_boundaries= lists the recorded relaxation boundaries.
+
 * C and C++ (cargo-c)
 
 The Rust crate produces a =cdylib=, =staticlib=, generated header =anneal-core.h=, and pkg-config metadata =anneal-core.pc= via cargo-c.
@@ -75,11 +84,16 @@ pkg-config --cflags --libs anneal-core
 =cargo cinstall= turns on the =capi= feature, which compiles the C ABI in =src/ffi.rs=.
 A plain =cargo build= needs =--features capi= before those symbols exist.
 
-The four exports are =anneal_box_config_default=, =anneal_box_minimize=, =anneal_last_error= and =anneal_core_version=.
-=anneal_box_config_default= writes four replicas, a budget of 400 work units, the default coverage field and Gaussian escapes, and returns =ANNEAL_SUCCESS=.
+The exports are =anneal_box_config_default=, =anneal_box_minimize=, =anneal_box_options_default=, =anneal_box_minimize_ex=, =anneal_last_error= and =anneal_core_version=.
+=anneal_box_config_default= writes the Rust =BoxEnsembleConfig= defaults: four replicas, a budget of 8000 work units, the default coverage field and Gaussian escapes, and returns =ANNEAL_SUCCESS=.
 A null output pointer returns =ANNEAL_INVALID_PARAMETER= and writes nothing.
 Set =seed=, =budget=, =replicas=, the coverage fields and =escape= (=ANNEAL_BOX_ESCAPE_GAUSSIAN= or =ANNEAL_BOX_ESCAPE_LANGEVIN=) before =anneal_box_minimize=.
 =anneal_last_error= returns the message of the last failed call on this thread, and =anneal_core_version= the package version.
+
+=anneal_box_options_t= reaches every box ensemble setting, and =anneal_box_minimize_ex= runs it and fills an optional =anneal_box_stats_t=.
+Both structures begin with =struct_size=, so a later header can append fields.
+Set =struct_size= before calling =anneal_box_options_default=; the call writes only those bytes.
+An unknown enum value or an out-of-range setting returns =ANNEAL_INVALID_PARAMETER= before any callback runs.
 
 A hand-written companion header =anneal-core.hpp= wraps the C declarations in =namespace anneal= for ergonomic C++ usage.
 
@@ -92,6 +106,16 @@ other status is a failure and leaves the start in place. The variants
 
 The install also places =dlpack/dlpack.h= (DLPack 1.3, the header =dlpk= 0.1.5 was translated from) on that include prefix. =anneal-core.h= includes it, so =pkg-config --cflags anneal-core= is enough to compile a consumer. Meson and CMake install the same header.
 
+The native library archives on the GitHub release (=anneal-core-linux-x86_64=, =anneal-core-linux-aarch64=, =anneal-core-macos-aarch64= and =anneal-core-macos-x86_64=) hold =include/=, =lib/=, =LICENSE.txt= and =lib/pkgconfig/anneal-core.pc=. The =.pc= file is relative to its own location, so an extracted archive works from any directory:
+
+#+BEGIN_SRC bash
+tar xzf anneal-core-linux-x86_64.tar.gz -C anneal-core
+export PKG_CONFIG_PATH=$PWD/anneal-core/lib/pkgconfig
+cc main.c $(pkg-config --cflags --libs anneal-core) -o main
+#+END_SRC
+
+=pkg-config --static --libs anneal-core= adds the system libraries the static library needs.
+
 * Build-system glue
 
 ** Meson
@@ -101,26 +125,57 @@ anneal_core_dep = dependency('anneal-core')
 executable('myprog', 'main.cpp', dependencies: anneal_core_dep)
 #+END_SRC
 
+Meson and CMake generate =anneal-core.h= from =src/ffi.rs= in the build
+directory. The dependency supplies the include path. Editing the C ABI
+regenerates the header for both consumers and installation without writing
+into the source tree.
+
+The standalone Meson install supplies =anneal-core.pc= and a static library.
+With =PKG_CONFIG_PATH= pointing at the install's =lib/pkgconfig= directory,
+the same flags link both examples. The C program minimizes a function of
+a DLPack tensor. The C++ program reads the default replica count and
+checks that the installed header and library agree on the version.
+
+#+BEGIN_SRC bash
+meson setup build -Dwith_examples=true -Dwith_cpp=true --prefix="$PWD/stage" --libdir=lib
+meson compile -C build
+meson test -C build --print-errorlogs
+meson install -C build
+export PKG_CONFIG_PATH="$PWD/stage/lib/pkgconfig"
+cc tests/ffi_smoke.c $(pkg-config --cflags --libs anneal-core) -o build/check-c
+c++ -std=c++17 examples/box_options.cpp $(pkg-config --cflags --libs anneal-core) -o build/check-cpp
+build/check-c
+build/check-cpp
+#+END_SRC
+
+The =vendor/= directory contains selected path dependencies. Meson leaves
+network access to Cargo. A first build can fetch the remaining packages
+pinned in =Cargo.lock=. For an offline build, populate the Cargo cache
+first and set =CARGO_NET_OFFLINE=true=.
+
 ** Reproducible static archive
 
 Meson builds the static archive with
 =scripts/meson_cargo_build.py=. Leave
 =ANNEAL_REPRODUCIBLE_ARCHIVE= unset for that ordinary build. The
-script then forwards the caller's Cargo environment. On hosts where
-Meson passes =objcopy= and =nm=, it packs the final object with
-=ar crs=. On macOS and Windows it ships Cargo's archive as built.
+script then forwards the caller's Cargo environment. On macOS and
+Windows it ships Cargo's archive as built.
+
+On hosts where Meson passes =objcopy= and =nm=, the members are
+joined with =ld -r=, and only the =anneal_= symbols stay global. A
+shared library can therefore hold this archive and another static
+library written in Rust. The archive is packed with =ar crsD= when
+that archiver accepts =D= (zero mtime, uid, and gid). An archiver
+that rejects =D= is packed with =ar crs= and the member headers are
+then rewritten to those same zeros. =AR= is used when it is set,
+otherwise =ar= on =PATH=, otherwise =llvm-ar=.
 
 Set ~ANNEAL_REPRODUCIBLE_ARCHIVE=1~ to change three things.
 
-Archiver flags. On hosts where Meson passes =objcopy= and =nm=,
-the members are joined with =ld -r= and the archive that ships is
-packed with =ar crsD= when that archiver accepts =D= (zero mtime,
-uid, and gid). An archiver that rejects =D= is packed with =ar crs=
-and the member headers are then rewritten to those same zeros. On
-that path =AR= is used when it is set, otherwise =ar= on =PATH=,
-otherwise =llvm-ar=. On macOS and Windows, Meson passes an empty
+Archive headers. On macOS and Windows, Meson passes an empty
 =objcopy= and =nm=, so no archiver runs: the copied Cargo archive's
-headers are rewritten in process and =AR= is ignored.
+headers are rewritten in process to a zero mtime, uid, and gid, and
+=AR= is ignored. Elsewhere the headers hold those zeros already.
 
 Remapped prefixes. Cargo runs with ~CARGO_INCREMENTAL=0~ and
 ~-Ccodegen-units=1~. =--remap-path-prefix= sends the source tree to

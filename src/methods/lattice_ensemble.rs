@@ -137,13 +137,13 @@ pub enum Resemblance {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CutoffSchedule {
     /// Linear in the fraction of the force budget already spent, from
-    /// [`Plan::merge`](crate::methods::lattice_ensemble::Plan::merge) `.0` to
+    /// [`Plan::merge`] `.0` to
     /// `.1`. Equal ends hold the cutoff. The default ends are both one half.
     LinearBudget,
     /// Lee, Lee and Lee, Phys. Rev. Lett. 91, 080201 (2003). The cutoff
     /// starts at D_ave/2 and is reduced by a fixed ratio so that it equals
     /// D_ave/5 after [`LEE_ANNEAL_MINIMIZATIONS`] local minimizations, then
-    /// stays at D_ave/5. [`Plan::merge`](crate::methods::lattice_ensemble::Plan::merge)
+    /// stays at D_ave/5. [`Plan::merge`]
     /// is not read.
     LeeFixedRatio,
 }

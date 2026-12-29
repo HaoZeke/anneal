@@ -331,10 +331,19 @@ stopped improving, each answering a different way of being stuck.
 - Trail-on-stall (=trail_on_stall=, config.rs:205): re-enters the
   basin's *entry point* (the accepted trial partway down from the
   ridge) with an outward push, cheaper than re-climbing.
-- Tabu quarantine (=tabu_on_stall=, config.rs:480): outright rejects
-  states within the merge radius of a quarantined structure,
-  replacing a soft well-tempered penalty that measurably failed to
-  outrun the entropic lockout (config.rs:461-479).
+- Tabu quarantine (=tabu_on_stall=): a stalled chain is named, and a later accept of that name is refused, replacing a soft well-tempered penalty that measurably failed to outrun the entropic lockout.
+  Distance keying names the occupied geometry on a bounded shelf.
+  The funnel list stays empty, so one stall is one quarantine.
+  The shelf match is the escape step together with the energy.
+  Other keyings name the funnel fingerprint.
+  They refuse a later accept inside its merge radius.
+  A stall arm that lands back on that shelf is a non-leave.
+  That landing earns no leave depth.
+  The climb arm clears the stall clock when it starts.
+  It clears that clock with a gradient and with none.
+  A shelf return leaves that cleared clock as it is.
+  The other arms keep the stall clock they had.
+  =tabu_capacity= of zero holds none.
 - Restart-on-stall (=Config::restart_on_stall= in config.rs): restarts the walker from a fresh random configuration but *keeps the bias*, so the landscape memory (not the walker) survives.
   Off in =Config::recommended= and so in =Config::derived= and the binary and rigid-water stock presets; a caller sets it to opt in.
 - Path-on-stall (=path_on_stall=, config.rs:573; src/path.rs):

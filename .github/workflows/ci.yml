@@ -17,10 +17,14 @@ env:
   # Linux jobs append `lammps`: `liblammps-dev` supplies the shared
   # library and `LAMMPS_LIB_DIR` is set when those dependencies are
   # built. macOS runners do not install it, so this list stays without
-  # it. `gpr` stays out because `libgpr_optim` is not a package a
-  # runner can fetch. `nng-transport` is excluded because it gates no
-  # source at all yet and its dependency builds the nng C library
-  # through cmake; put it back the day it does.
+  # it. `profile` also stays out of `CI_FEATURES` because `rgpot-core/profile`
+  # compiles Cap'n Proto schemas via `capnp`, which macOS runners do not
+  # install. The Linux `lint` and `test` jobs install `capnproto`:
+  # `--all-features` lints it, and the Linux test step appends it. `gpr`
+  # stays out because `libgpr_optim` is not a package a runner can fetch.
+  # `nng-transport` is excluded because it gates no source at all yet and
+  # its dependency builds the nng C library through cmake; put it back the
+  # day it does.
   CI_FEATURES: ira,graphkey,featomic,rgdesc,conf,vesin-nl,bank-rpc,history-nng,capi,python,rgpot-ex
   # The test profile keeps opt-level 2, debug assertions and overflow
   # checks. Full DWARF in the ~270 anneal-core test and example units
@@ -96,6 +100,10 @@ jobs:
       - name: cargo fmt
         run: cargo fmt -- --check
 
+      - name: cargo clippy (no default features)
+        if: ${{ !cancelled() }}
+        run: cargo clippy --no-default-features --all-targets -- -D warnings
+
       - name: cargo clippy (default features)
         if: ${{ !cancelled() }}
         run: cargo clippy --all-targets -- -D warnings
@@ -111,6 +119,12 @@ jobs:
       - name: cargo clippy (rgsaddle)
         if: ${{ !cancelled() }}
         run: cargo clippy --all-targets --features rgsaddle -- -D warnings
+
+      - name: cargo doc (default features)
+        if: ${{ !cancelled() }}
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --locked
 
       # `cargo package` writes anneal-core-${version}.crate and verifies
       # it. The next step extracts that crate, drops the development
@@ -140,6 +154,7 @@ jobs:
             cd "$pkg"
             cargo generate-lockfile
             cargo check --locked
+            cargo check --locked --no-default-features
             cargo check --locked --features rgsaddle,python
           )
 
@@ -169,13 +184,17 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gfortran liblapack-dev liblammps-dev
+          sudo apt-get install -y --no-install-recommends gfortran liblapack-dev liblammps-dev capnproto
+          command -v capnp >/dev/null
           cmake -S .ci/ira -B .ci/ira/build \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_Fortran_COMPILER=gfortran
           cmake --build .ci/ira/build --parallel 2
           test -f .ci/ira/lib/libira.so
           test -f /usr/lib/x86_64-linux-gnu/liblammps.so
+          # The contract tests read each variable's own line, here and in
+          # the test job.
+          # shellcheck disable=SC2129
           echo "VESIN_SRC=$GITHUB_WORKSPACE/.ci/vesin" >> "$GITHUB_ENV"
           echo "IRA_LIB_DIR=$GITHUB_WORKSPACE/.ci/ira/lib" >> "$GITHUB_ENV"
           echo "LAMMPS_LIB_DIR=/usr/lib/x86_64-linux-gnu" >> "$GITHUB_ENV"
@@ -197,6 +216,17 @@ jobs:
           : > .ci/gpr-optim/libgpr_optim.so
           GPR_OPTIM_LIB_DIR="$GITHUB_WORKSPACE/.ci/gpr-optim" \
             cargo clippy --all-targets --all-features -- -D warnings
+
+      - name: cargo doc (CI and workspace features)
+        if: ${{ !cancelled() && steps.feature-deps.outcome == 'success' }}
+        shell: bash
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo doc --no-deps --locked --features "$CI_FEATURES,lammps"
+          mkdir -p .ci/gpr-optim
+          : > .ci/gpr-optim/libgpr_optim.so
+          GPR_OPTIM_LIB_DIR="$GITHUB_WORKSPACE/.ci/gpr-optim"             cargo doc --no-deps --locked --workspace --all-features
 
   test:
     name: Test (${{ matrix.os }}, py ${{ matrix.python-version }})
@@ -225,6 +255,12 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      # The release contract tests run scripts/native_pkgconfig.py with
+      # this interpreter, and Python 3.10 reads TOML only through tomli.
+      # The marker is the dev dependency group's in pyproject.toml.
+      - name: Install tomli (Python 3.10)
+        run: python -m pip install "tomli>=2; python_version < '3.11'"
+
       # The feature build's anneal-core test and example binaries outgrow
       # the free disk an ubuntu-latest image guarantees.
       - name: Free disk space
@@ -252,7 +288,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == Linux ]]; then
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends gfortran liblapack-dev liblammps-dev
+            sudo apt-get install -y --no-install-recommends gfortran liblapack-dev liblammps-dev capnproto
             test -f /usr/lib/x86_64-linux-gnu/liblammps.so
             echo "LAMMPS_LIB_DIR=/usr/lib/x86_64-linux-gnu" >> "$GITHUB_ENV"
             fortran=gfortran
@@ -306,7 +342,7 @@ jobs:
       # still passes the lookup flag when it builds the wheel.
       - name: cargo test (all satisfiable features)
         if: runner.os != 'macOS'
-        run: cargo test --features "$CI_FEATURES,lammps"
+        run: cargo test --features "$CI_FEATURES,lammps,profile"
 
       - name: cargo test (all satisfiable features, macOS)
         if: runner.os == 'macOS'
@@ -415,6 +451,106 @@ jobs:
       - name: cargo test
         run: cargo test
 
+  # --no-default-features omits `catalog` (readcon-core, readcon-db, heed,
+  # lmdb-master-sys) so downstream crates linking another readcon-db can
+  # depend on anneal-core without duplicate rkrdb_* symbols.
+  test-no-default:
+    name: Test no default features (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, macos-26]
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+
+      - name: Free disk space
+        if: runner.os == 'Linux'
+        run: bash scripts/ci_free_disk.sh
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: ". -> ../tmp/anneal-target"
+          key: no-default-${{ matrix.os }}
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: cargo check (--no-default-features)
+        run: cargo check --locked --no-default-features --all-targets
+
+      - name: cargo test (--no-default-features)
+        run: cargo test --locked --no-default-features
+
+      # A failing test must not skip the symbol guard. nm reads the rlib
+      # and staticlib this build just wrote. A missing artefact fails the
+      # step; it does not look like a clean library.
+      - name: Check no readcon symbols in --no-default-features artifacts
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          list=$(mktemp)
+          cargo rustc --locked --lib --no-default-features --message-format=json \
+            -- --crate-type=rlib --crate-type=staticlib \
+            | python3 -c '
+          import json, sys
+          rlib = None
+          static = None
+          for line in sys.stdin:
+              line = line.strip()
+              if not line.startswith("{"):
+                  continue
+              msg = json.loads(line)
+              if msg.get("reason") != "compiler-artifact":
+                  continue
+              target = msg.get("target") or {}
+              if target.get("name") != "anneal_core":
+                  continue
+              if "lib" not in (target.get("kind") or []):
+                  continue
+              for name in msg.get("filenames") or []:
+                  if name.endswith(".rlib"):
+                      rlib = name
+                  elif name.endswith(".a"):
+                      static = name
+          missing = [
+              label
+              for label, path in (("rlib", rlib), ("staticlib", static))
+              if not path
+          ]
+          if missing:
+              sys.stderr.write(
+                  "compiler-artifact did not name the built %s\n"
+                  % " and ".join(missing)
+              )
+              sys.exit(1)
+          print(rlib)
+          print(static)
+          ' > "$list"
+          # The objects of the standard library also carry bitcode. The nm of
+          # Xcode reads it first and refuses that of a newer LLVM.
+          inspect=(nm -g --defined-only)
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            inspect+=(--no-llvm-bc)
+          fi
+          leaked=""
+          while IFS= read -r artifact; do
+            test -f "$artifact"
+            printf '%s %s\n' "${inspect[*]}" "$artifact"
+            symbols=$("${inspect[@]}" "$artifact")
+            hit=$(printf '%s\n' "$symbols" | grep -E '(_?rkr_|_?rkrdb_|_?mdb_|readcon_core|readcon_db)' || true)
+            if [[ -n "$hit" ]]; then
+              leaked="${leaked}${artifact}"$'\n'"${hit}"$'\n'
+            fi
+          done < "$list"
+          if [[ -n "$leaked" ]]; then
+            printf 'Unexpected readcon/lmdb symbols in --no-default-features build:\n%s\n' "$leaked" >&2
+            exit 1
+          fi
+
   # pip builds the release sdist from its own files only. Installing it in a
   # fresh virtualenv catches a path the sdist leaves out. pytest runs from
   # the checkout but imports the installed package: `python/` is not on the
@@ -474,7 +610,7 @@ jobs:
       - name: Install cbindgen
         uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
-          tool: cbindgen
+          tool: cbindgen@0.29.4
 
       - name: cargo cinstall (smoke)
         run: |
@@ -526,7 +662,7 @@ jobs:
              ${{ steps.pcfg.outputs.cflags }} \
              tests/ffi_smoke.c \
              -Wl,-rpath,${{ steps.pcfg.outputs.libdir }} \
-             ${{ steps.pcfg.outputs.libs }} \
+             ${{ steps.pcfg.outputs.libs }} -lm \
              -o ffi_smoke
           ./ffi_smoke
 

@@ -33,6 +33,87 @@ from gmin_pin import (  # noqa: E402
 from morse_gmin.run_panel import gmin_line  # noqa: E402
 
 
+def test_the_build_is_path_and_stamp_reproducible() -> None:
+    script = BUILD.read_text()
+    assert '-ffile-prefix-map=$SRC=/usr/src/gmin' in script
+    assert '-fdebug-prefix-map=$SRC=/usr/src/gmin' in script
+    assert '-ffile-prefix-map=$WORK=/build/gmin' in script
+    assert '-fdebug-prefix-map=$WORK=/build/gmin' in script
+    assert 'realpath --relative-to="$PWD"' in script
+    assert "SOURCE_DATE_EPOCH=1795057278" in script
+    assert "export USER=builder" in script
+    assert "export HOSTNAME=reproducible" in script
+    assert "reproducible-os" in script
+    assert "reproducible-arch" in script
+
+
+def test_the_build_uses_file_identity_and_cleans_partial_downloads() -> None:
+    script = BUILD.read_text()
+    assert 'test "$LOCAL" -ef "$TARBALL"' in script
+    assert "trap cleanup_partial EXIT" in script
+
+
+def _mock_fetch(tmp_path: Path, fail_hf: bool = False) -> subprocess.CompletedProcess[str]:
+    mock_bin = tmp_path / "bin"
+    mock_bin.mkdir()
+    curl = mock_bin / "curl"
+    curl.write_text(
+        """#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$MOCK_CURL_LOG"
+if [[ ${MOCK_HF_FAIL:-0} == 1 && $* == *huggingface.co* ]]; then
+  exit 22
+fi
+while [[ $# -gt 0 ]]; do
+  if [[ $1 == -o ]]; then
+    printf 'wrong archive\n' > "$2"
+    exit 0
+  fi
+  shift
+done
+exit 2
+"""
+    )
+    curl.chmod(0o755)
+    work = tmp_path / "work"
+    log = tmp_path / "curl.log"
+    env = os.environ.copy()
+    env["PATH"] = f"{mock_bin}:{env['PATH']}"
+    env["MOCK_CURL_LOG"] = str(log)
+    env["MOCK_HF_FAIL"] = "1" if fail_hf else "0"
+    env["GMIN_PANEL_WORK"] = str(work)
+    proc = subprocess.run(
+        ["bash", str(BUILD)],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    proc.curl_log = log.read_text()  # type: ignore[attr-defined]
+    assert not list(work.glob("svn.tar.bz2.partial.*"))
+    return proc
+
+
+def test_fetch_uses_the_pinned_dataset_and_refuses_its_wrong_hash(tmp_path: Path) -> None:
+    proc = _mock_fetch(tmp_path)
+    assert proc.returncode == 1
+    assert (
+        "https://huggingface.co/datasets/HaoZeke/anneal-paper-data/resolve/"
+        "2d639566b6e9a7243bfd485aa3cb9a904c915451/gmin/svn-20261119.tar.bz2"
+        in proc.curl_log  # type: ignore[attr-defined]
+    )
+    assert "www-wales.ch.cam.ac.uk" not in proc.curl_log  # type: ignore[attr-defined]
+    assert "tarball sha256 mismatch:" in proc.stderr
+
+
+def test_fetch_falls_back_to_wales_after_dataset_failure(tmp_path: Path) -> None:
+    proc = _mock_fetch(tmp_path, fail_hf=True)
+    assert proc.returncode == 1
+    assert "pinned dataset download failed" in proc.stderr
+    assert "www-wales.ch.cam.ac.uk/svn.tar.bz2" in proc.curl_log  # type: ignore[attr-defined]
+    assert "tarball sha256 mismatch:" in proc.stderr
+
+
 def test_shared_pin_locks_concrete_snapshot_revision_and_tarball_digest() -> None:
     assert SNAPSHOT == "2026-11-19"
     assert REVISION == "9cbec1a446352bc9ef064bd2b1a5767194655919"

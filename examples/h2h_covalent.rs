@@ -40,6 +40,9 @@
 //! system's energy unit. A miss is the full budget. `pot_s` is the time
 //! inside the library call.
 
+#[path = "common/illinois.rs"]
+mod illinois;
+
 use anneal_core::methods::cluster_hopping::{
     Config, ContinuousSymmetry, Ledger, MoveLibrary, Outcome, PairRange, SoapProposalMode,
     random_cluster_in_radius, run_with_gradient,
@@ -145,13 +148,17 @@ impl Potential {
     fn open(kind: Kind) -> Self {
         let path = std::env::var("RGPOT_COVALENT_LIB")
             .unwrap_or_else(|_| "/work/covalent-h2h/lib/librgpot_covalent.so".to_string());
-        let lib = unsafe { libloading::Library::new(&path) }
-            .unwrap_or_else(|err| panic!("rgpot covalent library {path}: {err}"));
+        Self::open_from(kind, &path).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn open_from(kind: Kind, path: &str) -> Result<Self, String> {
+        let lib = unsafe { libloading::Library::new(path) }
+            .map_err(|error| format!("rgpot covalent library {path}: {error}"))?;
         let (length, energy) = match kind {
             Kind::StillingerWeber => {
                 let units: libloading::Symbol<Units> = unsafe {
                     lib.get(b"rgpot_covalent_sw_units\0")
-                        .expect("rgpot_covalent_sw_units")
+                        .map_err(|error| format!("rgpot_covalent_sw_units: {error}"))?
                 };
                 let (mut sigma, mut epsilon) = (0.0, 0.0);
                 unsafe { units(&mut sigma, &mut epsilon) };
@@ -161,15 +168,15 @@ impl Potential {
         };
         let eval = unsafe {
             *lib.get::<Eval>(b"rgpot_covalent_energy_gradient\0")
-                .expect("rgpot_covalent_energy_gradient")
+                .map_err(|error| format!("rgpot_covalent_energy_gradient: {error}"))?
         };
-        Self {
+        Ok(Self {
             _lib: lib,
             eval,
             kind,
             length,
             energy,
-        }
+        })
     }
 
     /// Energy and dE/dx in the system's units.
@@ -212,6 +219,19 @@ impl Potential {
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn covalent_published(
+    path: &str,
+    coordinates: &[f64],
+) -> Result<(f64, Vec<f64>), String> {
+    let potential = Potential::open_from(Kind::StillingerWeber, path)?;
+    let (energy, gradient) = potential.evaluate(ArrayView1::from(coordinates));
+    if !energy.is_finite() || gradient.iter().any(|component| !component.is_finite()) {
+        return Err("covalent energy or gradient is not finite".into());
+    }
+    Ok((energy, gradient.to_vec()))
+}
+
 /// Bond length and well depth of the dimer.
 ///
 /// A geometric scan walks out until the bond force turns from repulsive to
@@ -222,7 +242,7 @@ fn dimer_scales(potential: &Potential, mut charge: impl FnMut() -> bool) -> Opti
     let mut probe = |r: f64| charge().then(|| potential.dimer(r));
     let mut r = 0.05_f64;
     let mut before = probe(r)?;
-    let (mut lo, mut hi, mut slope_lo, mut slope_hi) = loop {
+    let (lo, hi, slope_lo, slope_hi) = loop {
         let next = 1.2 * r;
         if next >= 1.0e3 {
             return None;
@@ -233,30 +253,9 @@ fn dimer_scales(potential: &Potential, mut charge: impl FnMut() -> bool) -> Opti
         }
         (r, before) = (next, now);
     };
-    let mut kept = 0_i32;
-    while hi - lo > 1.0e-10 * hi {
-        let mid = (lo * slope_hi - hi * slope_lo) / (slope_hi - slope_lo);
-        let (_, slope) = probe(mid)?;
-        if slope < 0.0 {
-            lo = mid;
-            slope_lo = slope;
-            kept = kept.min(0) - 1;
-            if kept <= -2 {
-                slope_hi *= 0.5;
-            }
-        } else if slope > 0.0 {
-            hi = mid;
-            slope_hi = slope;
-            kept = kept.max(0) + 1;
-            if kept >= 2 {
-                slope_lo *= 0.5;
-            }
-        } else {
-            lo = mid;
-            hi = mid;
-        }
-    }
-    let bond = 0.5 * (lo + hi);
+    let bond = illinois::find(lo, hi, slope_lo, slope_hi, 1.0e-10, 256, |r| {
+        probe(r).map(|(_, slope)| slope)
+    })?;
     let (energy, _) = probe(bond)?;
     (energy < 0.0).then(|| (bond / 2.0_f64.powf(1.0 / 6.0), -energy))
 }

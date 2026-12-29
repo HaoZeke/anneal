@@ -20,7 +20,7 @@
 
 use ndarray::{Array1, ArrayView1};
 use numpy::{PyArray1, PyReadonlyArray1};
-use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyFloat};
 use rand::SeedableRng;
@@ -29,10 +29,10 @@ use eindir_core::py_objective::{PyBounds as EindirPyBounds, PyObjective};
 use eindir_core::{Bounds, Objective};
 
 use crate::history::History;
-use crate::variant::{boltzmann_in_box, fast_in_box, gsa_in_box};
 
 mod cluster_config;
 mod device;
+mod errors;
 mod landfold;
 mod portfolio_peers;
 mod potentials;
@@ -52,50 +52,50 @@ where
     py.detach(f)
 }
 
-/// Validate a box for methods that sample every coordinate uniformly.
-fn validate_box_bounds(low: &[f64], high: &[f64]) -> PyResult<()> {
-    validate_box_domain(low, high, false)
+/// Build an `eindir-core` box after checking its arrays and slack.
+///
+/// Raises `BoundsError` for sides or a `slack` that make no box.
+#[pyfunction]
+#[pyo3(signature = (low, high, slack=1e-6))]
+fn make_bounds<'py>(
+    py: Python<'py>,
+    low: &Bound<'py, PyAny>,
+    high: &Bound<'py, PyAny>,
+    slack: f64,
+) -> PyResult<Bound<'py, PyAny>> {
+    let low_view: PyReadonlyArray1<'_, f64> = low.extract()?;
+    let high_view: PyReadonlyArray1<'_, f64> = high.extract()?;
+    crate::try_bounds(
+        Array1::from_iter(low_view.as_array().iter().copied()),
+        Array1::from_iter(high_view.as_array().iter().copied()),
+        slack,
+    )?;
+    py.get_type::<EindirPyBounds>().call1((low, high, slack))
 }
 
-/// Fixed coordinates are valid only for drivers that preserve those axes.
-fn validate_box_domain(low: &[f64], high: &[f64], allow_fixed: bool) -> PyResult<()> {
-    if low.len() != high.len() {
-        return Err(PyValueError::new_err(
-            "low and high must have the same length",
-        ));
-    }
-    if low.is_empty() {
-        return Err(PyValueError::new_err(
-            "bounds must have at least one dimension",
-        ));
-    }
-    let mut total_width = 0.0;
-    for (i, (&lo, &hi)) in low.iter().zip(high.iter()).enumerate() {
-        // Reflection folds with period 2 (hi - lo), and the drivers average
-        // widths across axes, so both must stay finite.
-        if !lo.is_finite() || !hi.is_finite() || !(2.0 * (hi - lo)).is_finite() {
-            return Err(PyValueError::new_err(format!(
-                "bounds must be finite, with a finite width, at dimension {i}"
-            )));
-        }
-        total_width += hi - lo;
-        if !total_width.is_finite() {
-            return Err(PyValueError::new_err(
-                "the box is too wide: the sum of its widths is not finite",
-            ));
-        }
-        if lo > hi || (!allow_fixed && lo == hi) {
-            let relation = if allow_fixed {
-                "less than or equal to"
-            } else {
-                "strictly less than"
-            };
-            return Err(PyValueError::new_err(format!(
-                "low[{i}] must be {relation} high[{i}] (got {lo}, {hi})"
-            )));
-        }
-    }
-    Ok(())
+fn owned(values: &PyReadonlyArray1<'_, f64>) -> PyResult<Array1<f64>> {
+    Ok(Array1::from_vec(values.as_slice()?.to_vec()))
+}
+
+fn owned_start(x0: Option<PyReadonlyArray1<'_, f64>>) -> PyResult<Option<Array1<f64>>> {
+    x0.as_ref().map(owned).transpose()
+}
+
+fn search_box(
+    low: &PyReadonlyArray1<'_, f64>,
+    high: &PyReadonlyArray1<'_, f64>,
+) -> PyResult<Bounds<f64>> {
+    Ok(crate::try_search_box(owned(low)?, owned(high)?)?)
+}
+
+fn search_box_with_fixed_axes(
+    low: &PyReadonlyArray1<'_, f64>,
+    high: &PyReadonlyArray1<'_, f64>,
+) -> PyResult<Bounds<f64>> {
+    Ok(crate::try_search_box_with_fixed_axes(
+        owned(low)?,
+        owned(high)?,
+    )?)
 }
 
 fn py_view1<'py>(py: Python<'py>, x: ArrayView1<f64>) -> Bound<'py, PyArray1<f64>> {
@@ -103,53 +103,6 @@ fn py_view1<'py>(py: Python<'py>, x: ArrayView1<f64>) -> Bound<'py, PyArray1<f64
         Some(sl) => PyArray1::from_slice(py, sl),
         None => PyArray1::from_vec(py, x.iter().copied().collect()),
     }
-}
-
-fn require_positive_budget(budget: usize) -> PyResult<()> {
-    if budget == 0 {
-        Err(PyValueError::new_err("budget must be positive"))
-    } else {
-        Ok(())
-    }
-}
-
-/// Shared box parse: finite ordered bounds and an optional start.
-fn parse_box(
-    low: PyReadonlyArray1<'_, f64>,
-    high: PyReadonlyArray1<'_, f64>,
-    x0: Option<PyReadonlyArray1<'_, f64>>,
-) -> PyResult<(Bounds<f64>, usize, Option<Array1<f64>>)> {
-    parse_box_domain(low, high, x0, false)
-}
-
-fn parse_box_domain(
-    low: PyReadonlyArray1<'_, f64>,
-    high: PyReadonlyArray1<'_, f64>,
-    x0: Option<PyReadonlyArray1<'_, f64>>,
-    allow_fixed: bool,
-) -> PyResult<(Bounds<f64>, usize, Option<Array1<f64>>)> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    validate_box_domain(&low_vec, &high_vec, allow_fixed)?;
-    let dim = low_vec.len();
-    let x0 = if let Some(x0) = x0 {
-        let sl = x0.as_slice()?;
-        if sl.len() != dim {
-            return Err(PyValueError::new_err(format!(
-                "x0 length {} does not match dimension {}",
-                sl.len(),
-                dim
-            )));
-        }
-        Some(Array1::from_vec(sl.to_vec()))
-    } else {
-        None
-    };
-    Ok((
-        Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9),
-        dim,
-        x0,
-    ))
 }
 
 struct ParsedBoxSearch {
@@ -163,29 +116,25 @@ struct ParsedBoxSearch {
 fn parse_box_search(
     low: PyReadonlyArray1<'_, f64>,
     high: PyReadonlyArray1<'_, f64>,
-    budget: usize,
-    replicas: usize,
     x0: Option<PyReadonlyArray1<'_, f64>>,
     history: &str,
     membership: &str,
 ) -> PyResult<ParsedBoxSearch> {
-    require_positive_budget(budget)?;
-    if replicas == 0 {
-        return Err(PyValueError::new_err("replicas must be positive"));
-    }
-    let (bounds, dim, x0) = parse_box_domain(low, high, x0, true)?;
+    let bounds = search_box_with_fixed_axes(&low, &high)?;
+    let dim = bounds.dims;
+    let x0 = owned_start(x0)?;
     let history = match history {
         "none" | "no" => crate::methods::ensemble::HistoryMode::None,
         "private" => crate::methods::ensemble::HistoryMode::Private,
         "shared" => crate::methods::ensemble::HistoryMode::Shared,
         other => {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "history must be none, private, or shared, got {other:?}"
             )));
         }
     };
     let membership = crate::methods::minima_hopping::HistoryMembership::parse(Some(membership))
-        .map_err(PyValueError::new_err)?;
+        .map_err(crate::python::errors::invalid_argument)?;
     Ok(ParsedBoxSearch {
         bounds,
         dim,
@@ -195,45 +144,29 @@ fn parse_box_search(
     })
 }
 
-fn validate_max_evals(max_evals: Option<usize>) -> PyResult<()> {
-    if max_evals == Some(0) {
-        return Err(PyValueError::new_err(
-            "max_evals must be at least 1: the start costs one evaluation",
-        ));
-    }
-    Ok(())
+/// Length of a state of `n` points. A length that overflows is a bad
+/// argument, not an allocation that failed.
+fn state_length(n: usize, per_point: usize) -> PyResult<usize> {
+    crate::memory::state_len(n, per_point).map_err(|_| {
+        crate::python::errors::invalid_argument(format!(
+            "n = {n} is too large: {per_point}*n does not fit in a machine word"
+        ))
+    })
 }
 
-/// Reads an optional starting point and refuses one that the box drivers
-/// could not start from: wrong length, non-finite, or outside `[low, high]`.
-fn read_x0(
-    x0: Option<PyReadonlyArray1<'_, f64>>,
-    low: &[f64],
-    high: &[f64],
-) -> PyResult<Option<Array1<f64>>> {
-    let Some(x0) = x0 else {
-        return Ok(None);
-    };
-    let values = x0.as_slice()?.to_vec();
-    if values.len() != low.len() {
-        return Err(PyValueError::new_err(format!(
-            "x0 has length {} but low and high have length {}",
-            values.len(),
-            low.len()
-        )));
-    }
-    for (i, &v) in values.iter().enumerate() {
-        if !v.is_finite() {
-            return Err(PyValueError::new_err(format!("x0[{i}] is not finite")));
-        }
-        if v < low[i] || v > high[i] {
-            return Err(PyValueError::new_err(format!(
-                "x0[{i}] = {v} lies outside [{}, {}]",
-                low[i], high[i]
-            )));
-        }
-    }
-    Ok(Some(Array1::from_vec(values)))
+/// Ask the allocator for the working set of a search over `n` points with a
+/// state of `len` numbers. A refusal is `MemoryError`.
+fn reserve_working_set_for(n: usize, len: usize) -> PyResult<()> {
+    use crate::memory::{SizeError, reserve_working_set};
+
+    reserve_working_set(n, len).map_err(|err| match err {
+        SizeError::Overflow => pyo3::exceptions::PyMemoryError::new_err(format!(
+            "n = {n} is too large: its working set does not fit in a machine word"
+        )),
+        SizeError::Unavailable { bytes } => pyo3::exceptions::PyMemoryError::new_err(format!(
+            "n = {n} needs a working set of {bytes} bytes and the allocator refused it"
+        )),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -260,9 +193,21 @@ fn read_x0(
 /// States are flattened `(n_points, 3)` point sets, fingerprinted by sorted
 /// pairwise distances, which is invariant to permutation, translation and
 /// rotation.
+///
+/// Raises `InvalidArgumentError` for an argument that it cannot use.
 #[pyclass(name = "BasinBias")]
 pub struct PyBasinBias {
+    spectrum: crate::bias::SortedPairs,
     inner: crate::bias::BasinBias<crate::bias::SortedPairs>,
+}
+
+impl PyBasinBias {
+    fn describe(&self, x: &numpy::PyReadonlyArray1<f64>) -> PyResult<Array1<f64>> {
+        let values = x
+            .as_slice()
+            .map_err(|_| crate::python::errors::invalid_argument("x must be contiguous"))?;
+        Ok(self.spectrum.try_describe(ArrayView1::from(values))?)
+    }
 }
 
 #[pymethods]
@@ -270,59 +215,29 @@ impl PyBasinBias {
     #[new]
     #[pyo3(signature = (n_points, merge_radius = 1e-2, w0 = 0.25, gamma = 5.0))]
     fn new(n_points: usize, merge_radius: f64, w0: f64, gamma: f64) -> PyResult<Self> {
-        if n_points < 2 {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "n_points must be at least 2",
-            ));
-        }
-        if !gamma.is_finite()
-            || !(gamma > 1.0)
-            || !w0.is_finite()
-            || !(w0 >= 0.0)
-            || !merge_radius.is_finite()
-            || !(merge_radius > 0.0)
-        {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "require finite gamma > 1, w0 >= 0, merge_radius > 0",
-            ));
-        }
+        let spectrum = crate::bias::SortedPairs::try_new(n_points)?;
         Ok(Self {
-            inner: crate::bias::BasinBias::new(
-                crate::bias::SortedPairs { n_points },
-                merge_radius,
-                w0,
-                gamma,
-            ),
+            spectrum,
+            inner: crate::bias::BasinBias::try_new(spectrum, merge_radius, w0, gamma)?,
         })
     }
 
     /// Accumulated bias at the basin containing `x`; zero for an unseen basin.
     ///
-    /// The numpy bridge yields arrays from a different ndarray release than the
-    /// core is built against, so the buffer is reborrowed through a slice.
+    /// Raises `InvalidArgumentError` for a state of another length or one that
+    /// is not finite.
     fn potential(&self, x: numpy::PyReadonlyArray1<f64>) -> PyResult<f64> {
         use crate::bias::Bias;
-        let slice = x
-            .as_slice()
-            .map_err(|_| pyo3::exceptions::PyValueError::new_err("x must be contiguous"))?;
-        let v = ndarray::ArrayView1::from(slice);
-        let s = self.inner.cv(v);
-        Ok(self.inner.potential(s.view()))
+        Ok(self.inner.potential(self.describe(&x)?.view()))
     }
 
-    /// Raise the bias on the basin containing `x`, registering it if unseen.
+    /// Add to the bias of the basin containing `x`, registering it if unseen.
+    ///
+    /// Raises `InvalidArgumentError` for a state of another length, one that is
+    /// not finite, or a `temp` that is not positive.
     fn deposit(&mut self, x: numpy::PyReadonlyArray1<f64>, temp: f64) -> PyResult<()> {
-        use crate::bias::Bias;
-        if !(temp > 0.0) {
-            return Err(pyo3::exceptions::PyValueError::new_err("temp must be > 0"));
-        }
-        let slice = x
-            .as_slice()
-            .map_err(|_| pyo3::exceptions::PyValueError::new_err("x must be contiguous"))?;
-        let v = ndarray::ArrayView1::from(slice);
-        let s = self.inner.cv(v);
-        self.inner.deposit(s.view(), temp);
-        Ok(())
+        let descriptor = self.describe(&x)?;
+        Ok(self.inner.try_deposit(descriptor.view(), temp)?)
     }
 
     /// Distinct basins registered so far.
@@ -352,13 +267,7 @@ impl PyBasinBias {
 
     #[setter]
     fn set_merge_radius(&mut self, radius: f64) -> PyResult<()> {
-        if !radius.is_finite() || radius <= 0.0 {
-            return Err(PyValueError::new_err(
-                "merge_radius must be finite and positive",
-            ));
-        }
-        self.inner.set_merge_radius(radius);
-        Ok(())
+        Ok(self.inner.try_set_merge_radius(radius)?)
     }
 
     /// Base hill height deposited on each basin visit.
@@ -369,16 +278,12 @@ impl PyBasinBias {
 
     #[setter]
     fn set_height(&mut self, w0: f64) -> PyResult<()> {
-        if !w0.is_finite() || w0 < 0.0 {
-            return Err(PyValueError::new_err(
-                "height must be finite and non-negative",
-            ));
-        }
-        self.inner.set_height(w0);
-        Ok(())
+        Ok(self.inner.try_set_height(w0)?)
     }
 
     /// Accumulated bias depth at basin index `i`.
+    ///
+    /// Raises `IndexError` past the last basin.
     fn well_depth(&self, i: usize) -> PyResult<f64> {
         if i >= self.inner.n_basins() {
             return Err(pyo3::exceptions::PyIndexError::new_err(format!(
@@ -768,7 +673,7 @@ impl Objective<f64> for CallableObjective {
                     .map(|row| row.iter().copied().collect())
                     .collect();
                 let Ok(py_arr) = PyArray2::from_vec2(py, &rows) else {
-                    self.errors.abort(pyo3::exceptions::PyValueError::new_err(
+                    self.errors.abort(crate::python::errors::invalid_argument(
                         "anneal: build walker batch array",
                     ));
                     return Array1::from(vec![f64::INFINITY; n]);
@@ -912,6 +817,10 @@ impl eindir_core::Gradient<f64> for CallablePyGradient {
 ///      objectives. For `dim=5`, `q < 1.4`; for `dim=10`, `q < 1.2`.
 ///   n_epochs, steps_per_epoch, seed.
 ///   x0: optional deterministic starting position.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, grad_fn, low, high, t_init = 5.0, epsilon = 0.05, l_steps = 5, q = 1.0, n_epochs = 100, steps_per_epoch = 50, seed = 42, x0 = None))]
 #[allow(clippy::too_many_arguments)]
@@ -930,61 +839,25 @@ fn run_hmc(
     seed: u64,
     x0: Option<PyReadonlyArray1<'_, f64>>,
 ) -> PyResult<PyHistory> {
-    use crate::cool::LogCool;
-    use crate::hmc::{GaussianMomentum, HmcSaSampler, OmelyanIntegrator, QGaussianMomentum};
-
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    validate_box_bounds(&low_vec, &high_vec)?;
-    let dim = low_vec.len();
-    let q_max = 1.0 + 2.0 / dim as f64;
-    if q > 1.0 && q >= q_max {
-        return Err(pyo3::exceptions::PyValueError::new_err(format!(
-            "q-Gaussian momentum requires q < 1 + 2/dim = {q_max} for dim = {dim}; got q = {q}"
-        )));
-    }
-    let x0_arr = if let Some(arr) = x0 {
-        let values = arr.as_slice()?.to_vec();
-        if values.len() != dim {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "x0 must have the same length as low and high",
-            ));
-        }
-        Some(Array1::from_vec(values))
-    } else {
-        None
-    };
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
+    let bounds = search_box(&low, &high)?;
+    let dim = bounds.dims;
+    let start = owned_start(x0)?;
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
     let grad = CallablePyGradient::new(grad_fn, dim, &errors);
-    let cool = LogCool::new(t_init, 2.0_f64);
-    let integrator = OmelyanIntegrator::new(epsilon, l_steps, t_init);
-    let history = if q <= 1.0 + 1e-9 {
-        let sampler =
-            HmcSaSampler::with_momentum(obj, grad, cool.clone(), GaussianMomentum, integrator);
-        let sampler = if let Some(pos) = x0_arr {
-            sampler.with_initial_pos(pos)
-        } else {
-            sampler
-        };
-        crate::runner::run_rs(sampler, &cool, n_epochs, steps_per_epoch, seed)
-    } else {
-        let sampler = HmcSaSampler::with_momentum(
-            obj,
-            grad,
-            cool.clone(),
-            QGaussianMomentum::new(q),
-            integrator,
-        );
-        let sampler = if let Some(pos) = x0_arr {
-            sampler.with_initial_pos(pos)
-        } else {
-            sampler
-        };
-        crate::runner::run_rs(sampler, &cool, n_epochs, steps_per_epoch, seed)
-    };
+    let history = crate::try_hmc_sa(
+        obj,
+        grad,
+        t_init,
+        epsilon,
+        l_steps,
+        q,
+        n_epochs,
+        steps_per_epoch,
+        seed,
+        start,
+    )?;
     errors.finish(py)?;
     Ok(PyHistory::from(history))
 }
@@ -994,6 +867,9 @@ fn run_hmc(
 /// Returns a dict with `best_pos`, `best_val`, `n_evals`, `n_grads`,
 /// `projected_grad_norm`, `projected_stationary`, and `best_grad` (gradient at
 /// `best_pos`, or `None` when no gradient was evaluated there).
+///
+/// Raises `BoundsError` for a box that it cannot search and
+/// `InvalidArgumentError` for another argument that it cannot use.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, grad_fn, low, high, x0, max_fevals = 200, step0 = 1.0, grad_tol = 1e-8))]
 fn polish(
@@ -1007,38 +883,20 @@ fn polish(
     step0: f64,
     grad_tol: f64,
 ) -> PyResult<Py<PyDict>> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    let x0_vec = x0.as_slice()?.to_vec();
-    if low_vec.len() != high_vec.len() || low_vec.len() != x0_vec.len() {
-        return Err(PyValueError::new_err(
-            "low, high, and x0 must have the same length",
-        ));
-    }
-    if max_fevals < 1 {
-        return Err(PyValueError::new_err("max_fevals must be positive"));
-    }
-    if step0 <= 0.0 {
-        return Err(PyValueError::new_err("step0 must be positive"));
-    }
-    if grad_tol < 0.0 {
-        return Err(PyValueError::new_err("grad_tol must be non-negative"));
-    }
-
-    let dim = low_vec.len();
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
+    let bounds = search_box_with_fixed_axes(&low, &high)?;
+    let dim = bounds.dims;
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
     let grad = CallablePyGradient::new(grad_fn, dim, &errors);
-    let result = crate::projected_gradient_polish(
+    let result = crate::try_projected_gradient_polish(
         &obj,
         &grad,
-        Array1::from_vec(x0_vec),
+        owned(&x0)?,
         max_fevals,
         step0,
         grad_tol,
-    );
+    )?;
 
     let out = PyDict::new(py);
     out.set_item("best_pos", PyArray1::from_vec(py, result.best_pos.to_vec()))?;
@@ -1056,6 +914,10 @@ fn polish(
 }
 
 /// Refines QMC starts with bounded L-BFGS polish.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, grad_fn, low, high, n_starts, max_fevals_per_start, seed = 0, step0 = 1.0, grad_tol = 1e-8, top_k = 0))]
 fn qmc_polish(
@@ -1071,35 +933,13 @@ fn qmc_polish(
     grad_tol: f64,
     top_k: usize,
 ) -> PyResult<Py<PyDict>> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    if low_vec.len() != high_vec.len() {
-        return Err(PyValueError::new_err(
-            "low and high must have the same length",
-        ));
-    }
-    if n_starts < 1 {
-        return Err(PyValueError::new_err("n_starts must be positive"));
-    }
-    if max_fevals_per_start < 1 {
-        return Err(PyValueError::new_err(
-            "max_fevals_per_start must be positive",
-        ));
-    }
-    if step0 <= 0.0 {
-        return Err(PyValueError::new_err("step0 must be positive"));
-    }
-    if grad_tol < 0.0 {
-        return Err(PyValueError::new_err("grad_tol must be non-negative"));
-    }
-
-    let dim = low_vec.len();
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
+    let bounds = search_box_with_fixed_axes(&low, &high)?;
+    let dim = bounds.dims;
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
     let grad = CallablePyGradient::new(grad_fn, dim, &errors);
-    let result = crate::qmc_projected_gradient_polish(
+    let result = crate::try_qmc_projected_gradient_polish(
         &obj,
         &grad,
         n_starts,
@@ -1108,7 +948,7 @@ fn qmc_polish(
         step0,
         grad_tol,
         top_k,
-    );
+    )?;
 
     let out = PyDict::new(py);
     out.set_item("best_pos", PyArray1::from_vec(py, result.best_pos.to_vec()))?;
@@ -1148,6 +988,10 @@ fn qmc_polish_result_to_dict(
 }
 
 /// Refines QMC starts using an `eindir` native objective/gradient handle.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (objective, n_starts, max_fevals_per_start, seed = 0, step0 = 1.0, grad_tol = 1e-8, top_k = 0))]
 fn qmc_polish_objective(
@@ -1160,22 +1004,7 @@ fn qmc_polish_objective(
     grad_tol: f64,
     top_k: usize,
 ) -> PyResult<Py<PyDict>> {
-    if n_starts < 1 {
-        return Err(PyValueError::new_err("n_starts must be positive"));
-    }
-    if max_fevals_per_start < 1 {
-        return Err(PyValueError::new_err(
-            "max_fevals_per_start must be positive",
-        ));
-    }
-    if step0 <= 0.0 {
-        return Err(PyValueError::new_err("step0 must be positive"));
-    }
-    if grad_tol < 0.0 {
-        return Err(PyValueError::new_err("grad_tol must be non-negative"));
-    }
-
-    let result = crate::qmc_projected_gradient_polish(
+    let result = crate::try_qmc_projected_gradient_polish(
         &*objective,
         &*objective,
         n_starts,
@@ -1184,11 +1013,15 @@ fn qmc_polish_objective(
         step0,
         grad_tol,
         top_k,
-    );
+    )?;
     qmc_polish_result_to_dict(py, result)
 }
 
 /// Runs a QMC best/1/bin differential-evolution scout.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, low, high, max_evals, seed = 0, population_size = 30, weight_min = 0.5, weight_span = 0.5, crossover_rate = 0.7))]
 fn qmc_best1bin_scout(
@@ -1203,48 +1036,11 @@ fn qmc_best1bin_scout(
     weight_span: f64,
     crossover_rate: f64,
 ) -> PyResult<Py<PyDict>> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    if low_vec.len() != high_vec.len() {
-        return Err(PyValueError::new_err(
-            "low and high must have the same length",
-        ));
-    }
-    if low_vec.is_empty() {
-        return Err(PyValueError::new_err(
-            "bounds must have at least one dimension",
-        ));
-    }
-    if max_evals < 1 {
-        return Err(PyValueError::new_err("max_evals must be positive"));
-    }
-    if population_size < 4 {
-        return Err(PyValueError::new_err("population_size must be at least 4"));
-    }
-    if max_evals < population_size {
-        return Err(PyValueError::new_err(
-            "max_evals must cover the initial population",
-        ));
-    }
-    if !weight_min.is_finite() || weight_min < 0.0 {
-        return Err(PyValueError::new_err(
-            "weight_min must be finite and non-negative",
-        ));
-    }
-    if !weight_span.is_finite() || weight_span < 0.0 {
-        return Err(PyValueError::new_err(
-            "weight_span must be finite and non-negative",
-        ));
-    }
-    if !crossover_rate.is_finite() || !(0.0..=1.0).contains(&crossover_rate) {
-        return Err(PyValueError::new_err("crossover_rate must be in [0, 1]"));
-    }
-
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
+    let bounds = search_box_with_fixed_axes(&low, &high)?;
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
-    let result = crate::qmc_best1bin_scout(
+    let result = crate::try_qmc_best1bin_scout(
         &obj,
         max_evals,
         seed,
@@ -1252,12 +1048,16 @@ fn qmc_best1bin_scout(
         weight_min,
         weight_span,
         crossover_rate,
-    );
+    )?;
     errors.finish(py)?;
     qmc_polish_result_to_dict(py, result)
 }
 
 /// Runs a QMC best/1/bin scout using an `eindir` native objective handle.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (objective, max_evals, seed = 0, population_size = 30, weight_min = 0.5, weight_span = 0.5, crossover_rate = 0.7))]
 fn qmc_best1bin_scout_objective(
@@ -1270,32 +1070,7 @@ fn qmc_best1bin_scout_objective(
     weight_span: f64,
     crossover_rate: f64,
 ) -> PyResult<Py<PyDict>> {
-    if max_evals < 1 {
-        return Err(PyValueError::new_err("max_evals must be positive"));
-    }
-    if population_size < 4 {
-        return Err(PyValueError::new_err("population_size must be at least 4"));
-    }
-    if max_evals < population_size {
-        return Err(PyValueError::new_err(
-            "max_evals must cover the initial population",
-        ));
-    }
-    if !weight_min.is_finite() || weight_min < 0.0 {
-        return Err(PyValueError::new_err(
-            "weight_min must be finite and non-negative",
-        ));
-    }
-    if !weight_span.is_finite() || weight_span < 0.0 {
-        return Err(PyValueError::new_err(
-            "weight_span must be finite and non-negative",
-        ));
-    }
-    if !crossover_rate.is_finite() || !(0.0..=1.0).contains(&crossover_rate) {
-        return Err(PyValueError::new_err("crossover_rate must be in [0, 1]"));
-    }
-
-    let result = crate::qmc_best1bin_scout(
+    let result = crate::try_qmc_best1bin_scout(
         &*objective,
         max_evals,
         seed,
@@ -1303,36 +1078,15 @@ fn qmc_best1bin_scout_objective(
         weight_min,
         weight_span,
         crossover_rate,
-    );
+    )?;
     qmc_polish_result_to_dict(py, result)
 }
 
-fn validate_qmc_gsa_global_search_args(
-    max_evals: usize,
-    n_chains: usize,
-    t_init: f64,
-    q_v: f64,
-    q_a: f64,
-) -> PyResult<()> {
-    if max_evals < 1 {
-        return Err(PyValueError::new_err("max_evals must be positive"));
-    }
-    if n_chains < 1 {
-        return Err(PyValueError::new_err("n_chains must be positive"));
-    }
-    if !t_init.is_finite() || t_init <= 0.0 {
-        return Err(PyValueError::new_err("t_init must be finite and positive"));
-    }
-    if !(q_v > 1.0 && q_v < 3.0) {
-        return Err(PyValueError::new_err("q_v must lie in (1, 3)"));
-    }
-    if !q_a.is_finite() {
-        return Err(PyValueError::new_err("q_a must be finite"));
-    }
-    Ok(())
-}
-
 /// Runs bounded QMC-initialized generalized simulated annealing.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, low, high, max_evals, seed = 0, n_chains = 30, t_init = 1.0, q_v = 2.62, q_a = 1.7, x0 = None))]
 fn qmc_gsa_global_search(
@@ -1348,22 +1102,12 @@ fn qmc_gsa_global_search(
     q_a: f64,
     x0: Option<PyReadonlyArray1<'_, f64>>,
 ) -> PyResult<Py<PyDict>> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    if low_vec.len() != high_vec.len() {
-        return Err(PyValueError::new_err(
-            "low and high must have the same length",
-        ));
-    }
-    validate_box_bounds(&low_vec, &high_vec)?;
-    validate_qmc_gsa_global_search_args(max_evals, n_chains, t_init, q_v, q_a)?;
-    let start = read_x0(x0, &low_vec, &high_vec)?;
-
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
+    let bounds = search_box(&low, &high)?;
+    let start = owned_start(x0)?;
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
-    let result = crate::qmc_gsa_global_search_from(
+    let result = crate::try_qmc_gsa_global_search_from(
         &obj,
         max_evals,
         seed,
@@ -1372,12 +1116,16 @@ fn qmc_gsa_global_search(
         q_v,
         q_a,
         start.as_ref().map(|x| x.view()),
-    );
+    )?;
     errors.finish(py)?;
     qmc_polish_result_to_dict(py, result)
 }
 
 /// Runs bounded QMC-initialized GSA using a native objective handle.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (objective, max_evals, seed = 0, n_chains = 30, t_init = 1.0, q_v = 2.62, q_a = 1.7, x0 = None))]
 fn qmc_gsa_global_search_objective(
@@ -1391,27 +1139,8 @@ fn qmc_gsa_global_search_objective(
     q_a: f64,
     x0: Option<PyReadonlyArray1<'_, f64>>,
 ) -> PyResult<Py<PyDict>> {
-    validate_qmc_gsa_global_search_args(max_evals, n_chains, t_init, q_v, q_a)?;
-    let bounds = <PyObjective as Objective<f64>>::bounds(&objective);
-    let low_buf;
-    let low = match bounds.low.as_slice() {
-        Some(slice) => slice,
-        None => {
-            low_buf = bounds.low.to_vec();
-            &low_buf
-        }
-    };
-    let high_buf;
-    let high = match bounds.high.as_slice() {
-        Some(slice) => slice,
-        None => {
-            high_buf = bounds.high.to_vec();
-            &high_buf
-        }
-    };
-    let start = read_x0(x0, low, high)?;
-
-    let result = crate::qmc_gsa_global_search_from(
+    let start = owned_start(x0)?;
+    let result = crate::try_qmc_gsa_global_search_from(
         &*objective,
         max_evals,
         seed,
@@ -1420,11 +1149,15 @@ fn qmc_gsa_global_search_objective(
         q_v,
         q_a,
         start.as_ref().map(|x| x.view()),
-    );
+    )?;
     qmc_polish_result_to_dict(py, result)
 }
 
 /// Runs a local shifted-QMC trust-region poll.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, low, high, center, max_evals, seed = 0, radius_fraction = 0.0, n_levels = 3, points_per_level = 0))]
 fn qmc_trust_region_poll(
@@ -1439,49 +1172,28 @@ fn qmc_trust_region_poll(
     n_levels: usize,
     points_per_level: usize,
 ) -> PyResult<Py<PyDict>> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    let center_vec = center.as_slice()?.to_vec();
-    if low_vec.len() != high_vec.len() || low_vec.len() != center_vec.len() {
-        return Err(PyValueError::new_err(
-            "low, high, and center must have the same length",
-        ));
-    }
-    if low_vec.is_empty() {
-        return Err(PyValueError::new_err(
-            "bounds must have at least one dimension",
-        ));
-    }
-    if max_evals < 1 {
-        return Err(PyValueError::new_err("max_evals must be positive"));
-    }
-    if !radius_fraction.is_finite() || radius_fraction < 0.0 {
-        return Err(PyValueError::new_err(
-            "radius_fraction must be finite and non-negative",
-        ));
-    }
-    if n_levels < 1 {
-        return Err(PyValueError::new_err("n_levels must be positive"));
-    }
-
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
+    let bounds = search_box_with_fixed_axes(&low, &high)?;
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
-    let result = crate::qmc_trust_region_poll(
+    let result = crate::try_qmc_trust_region_poll(
         &obj,
-        Array1::from_vec(center_vec),
+        owned(&center)?,
         max_evals,
         seed,
         radius_fraction,
         n_levels,
         points_per_level,
-    );
+    )?;
     errors.finish(py)?;
     qmc_polish_result_to_dict(py, result)
 }
 
 /// Runs a local shifted-QMC trust-region poll using a native objective handle.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (objective, center, max_evals, seed = 0, radius_fraction = 0.0, n_levels = 3, points_per_level = 0))]
 fn qmc_trust_region_poll_objective(
@@ -1494,37 +1206,23 @@ fn qmc_trust_region_poll_objective(
     n_levels: usize,
     points_per_level: usize,
 ) -> PyResult<Py<PyDict>> {
-    let center_vec = center.as_slice()?.to_vec();
-    if center_vec.len() != objective.dim() {
-        return Err(PyValueError::new_err(
-            "center dimension must match objective bounds",
-        ));
-    }
-    if max_evals < 1 {
-        return Err(PyValueError::new_err("max_evals must be positive"));
-    }
-    if !radius_fraction.is_finite() || radius_fraction < 0.0 {
-        return Err(PyValueError::new_err(
-            "radius_fraction must be finite and non-negative",
-        ));
-    }
-    if n_levels < 1 {
-        return Err(PyValueError::new_err("n_levels must be positive"));
-    }
-
-    let result = crate::qmc_trust_region_poll(
+    let result = crate::try_qmc_trust_region_poll(
         &*objective,
-        Array1::from_vec(center_vec),
+        owned(&center)?,
         max_evals,
         seed,
         radius_fraction,
         n_levels,
         points_per_level,
-    );
+    )?;
     qmc_polish_result_to_dict(py, result)
 }
 
 /// Refines shifted QMC starts with bounded L-BFGS polish.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, grad_fn, low, high, n_starts, max_fevals_per_start, seed = 0, n_replicates = 1, step0 = 1.0, grad_tol = 1e-8, top_k = 0))]
 fn shifted_qmc_polish(
@@ -1541,38 +1239,13 @@ fn shifted_qmc_polish(
     grad_tol: f64,
     top_k: usize,
 ) -> PyResult<Py<PyDict>> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    if low_vec.len() != high_vec.len() {
-        return Err(PyValueError::new_err(
-            "low and high must have the same length",
-        ));
-    }
-    if n_starts < 1 {
-        return Err(PyValueError::new_err("n_starts must be positive"));
-    }
-    if max_fevals_per_start < 1 {
-        return Err(PyValueError::new_err(
-            "max_fevals_per_start must be positive",
-        ));
-    }
-    if n_replicates < 1 {
-        return Err(PyValueError::new_err("n_replicates must be positive"));
-    }
-    if step0 <= 0.0 {
-        return Err(PyValueError::new_err("step0 must be positive"));
-    }
-    if grad_tol < 0.0 {
-        return Err(PyValueError::new_err("grad_tol must be non-negative"));
-    }
-
-    let dim = low_vec.len();
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
+    let bounds = search_box_with_fixed_axes(&low, &high)?;
+    let dim = bounds.dims;
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
     let grad = CallablePyGradient::new(grad_fn, dim, &errors);
-    let result = crate::shifted_qmc_projected_gradient_polish(
+    let result = crate::try_shifted_qmc_projected_gradient_polish(
         &obj,
         &grad,
         n_starts,
@@ -1582,7 +1255,7 @@ fn shifted_qmc_polish(
         step0,
         grad_tol,
         top_k,
-    );
+    )?;
 
     let out = PyDict::new(py);
     out.set_item("best_pos", PyArray1::from_vec(py, result.best_pos.to_vec()))?;
@@ -1605,6 +1278,10 @@ fn shifted_qmc_polish(
 /// surrogate, then spend the budget on tempered per-coordinate independence
 /// proposals accepted by Metropolis on the true objective. Values only -- no
 /// gradient. Returns `{best_pos, best_val, n_evals}`.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, low, high, max_fevals, seed=0, degree=8, grid_m=65,
                     local_frac=0.2, n_epochs=40, n_pilot=0))]
@@ -1622,35 +1299,22 @@ fn additive_independence(
     n_epochs: usize,
     n_pilot: usize,
 ) -> PyResult<Py<PyDict>> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    if low_vec.len() != high_vec.len() {
-        return Err(PyValueError::new_err(
-            "low and high must have the same length",
-        ));
-    }
-    if max_fevals < 1 {
-        return Err(PyValueError::new_err("max_fevals must be positive"));
-    }
-    if degree < 1 {
-        return Err(PyValueError::new_err("degree must be positive"));
-    }
+    let bounds = search_box_with_fixed_axes(&low, &high)?;
     // The backfitting fit reuses every pilot point across all coordinates, so
     // the pilot scales with the per-coordinate degree, not the dimension. A
     // dimension-scaled pilot would swallow the whole budget on high-dimensional
     // CUTEst problems and leave nothing to sample.
     let pilot = if n_pilot == 0 {
-        (32 * degree).max(256)
+        degree.saturating_mul(32).max(256)
     } else {
         n_pilot
     };
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
-    let result = crate::methods::additive_independence_sa(
+    let result = crate::try_additive_independence_sa(
         &obj, seed, max_fevals, degree, grid_m, local_frac, n_epochs, pilot,
-    );
+    )?;
     let out = PyDict::new(py);
     out.set_item("best_pos", PyArray1::from_vec(py, result.best_pos.to_vec()))?;
     out.set_item("best_val", result.best_val)?;
@@ -1660,6 +1324,8 @@ fn additive_independence(
 }
 
 /// Estimate the characteristic frequency used to scale the GLE drift.
+///
+/// Raises `BoundsError` for a box that it cannot search.
 #[pyfunction]
 fn estimate_gle_omega0(
     py: Python<'_>,
@@ -1668,51 +1334,15 @@ fn estimate_gle_omega0(
     low: PyReadonlyArray1<'_, f64>,
     high: PyReadonlyArray1<'_, f64>,
 ) -> PyResult<f64> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    if low_vec.len() != high_vec.len() {
-        return Err(PyValueError::new_err(
-            "low and high must have the same length",
-        ));
-    }
-    let dim = low_vec.len();
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
+    let bounds = search_box_with_fixed_axes(&low, &high)?;
+    let dim = bounds.dims;
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
     let grad = CallablePyGradient::new(grad_fn, dim, &errors);
-    let omega0 = crate::methods::estimate_gle_omega0(&obj, &grad);
+    let omega0 = crate::try_estimate_gle_omega0(&obj, &grad)?;
     errors.finish(py)?;
     Ok(omega0)
-}
-
-fn gle_langevin_x0(
-    x0: Option<PyReadonlyArray1<'_, f64>>,
-    dim: usize,
-) -> PyResult<Option<Array1<f64>>> {
-    let Some(x0) = x0 else {
-        return Ok(None);
-    };
-    let values = x0.as_slice()?.to_vec();
-    if values.len() != dim {
-        return Err(PyValueError::new_err(
-            "x0 must have the same length as the bounds",
-        ));
-    }
-    if values.iter().any(|value| !value.is_finite()) {
-        return Err(PyValueError::new_err("x0 must contain only finite values"));
-    }
-    Ok(Some(Array1::from_vec(values)))
-}
-
-fn validate_gle_args(max_fevals: usize, omega0: Option<f64>) -> PyResult<()> {
-    if max_fevals < 1 {
-        return Err(PyValueError::new_err("max_fevals must be positive"));
-    }
-    if omega0.is_some_and(|omega| !omega.is_finite() || omega <= 0.0) {
-        return Err(PyValueError::new_err("omega0 must be positive"));
-    }
-    Ok(())
 }
 
 fn gle_langevin_result_to_dict(
@@ -1739,6 +1369,9 @@ fn gle_langevin_result_to_dict(
 ///
 /// Returns a dict with `best_pos`, `best_val`, `n_evals`, `omega0`, `dt`,
 /// `preconditioner_diag`, and `n_preconditioner_grads`.
+///
+/// Raises `BoundsError` for a box that it cannot search and
+/// `InvalidArgumentError` for another argument that it cannot use.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, grad_fn, low, high, max_fevals, seed=0,
                     omega0=None, dt=0.2, n_epochs=40, x0=None))]
@@ -1756,25 +1389,17 @@ fn gle_langevin(
     n_epochs: usize,
     x0: Option<PyReadonlyArray1<'_, f64>>,
 ) -> PyResult<Py<PyDict>> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    if low_vec.len() != high_vec.len() {
-        return Err(PyValueError::new_err(
-            "low and high must have the same length",
-        ));
-    }
-    validate_gle_args(max_fevals, omega0)?;
-    let dim = low_vec.len();
-    let x0 = gle_langevin_x0(x0, dim)?;
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
+    let bounds = search_box_with_fixed_axes(&low, &high)?;
+    let dim = bounds.dims;
+    let x0 = owned_start(x0)?;
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
     let grad = CallablePyGradient::new(grad_fn, dim, &errors);
     let result = if let Some(omega0) = omega0 {
-        crate::methods::gle_langevin_sa(&obj, &grad, seed, max_fevals, omega0, dt, n_epochs, x0)
+        crate::try_gle_langevin_sa(&obj, &grad, seed, max_fevals, omega0, dt, n_epochs, x0)?
     } else {
-        crate::methods::gle_langevin_adaptive_sa(&obj, &grad, seed, max_fevals, dt, n_epochs, x0)
+        crate::try_gle_langevin_adaptive_sa(&obj, &grad, seed, max_fevals, dt, n_epochs, x0)?
     };
     errors.finish(py)?;
     gle_langevin_result_to_dict(py, result)
@@ -1784,6 +1409,9 @@ fn gle_langevin(
 ///
 /// Returns a dict with `best_pos`, `best_val`, `n_evals`, `omega0`, `dt`,
 /// `preconditioner_diag`, and `n_preconditioner_grads`.
+///
+/// Raises `BoundsError` for a box that it cannot search and
+/// `InvalidArgumentError` for another argument that it cannot use.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, grad_fn, low, high, max_fevals, seed=0,
                     omega0=None, dt=0.2, n_epochs=40, x0=None,
@@ -1803,25 +1431,17 @@ fn gle_langevin_preconditioned(
     x0: Option<PyReadonlyArray1<'_, f64>>,
     preconditioner_probes: Option<usize>,
 ) -> PyResult<Py<PyDict>> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    if low_vec.len() != high_vec.len() {
-        return Err(PyValueError::new_err(
-            "low and high must have the same length",
-        ));
-    }
-    validate_gle_args(max_fevals, omega0)?;
-    let dim = low_vec.len();
-    let x0 = gle_langevin_x0(x0, dim)?;
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
+    let bounds = search_box_with_fixed_axes(&low, &high)?;
+    let dim = bounds.dims;
+    let x0 = owned_start(x0)?;
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
     let grad = CallablePyGradient::new(grad_fn, dim, &errors);
     let result = if let Some(omega0) = omega0 {
-        crate::methods::gle_langevin_sa(&obj, &grad, seed, max_fevals, omega0, dt, n_epochs, x0)
+        crate::try_gle_langevin_sa(&obj, &grad, seed, max_fevals, omega0, dt, n_epochs, x0)?
     } else {
-        crate::methods::gle_langevin_preconditioned_sa(
+        crate::try_gle_langevin_preconditioned_sa(
             &obj,
             &grad,
             seed,
@@ -1830,7 +1450,7 @@ fn gle_langevin_preconditioned(
             n_epochs,
             x0,
             preconditioner_probes,
-        )
+        )?
     };
     errors.finish(py)?;
     gle_langevin_result_to_dict(py, result)
@@ -1840,6 +1460,9 @@ fn gle_langevin_preconditioned(
 ///
 /// Returns a dict with `best_pos`, `best_val`, `n_evals`, `omega0`, `dt`,
 /// `preconditioner_diag`, and `n_preconditioner_grads`.
+///
+/// Raises `BoundsError` for a box that it cannot search and
+/// `InvalidArgumentError` for another argument that it cannot use.
 #[pyfunction]
 #[pyo3(signature = (objective, max_fevals, seed=0, omega0=None, dt=0.2,
                     n_epochs=40, x0=None))]
@@ -1854,10 +1477,9 @@ fn gle_langevin_objective(
     n_epochs: usize,
     x0: Option<PyReadonlyArray1<'_, f64>>,
 ) -> PyResult<Py<PyDict>> {
-    validate_gle_args(max_fevals, omega0)?;
-    let x0 = gle_langevin_x0(x0, objective.dim())?;
+    let x0 = owned_start(x0)?;
     let result = if let Some(omega0) = omega0 {
-        crate::methods::gle_langevin_sa(
+        crate::try_gle_langevin_sa(
             &*objective,
             &*objective,
             seed,
@@ -1866,9 +1488,9 @@ fn gle_langevin_objective(
             dt,
             n_epochs,
             x0,
-        )
+        )?
     } else {
-        crate::methods::gle_langevin_adaptive_sa(
+        crate::try_gle_langevin_adaptive_sa(
             &*objective,
             &*objective,
             seed,
@@ -1876,7 +1498,7 @@ fn gle_langevin_objective(
             dt,
             n_epochs,
             x0,
-        )
+        )?
     };
     gle_langevin_result_to_dict(py, result)
 }
@@ -1885,6 +1507,9 @@ fn gle_langevin_objective(
 ///
 /// Returns a dict with `best_pos`, `best_val`, `n_evals`, `omega0`, `dt`,
 /// `preconditioner_diag`, and `n_preconditioner_grads`.
+///
+/// Raises `BoundsError` for a box that it cannot search and
+/// `InvalidArgumentError` for another argument that it cannot use.
 #[pyfunction]
 #[pyo3(signature = (objective, max_fevals, seed=0, omega0=None, dt=0.2,
                     n_epochs=40, x0=None, preconditioner_probes=None))]
@@ -1900,10 +1525,9 @@ fn gle_langevin_preconditioned_objective(
     x0: Option<PyReadonlyArray1<'_, f64>>,
     preconditioner_probes: Option<usize>,
 ) -> PyResult<Py<PyDict>> {
-    validate_gle_args(max_fevals, omega0)?;
-    let x0 = gle_langevin_x0(x0, objective.dim())?;
+    let x0 = owned_start(x0)?;
     let result = if let Some(omega0) = omega0 {
-        crate::methods::gle_langevin_sa(
+        crate::try_gle_langevin_sa(
             &*objective,
             &*objective,
             seed,
@@ -1912,9 +1536,9 @@ fn gle_langevin_preconditioned_objective(
             dt,
             n_epochs,
             x0,
-        )
+        )?
     } else {
-        crate::methods::gle_langevin_preconditioned_sa(
+        crate::try_gle_langevin_preconditioned_sa(
             &*objective,
             &*objective,
             seed,
@@ -1923,7 +1547,7 @@ fn gle_langevin_preconditioned_objective(
             n_epochs,
             x0,
             preconditioner_probes,
-        )
+        )?
     };
     gle_langevin_result_to_dict(py, result)
 }
@@ -1979,6 +1603,9 @@ const _: () = assert!(crate::methods::dmc_population::DEFAULT_BETA0.to_bits() ==
 ///
 /// Returns a dict with `best_val`, `best_pos`, `n_evals`, `n_grads`,
 /// `final_population`, and `controls`.
+///
+/// Raises `BoundsError` for a box that it cannot search and
+/// `InvalidArgumentError` for another argument that it cannot use.
 #[pyfunction]
 #[pyo3(signature = (
     obj_fn,
@@ -2006,21 +1633,9 @@ fn dmc_population_optimize(
     x0: Option<PyReadonlyArray1<'_, f64>>,
     beta0: f64,
 ) -> PyResult<Py<PyDict>> {
-    require_positive_budget(budget)?;
-    if let Some(n) = target_n
-        && n < 2
-    {
-        return Err(PyValueError::new_err("target_n must be at least 2"));
-    }
-    if steps_per_control < 1 {
-        return Err(PyValueError::new_err(
-            "steps_per_control must be at least 1",
-        ));
-    }
-    if !beta0.is_finite() || beta0 <= 0.0 {
-        return Err(PyValueError::new_err("beta0 must be finite and positive"));
-    }
-    let (bounds, dim, seed_arr) = parse_box(low, high, x0)?;
+    let bounds = search_box(&low, &high)?;
+    let dim = bounds.dims;
+    let seed_arr = owned_start(x0)?;
     let resolved_target_n =
         target_n.unwrap_or_else(|| crate::methods::dmc_population::recommend_target_n(budget, dim));
     let seed_view = seed_arr.as_ref().map(|a| a.view());
@@ -2031,7 +1646,7 @@ fn dmc_population_optimize(
     let result = match grad_fn {
         Some(grad_fn) => {
             let grad = CallablePyGradient::new(grad_fn, dim, &errors);
-            crate::methods::dmc_population::run_dmc_population_seeded(
+            crate::try_run_dmc_population_seeded(
                 &obj,
                 Some(&grad),
                 budget,
@@ -2041,21 +1656,19 @@ fn dmc_population_optimize(
                 beta0,
                 seed_view,
                 &mut rng,
-            )
+            )?
         }
-        None => {
-            crate::methods::dmc_population::run_dmc_population_seeded::<_, CallablePyGradient, _>(
-                &obj,
-                None,
-                budget,
-                seed,
-                resolved_target_n,
-                steps_per_control,
-                beta0,
-                seed_view,
-                &mut rng,
-            )
-        }
+        None => crate::try_run_dmc_population_seeded::<_, CallablePyGradient, _>(
+            &obj,
+            None,
+            budget,
+            seed,
+            resolved_target_n,
+            steps_per_control,
+            beta0,
+            seed_view,
+            &mut rng,
+        )?,
     };
     let out = PyDict::new(py);
     out.set_item("best_val", result.best_val)?;
@@ -2074,6 +1687,9 @@ fn dmc_population_optimize(
 /// temperature θ = T d / gap equals θ⋆ = 1/2, inside the positive state-gain
 /// window θ ∈ (0, 2) of the ES-sphere Metropolis model. See
 /// `docs/derivations/gpmd_algorithm.org`.
+///
+/// Raises `BoundsError` for a box that it cannot search and
+/// `InvalidArgumentError` for another argument that it cannot use.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, low, high, budget, seed = 0, grad_fn = None, x0 = None))]
 fn gpmd_optimize(
@@ -2086,8 +1702,9 @@ fn gpmd_optimize(
     grad_fn: Option<Py<PyAny>>,
     x0: Option<PyReadonlyArray1<'_, f64>>,
 ) -> PyResult<Py<PyDict>> {
-    require_positive_budget(budget)?;
-    let (bounds, dim, seed_arr) = parse_box(low, high, x0)?;
+    let bounds = search_box(&low, &high)?;
+    let dim = bounds.dims;
+    let seed_arr = owned_start(x0)?;
     let seed_view = seed_arr.as_ref().map(|a| a.view());
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
@@ -2095,11 +1712,11 @@ fn gpmd_optimize(
     let result = match grad_fn {
         Some(grad_fn) => {
             let grad = CallablePyGradient::new(grad_fn, dim, &errors);
-            crate::methods::gpmd::gpmd_optimize(&obj, Some(&grad), budget, seed, seed_view)
+            crate::try_gpmd_optimize(&obj, Some(&grad), budget, seed, seed_view)?
         }
-        None => crate::methods::gpmd::gpmd_optimize::<_, CallablePyGradient>(
-            &obj, None, budget, seed, seed_view,
-        ),
+        None => {
+            crate::try_gpmd_optimize::<_, CallablePyGradient>(&obj, None, budget, seed, seed_view)?
+        }
     };
     let out = PyDict::new(py);
     out.set_item("best_val", result.best_val)?;
@@ -2120,6 +1737,10 @@ fn gpmd_optimize(
 /// online barrier estimate from rejected uphill moves, IPOP-style reseeds
 /// on stagnation, and a stall-recovering projected quasi-Newton polish
 /// tail on the final quarter of the budget when a gradient is available.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, low, high, budget, seed = 0, grad_fn = None, x0 = None))]
 fn amsa_optimize(
@@ -2132,8 +1753,9 @@ fn amsa_optimize(
     grad_fn: Option<Py<PyAny>>,
     x0: Option<PyReadonlyArray1<'_, f64>>,
 ) -> PyResult<Py<PyDict>> {
-    require_positive_budget(budget)?;
-    let (bounds, dim, seed_arr) = parse_box(low, high, x0)?;
+    let bounds = search_box(&low, &high)?;
+    let dim = bounds.dims;
+    let seed_arr = owned_start(x0)?;
     let seed_view = seed_arr.as_ref().map(|a| a.view());
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
@@ -2141,11 +1763,11 @@ fn amsa_optimize(
     let result = match grad_fn {
         Some(grad_fn) => {
             let grad = CallablePyGradient::new(grad_fn, dim, &errors);
-            crate::methods::amsa::amsa_optimize(&obj, Some(&grad), budget, seed, seed_view)
+            crate::try_amsa_optimize(&obj, Some(&grad), budget, seed, seed_view)?
         }
-        None => crate::methods::amsa::amsa_optimize::<_, CallablePyGradient>(
-            &obj, None, budget, seed, seed_view,
-        ),
+        None => {
+            crate::try_amsa_optimize::<_, CallablePyGradient>(&obj, None, budget, seed, seed_view)?
+        }
     };
     let out = PyDict::new(py);
     out.set_item("best_val", result.best_val)?;
@@ -2242,17 +1864,12 @@ fn build_box_hop_configs(
         || coverage_peer_weight.is_some();
 
     let id_tol = identity_tol.unwrap_or(IDENTITY_TOL);
-    if !id_tol.is_finite() || id_tol <= 0.0 {
-        return Err(PyValueError::new_err(
-            "identity_tol must be finite and positive",
-        ));
-    }
     let deposits = shared_deposits.unwrap_or(8);
     let visit_policy = match shared_visit_policy {
         None | Some("tabu") => SharedVisitPolicy::Tabu,
         Some("recognition") => SharedVisitPolicy::Recognition,
         Some(other) => {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "shared_visit_policy must be \"tabu\" or \"recognition\", got {other:?}"
             )));
         }
@@ -2266,7 +1883,7 @@ fn build_box_hop_configs(
         None if !has_langevin_param => BoxEscape::Gaussian,
         Some("gaussian") => {
             if has_langevin_param {
-                return Err(PyValueError::new_err(
+                return Err(crate::python::errors::invalid_argument(
                     "langevin_* parameters require escape=\"langevin\"",
                 ));
             }
@@ -2274,31 +1891,18 @@ fn build_box_hop_configs(
         }
         Some("langevin") | None => {
             if !has_grad {
-                return Err(PyValueError::new_err(
+                return Err(crate::python::errors::invalid_argument(
                     "escape=\"langevin\" requires grad_fn",
                 ));
             }
             let defaults = GleEscapeConfig::default();
             let steps = langevin_steps.unwrap_or(defaults.steps);
-            if steps == 0 {
-                return Err(PyValueError::new_err("langevin_steps must be positive"));
-            }
             let omega0 = langevin_omega0.unwrap_or(defaults.omega0);
-            if !omega0.is_finite() || omega0 <= 0.0 {
-                return Err(PyValueError::new_err(
-                    "langevin_omega0 must be finite and positive",
-                ));
-            }
             let dt = langevin_dt.unwrap_or(defaults.dt);
-            if !dt.is_finite() || dt <= 0.0 {
-                return Err(PyValueError::new_err(
-                    "langevin_dt must be finite and positive",
-                ));
-            }
             let noise = match langevin_noise {
                 None | Some("colored") => {
                     if langevin_friction.is_some() {
-                        return Err(PyValueError::new_err(
+                        return Err(crate::python::errors::invalid_argument(
                             "langevin_friction requires langevin_noise=\"white\"",
                         ));
                     }
@@ -2306,15 +1910,10 @@ fn build_box_hop_configs(
                 }
                 Some("white") => {
                     let friction = langevin_friction.unwrap_or(1.0);
-                    if !friction.is_finite() || friction <= 0.0 {
-                        return Err(PyValueError::new_err(
-                            "langevin_friction must be finite and positive",
-                        ));
-                    }
                     GleNoise::White { friction }
                 }
                 Some(other) => {
-                    return Err(PyValueError::new_err(format!(
+                    return Err(crate::python::errors::invalid_argument(format!(
                         "langevin_noise must be \"colored\" or \"white\", got {other:?}"
                     )));
                 }
@@ -2327,7 +1926,7 @@ fn build_box_hop_configs(
             })
         }
         Some(other) => {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "escape must be \"gaussian\" or \"langevin\", got {other:?}"
             )));
         }
@@ -2347,29 +1946,9 @@ fn build_box_hop_configs(
     let coverage = if any_coverage_override || any_hop_override {
         let defaults = BoxCoverageConfig::default();
         let radius = coverage_radius.unwrap_or(defaults.radius);
-        if !radius.is_finite() || radius <= 0.0 {
-            return Err(PyValueError::new_err(
-                "coverage radius must be finite and positive",
-            ));
-        }
         let height = coverage_height.unwrap_or(defaults.height);
-        if !height.is_finite() || height < 0.0 {
-            return Err(PyValueError::new_err(
-                "coverage_height must be finite and non-negative",
-            ));
-        }
         let well_tempering = coverage_well_tempering.unwrap_or(defaults.well_tempering);
-        if !well_tempering.is_finite() || well_tempering <= 1.0 {
-            return Err(PyValueError::new_err(
-                "coverage_well_tempering must be finite and greater than 1",
-            ));
-        }
         let peer_weight = coverage_peer_weight.unwrap_or(defaults.peer_weight);
-        if !peer_weight.is_finite() || peer_weight < 0.0 {
-            return Err(PyValueError::new_err(
-                "coverage_peer_weight must be finite and non-negative",
-            ));
-        }
         let default_shared =
             matches!(history, crate::methods::ensemble::HistoryMode::Shared) && deposits > 0;
         Some(BoxCoverageConfig {
@@ -2418,6 +1997,10 @@ fn build_box_hop_configs(
 /// `coverage_sample_anchor_overlaps`, `coverage_sample_anchor_only_overlaps`,
 /// `coverage_sample_overlaps`, `coverage_repelled_proposals`,
 /// `coverage_constrained_repulsions`, and `coverage_decisions`.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (
     obj_fn,
@@ -2476,12 +2059,7 @@ fn box_ensemble_optimize(
     coverage_well_tempering: Option<f64>,
     coverage_peer_weight: Option<f64>,
 ) -> PyResult<Py<PyDict>> {
-    let parsed = parse_box_search(low, high, budget, replicas, x0, history, membership)?;
-    let Some(grad_fn) = grad_fn else {
-        return Err(PyValueError::new_err(
-            "box_ensemble_optimize requires grad_fn; use ensemble_optimize without a gradient",
-        ));
-    };
+    let parsed = parse_box_search(low, high, x0, history, membership)?;
     let (config, coverage, has_coverage_override) = build_box_hop_configs(
         replicas,
         budget,
@@ -2504,6 +2082,12 @@ fn box_ensemble_optimize(
         coverage_well_tempering,
         coverage_peer_weight,
     )?;
+    config.check()?;
+    let Some(grad_fn) = grad_fn else {
+        return Err(crate::python::errors::invalid_argument(
+            "box_ensemble_optimize requires grad_fn; use ensemble_optimize without a gradient",
+        ));
+    };
     let seed_view = parsed.x0.as_ref().map(|a| a.view());
     let obj = CallableObjective::new(obj_fn, parsed.bounds);
     let errors = obj.errors();
@@ -2512,15 +2096,15 @@ fn box_ensemble_optimize(
     let grad = CallablePyGradient::new(grad_fn, dim, &errors);
     let result = with_replica_threads(py, || {
         if has_coverage_override && let Some(ref cov) = coverage {
-            crate::methods::box_hopping::box_ensemble_optimize_with_coverage(
+            crate::methods::box_hopping::try_box_ensemble_optimize_with_coverage(
                 &obj, &grad, seed, seed_view, &config, cov,
             )
         } else {
-            crate::methods::box_hopping::box_ensemble_optimize(
+            crate::methods::box_hopping::try_box_ensemble_optimize(
                 &obj, &grad, seed, seed_view, &config,
             )
         }
-    });
+    })?;
     let out = PyDict::new(py);
     out.set_item("best_val", result.best_val)?;
     out.set_item("best_pos", py_view1(py, result.best_pos.view()))?;
@@ -2624,6 +2208,10 @@ fn box_ensemble_optimize(
 /// `coverage_sample_anchor_only_overlaps`, `coverage_sample_overlaps`,
 /// `coverage_repelled_proposals`, `coverage_constrained_repulsions`, and
 /// `coverage_decisions`.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (
     obj_fn,
@@ -2682,7 +2270,7 @@ fn ensemble_optimize(
     coverage_well_tempering: Option<f64>,
     coverage_peer_weight: Option<f64>,
 ) -> PyResult<Py<PyDict>> {
-    let parsed = parse_box_search(low, high, budget, replicas, x0, history, membership)?;
+    let parsed = parse_box_search(low, high, x0, history, membership)?;
     let (config, coverage, _) = build_box_hop_configs(
         replicas,
         budget,
@@ -2715,7 +2303,7 @@ fn ensemble_optimize(
     let result = with_replica_threads(py, || {
         let grad = grad_fn.map(|fn_| CallablePyGradient::new(fn_, dim, &errors));
         if let Some(coverage) = coverage.as_ref() {
-            crate::methods::box_hopping::ensemble_hop_optimize_with_config(
+            crate::methods::box_hopping::try_ensemble_hop_optimize_with_config(
                 &obj,
                 grad.as_ref(),
                 seed,
@@ -2724,7 +2312,7 @@ fn ensemble_optimize(
                 coverage,
             )
         } else {
-            crate::methods::box_hopping::ensemble_hop_optimize(
+            crate::methods::box_hopping::try_ensemble_hop_optimize(
                 &obj,
                 grad.as_ref(),
                 seed,
@@ -2735,7 +2323,7 @@ fn ensemble_optimize(
                 membership,
             )
         }
-    });
+    })?;
     let out = PyDict::new(py);
     out.set_item("best_val", result.best_val)?;
     out.set_item("best_pos", py_view1(py, result.best_pos.view()))?;
@@ -2817,6 +2405,9 @@ fn ensemble_optimize(
 /// [b_hat/log(B+e), 2·gap/d]. When `barrier_hat` is 0, recovers GPMD.
 /// Local law under the
 /// stated models only — not a dual-annealing field-SOTA claim.
+///
+/// Raises `BoundsError` for a box that it cannot search and
+/// `InvalidArgumentError` for another argument that it cannot use.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, low, high, budget, seed = 0, barrier_hat = 0.0, grad_fn = None, x0 = None))]
 fn bfwt_optimize(
@@ -2830,13 +2421,9 @@ fn bfwt_optimize(
     grad_fn: Option<Py<PyAny>>,
     x0: Option<PyReadonlyArray1<'_, f64>>,
 ) -> PyResult<Py<PyDict>> {
-    require_positive_budget(budget)?;
-    if !barrier_hat.is_finite() || barrier_hat < 0.0 {
-        return Err(PyValueError::new_err(
-            "barrier_hat must be a finite non-negative float",
-        ));
-    }
-    let (bounds, dim, seed_arr) = parse_box(low, high, x0)?;
+    let bounds = search_box(&low, &high)?;
+    let dim = bounds.dims;
+    let seed_arr = owned_start(x0)?;
     let seed_view = seed_arr.as_ref().map(|a| a.view());
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
@@ -2844,23 +2431,16 @@ fn bfwt_optimize(
     let result = match grad_fn {
         Some(grad_fn) => {
             let grad = CallablePyGradient::new(grad_fn, dim, &errors);
-            crate::methods::bfwt::bfwt_optimize(
-                &obj,
-                Some(&grad),
-                budget,
-                seed,
-                barrier_hat,
-                seed_view,
-            )
+            crate::try_bfwt_optimize(&obj, Some(&grad), budget, seed, barrier_hat, seed_view)?
         }
-        None => crate::methods::bfwt::bfwt_optimize::<_, CallablePyGradient>(
+        None => crate::try_bfwt_optimize::<_, CallablePyGradient>(
             &obj,
             None,
             budget,
             seed,
             barrier_hat,
             seed_view,
-        ),
+        )?,
     };
     let out = PyDict::new(py);
     out.set_item("best_val", result.best_val)?;
@@ -2930,6 +2510,10 @@ fn coverage_neighbor_count(value: &Bound<'_, PyAny>) -> PyResult<usize> {
 ///
 /// A callback raising `BaseException` that is not an `Exception` stops the
 /// portfolio at once and is re-raised. The best point found is kept.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (
     obj_fn,
@@ -2969,82 +2553,48 @@ fn global_optimize(
     coverage_well_tempering: f64,
     coverage_peer_weight: f64,
 ) -> PyResult<Py<PyDict>> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    validate_box_bounds(&low_vec, &high_vec)?;
-    if budget == 0 {
-        return Err(PyValueError::new_err("budget must be positive"));
-    }
-    let start = read_x0(x0, &low_vec, &high_vec)?;
-    let dim = low_vec.len();
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
+    let bounds = search_box(&low, &high)?;
+    let dim = bounds.dims;
+    let start = owned_start(x0)?;
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
-    if let Some(sigma) = noise_sigma
-        && (sigma <= 0.0 || !sigma.is_finite())
-    {
-        return Err(PyValueError::new_err(
-            "noise_sigma must be positive and finite",
-        ));
-    }
     let pol = match policy {
         "auto" | "Auto" | "" => crate::PortfolioPolicy::Auto,
         "legacy" | "Legacy" => crate::PortfolioPolicy::Legacy,
         other => {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "policy must be 'auto' or 'legacy', got {other:?}"
             )));
         }
     };
-    if replicas == 0 {
-        return Err(PyValueError::new_err("replicas must be positive"));
-    }
-    if !coverage_radius.is_finite() || coverage_radius <= 0.0 {
-        return Err(PyValueError::new_err(
-            "coverage_radius must be positive and finite",
-        ));
-    }
-    if !coverage_height.is_finite() || coverage_height < 0.0 {
-        return Err(PyValueError::new_err(
-            "coverage_height must be non-negative and finite",
-        ));
-    }
-    if !coverage_well_tempering.is_finite() || coverage_well_tempering <= 1.0 {
-        return Err(PyValueError::new_err(
-            "coverage_well_tempering must be finite and greater than 1",
-        ));
-    }
-    if !coverage_peer_weight.is_finite() || coverage_peer_weight < 0.0 {
-        return Err(PyValueError::new_err(
-            "coverage_peer_weight must be non-negative and finite",
-        ));
-    }
+    let coverage = crate::methods::BoxCoverageConfig {
+        shared: coverage_shared,
+        radius: coverage_radius,
+        neighbors: coverage_neighbors,
+        height: coverage_height,
+        well_tempering: coverage_well_tempering,
+        peer_weight: coverage_peer_weight,
+    };
+    coverage.check()?;
     let x0_view = start.as_ref().map(|x| x.view());
-    if replicas > 1 {
+    if replicas != 1 {
         let config = crate::methods::portfolio::PortfolioEnsembleConfig {
             replicas,
             budget,
             noise_sigma,
             policy: pol,
-            coverage: crate::methods::BoxCoverageConfig {
-                shared: coverage_shared,
-                radius: coverage_radius,
-                neighbors: coverage_neighbors,
-                height: coverage_height,
-                well_tempering: coverage_well_tempering,
-                peer_weight: coverage_peer_weight,
-            },
+            coverage,
         };
         let grad = grad_fn.map(|fn_| CallablePyGradient::new(fn_, dim, &errors));
-        let out = portfolio_peers::run(py, &obj, grad.as_ref(), seed, &config);
+        let out = portfolio_peers::run(py, &obj, grad.as_ref(), seed, x0_view, &config);
         errors.finish(py)?;
         return out;
     }
     let result = match grad_fn {
         Some(grad_fn) => {
             let grad = CallablePyGradient::new(grad_fn, dim, &errors);
-            crate::portfolio_optimize_from(
+            crate::try_portfolio_optimize_from(
                 &obj,
                 Some(&grad),
                 budget,
@@ -3052,9 +2602,9 @@ fn global_optimize(
                 noise_sigma,
                 pol,
                 x0_view,
-            )
+            )?
         }
-        None => crate::portfolio_optimize_from::<_, CallablePyGradient>(
+        None => crate::try_portfolio_optimize_from::<_, CallablePyGradient>(
             &obj,
             None,
             budget,
@@ -3062,7 +2612,7 @@ fn global_optimize(
             noise_sigma,
             pol,
             x0_view,
-        ),
+        )?,
     };
     errors.finish(py)?;
     portfolio_result_to_dict(py, result)
@@ -3074,6 +2624,9 @@ fn global_optimize(
 /// and keyword-only `policy` (`"auto"` or `"legacy"`). Returns a dict with
 /// `best_pos`, `best_val`, `n_evals`, `n_grads`, `arm_pulls`, `arm_successes`,
 /// and `hop_state`.
+///
+/// Raises `BoundsError` for a box that it cannot search and
+/// `InvalidArgumentError` for another argument that it cannot use.
 #[pyfunction]
 #[pyo3(signature = (
     objective,
@@ -3095,46 +2648,19 @@ fn global_optimize_objective(
     x0: Option<PyReadonlyArray1<'_, f64>>,
     policy: &str,
 ) -> PyResult<Py<PyDict>> {
-    if budget == 0 {
-        return Err(PyValueError::new_err("budget must be positive"));
-    }
-    if let Some(sigma) = noise_sigma
-        && (sigma <= 0.0 || !sigma.is_finite())
-    {
-        return Err(PyValueError::new_err(
-            "noise_sigma must be positive and finite",
-        ));
-    }
     let pol = match policy {
         "auto" | "Auto" | "" => crate::PortfolioPolicy::Auto,
         "legacy" | "Legacy" => crate::PortfolioPolicy::Legacy,
         other => {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "policy must be 'auto' or 'legacy', got {other:?}"
             )));
         }
     };
-    let bounds = <PyObjective as Objective<f64>>::bounds(&objective);
-    let low_buf;
-    let low = match bounds.low.as_slice() {
-        Some(slice) => slice,
-        None => {
-            low_buf = bounds.low.to_vec();
-            &low_buf
-        }
-    };
-    let high_buf;
-    let high = match bounds.high.as_slice() {
-        Some(slice) => slice,
-        None => {
-            high_buf = bounds.high.to_vec();
-            &high_buf
-        }
-    };
-    let start = read_x0(x0, low, high)?;
+    let start = owned_start(x0)?;
     let x0_view = start.as_ref().map(|x| x.view());
     let result = if use_gradient {
-        crate::portfolio_optimize_from(
+        crate::try_portfolio_optimize_from(
             &*objective,
             Some(&*objective),
             budget,
@@ -3142,9 +2668,9 @@ fn global_optimize_objective(
             noise_sigma,
             pol,
             x0_view,
-        )
+        )?
     } else {
-        crate::portfolio_optimize_from::<_, PyObjective>(
+        crate::try_portfolio_optimize_from::<_, PyObjective>(
             &*objective,
             None,
             budget,
@@ -3152,7 +2678,7 @@ fn global_optimize_objective(
             noise_sigma,
             pol,
             x0_view,
-        )
+        )?
     };
     portfolio_result_to_dict(py, result)
 }
@@ -3171,39 +2697,6 @@ enum Preset {
     Fast(PyFast),
     #[pyo3(transparent)]
     Gsa(PyGsa),
-}
-
-impl Preset {
-    /// Refuses parameters the component constructors would panic on.
-    fn validate(&self) -> PyResult<()> {
-        let (t_init, scale, scale_name) = match self {
-            Preset::Boltzmann(p) => (p.t_init, p.sigma, "sigma"),
-            Preset::Fast(p) => (p.t_init, p.gamma, "gamma"),
-            Preset::Gsa(p) => (p.t_init, 1.0, "scale"),
-        };
-        if !(t_init.is_finite() && t_init > 0.0) {
-            return Err(PyValueError::new_err(format!(
-                "t_init must be positive and finite, got {t_init}"
-            )));
-        }
-        if !(scale.is_finite() && scale > 0.0) {
-            return Err(PyValueError::new_err(format!(
-                "{scale_name} must be positive and finite, got {scale}"
-            )));
-        }
-        if let Preset::Gsa(p) = self {
-            if !(p.q_v > 1.0 && p.q_v < 3.0) {
-                return Err(PyValueError::new_err(format!(
-                    "q_v must lie in (1, 3), got {}",
-                    p.q_v
-                )));
-            }
-            if !p.q_a.is_finite() {
-                return Err(PyValueError::new_err("q_a must be finite"));
-            }
-        }
-        Ok(())
-    }
 }
 
 /// Runs the SA driver inside the box and returns a `History`.
@@ -3229,6 +2722,10 @@ impl Preset {
 /// that is smaller. A callback raising `BaseException` that is not an
 /// `Exception` stops the walk at once. The best point found is kept, and
 /// the exception is re-raised.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, low, high, preset, n_epochs = 100, steps_per_epoch = 200, seed = 42, x0 = None, max_evals = None))]
 fn run(
@@ -3243,31 +2740,23 @@ fn run(
     x0: Option<PyReadonlyArray1<'_, f64>>,
     max_evals: Option<usize>,
 ) -> PyResult<PyHistory> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    validate_box_bounds(&low_vec, &high_vec)?;
-    preset.validate()?;
-    validate_max_evals(max_evals)?;
-    let start = read_x0(x0, &low_vec, &high_vec)?;
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
+    let bounds = search_box(&low, &high)?;
+    let start = owned_start(x0)?;
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
     let history = match preset {
         Preset::Boltzmann(p) => {
-            let v = boltzmann_in_box(obj, p.t_init, p.sigma)
-                .map_err(|e| PyValueError::new_err(format!("{e}")))?;
-            crate::runner::run_rs_variant_from(v, n_epochs, steps_per_epoch, seed, start, max_evals)
+            let v = crate::try_boltzmann_in_box(obj, p.t_init, p.sigma)?;
+            crate::try_run_rs_variant_from(v, n_epochs, steps_per_epoch, seed, start, max_evals)?
         }
         Preset::Fast(p) => {
-            let v = fast_in_box(obj, p.t_init, p.gamma)
-                .map_err(|e| PyValueError::new_err(format!("{e}")))?;
-            crate::runner::run_rs_variant_from(v, n_epochs, steps_per_epoch, seed, start, max_evals)
+            let v = crate::try_fast_in_box(obj, p.t_init, p.gamma)?;
+            crate::try_run_rs_variant_from(v, n_epochs, steps_per_epoch, seed, start, max_evals)?
         }
         Preset::Gsa(p) => {
-            let v = gsa_in_box(obj, p.t_init, p.q_v, p.q_a)
-                .map_err(|e| PyValueError::new_err(format!("{e}")))?;
-            crate::runner::run_rs_variant_from(v, n_epochs, steps_per_epoch, seed, start, max_evals)
+            let v = crate::try_gsa_in_box(obj, p.t_init, p.q_v, p.q_a)?;
+            crate::try_run_rs_variant_from(v, n_epochs, steps_per_epoch, seed, start, max_evals)?
         }
     };
     errors.finish(py)?;
@@ -3287,6 +2776,9 @@ fn run(
 /// Returns a dict with `classes` (one list of class indices per frame,
 /// comparable across frames), `radius`, `leaders` and `descriptor`
 /// (always ``"anneal"``: the rows are anneal's own expansion).
+///
+/// Raises `InvalidArgumentError` for an argument that it cannot use and
+/// `MemoryError` for a descriptor that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (frames, species = None, *, rcut = 3.5, radius = None, n_max = None, l_max = None))]
 fn decaf_atom_classes<'py>(
@@ -3304,12 +2796,10 @@ fn decaf_atom_classes<'py>(
         l_max: l_max.unwrap_or(base.l_max),
         rcut_nn: rcut,
     };
-    if spec.n_max == 0 {
-        return Err(PyValueError::new_err("n_max must be positive"));
-    }
+    spec.check()?;
     let result = py
         .detach(|| crate::decaf::atom_classes(&frames, species.as_deref(), spec, radius))
-        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        .map_err(|e| crate::python::errors::invalid_argument(e.to_string()))?;
     let out = PyDict::new(py);
     out.set_item("classes", result.classes)?;
     out.set_item("radius", result.radius)?;
@@ -3319,6 +2809,9 @@ fn decaf_atom_classes<'py>(
 }
 
 /// Low-discrepancy points scaled to the supplied box bounds.
+///
+/// Raises `BoundsError` for a box that it cannot fill and `MemoryError` for a
+/// count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (low, high, n, skip = 1))]
 fn low_discrepancy_points(
@@ -3327,38 +2820,19 @@ fn low_discrepancy_points(
     n: usize,
     skip: u64,
 ) -> PyResult<Vec<Vec<f64>>> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    if low_vec.len() != high_vec.len() {
-        return Err(PyValueError::new_err(
-            "low and high must have the same length",
-        ));
-    }
-    if low_vec.is_empty() {
-        return Err(PyValueError::new_err(
-            "bounds must have at least one dimension",
-        ));
-    }
-    if low_vec
-        .iter()
-        .zip(high_vec.iter())
-        .any(|(&lo, &hi)| hi < lo)
-    {
-        return Err(PyValueError::new_err(
-            "each upper bound must be greater than or equal to the lower bound",
-        ));
-    }
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 0.0);
-    let points = eindir_core::low_discrepancy_points(&bounds, n, skip);
+    let bounds = search_box_with_fixed_axes(&low, &high)?;
+    let points = crate::try_low_discrepancy_points(&bounds, n, skip)?;
     Ok(points.outer_iter().map(|row| row.to_vec()).collect())
 }
 
 /// Low-discrepancy BGSA pilot draws `(T_0, sigma, q_v)`.
+///
+/// Raises `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (n, seed = 42))]
 fn pilot_draws_qmc(n: usize, seed: u64) -> PyResult<Vec<Vec<f64>>> {
     let prior = crate::methods::PilotPrior::default();
-    let draws = crate::methods::pilot_draws_qmc(&prior, n, seed);
+    let draws = crate::try_pilot_draws_qmc(&prior, n, seed)?;
     Ok(draws
         .into_iter()
         .map(|(t_init, sigma, q_v)| vec![t_init, sigma, q_v])
@@ -3372,6 +2846,10 @@ fn pilot_draws_qmc(n: usize, seed: u64) -> PyResult<Vec<Vec<f64>>> {
 /// calls to `obj_fn`, and every one of them lies inside `[low, high]`.
 /// `max_evals`, when supplied, is split as evenly as possible over the starts
 /// and caps the total.
+///
+/// Raises `BoundsError` for a box that it cannot search,
+/// `InvalidArgumentError` for another argument that it cannot use, and
+/// `MemoryError` for a count that is too large to hold.
 #[pyfunction]
 #[pyo3(signature = (obj_fn, low, high, preset, n_starts = 8, n_epochs = 100, steps_per_epoch = 200, seed = 42, x0 = None, max_evals = None))]
 fn run_qmc(
@@ -3387,43 +2865,15 @@ fn run_qmc(
     x0: Option<PyReadonlyArray1<'_, f64>>,
     max_evals: Option<usize>,
 ) -> PyResult<PyHistory> {
-    let low_vec = low.as_slice()?.to_vec();
-    let high_vec = high.as_slice()?.to_vec();
-    validate_max_evals(max_evals)?;
-    if low_vec.len() != high_vec.len() {
-        return Err(PyValueError::new_err(
-            "low and high must have the same length",
-        ));
-    }
-    if low_vec.is_empty() {
-        return Err(PyValueError::new_err(
-            "bounds must have at least one dimension",
-        ));
-    }
-    if low_vec.iter().zip(high_vec.iter()).any(|(&lo, &hi)| {
-        !lo.is_finite() || !hi.is_finite() || !(2.0 * (hi - lo)).is_finite() || hi < lo
-    }) || !low_vec
-        .iter()
-        .zip(high_vec.iter())
-        .map(|(&lo, &hi)| hi - lo)
-        .sum::<f64>()
-        .is_finite()
-    {
-        return Err(PyValueError::new_err(
-            "each bound must be finite and each upper bound must be greater than or equal to the lower bound",
-        ));
-    }
-    preset.validate()?;
-    let start = read_x0(x0, &low_vec, &high_vec)?;
-    let bounds = Bounds::new(Array1::from_vec(low_vec), Array1::from_vec(high_vec), 1e-9);
+    let bounds = search_box_with_fixed_axes(&low, &high)?;
+    let start = owned_start(x0)?;
     let obj = CallableObjective::new(obj_fn, bounds);
     let errors = obj.errors();
     let _caller_stop = crate::caller_stop::Bind::new(errors.abort_flag());
     let history = match preset {
         Preset::Boltzmann(p) => {
-            let v = boltzmann_in_box(obj, p.t_init, p.sigma)
-                .map_err(|e| PyValueError::new_err(format!("{e}")))?;
-            crate::runner::run_rs_qmc_variant_from(
+            let v = crate::try_boltzmann_in_box(obj, p.t_init, p.sigma)?;
+            crate::try_run_rs_qmc_variant_from(
                 v,
                 n_starts,
                 n_epochs,
@@ -3431,12 +2881,11 @@ fn run_qmc(
                 seed,
                 start,
                 max_evals,
-            )
+            )?
         }
         Preset::Fast(p) => {
-            let v = fast_in_box(obj, p.t_init, p.gamma)
-                .map_err(|e| PyValueError::new_err(format!("{e}")))?;
-            crate::runner::run_rs_qmc_variant_from(
+            let v = crate::try_fast_in_box(obj, p.t_init, p.gamma)?;
+            crate::try_run_rs_qmc_variant_from(
                 v,
                 n_starts,
                 n_epochs,
@@ -3444,12 +2893,11 @@ fn run_qmc(
                 seed,
                 start,
                 max_evals,
-            )
+            )?
         }
         Preset::Gsa(p) => {
-            let v = gsa_in_box(obj, p.t_init, p.q_v, p.q_a)
-                .map_err(|e| PyValueError::new_err(format!("{e}")))?;
-            crate::runner::run_rs_qmc_variant_from(
+            let v = crate::try_gsa_in_box(obj, p.t_init, p.q_v, p.q_a)?;
+            crate::try_run_rs_qmc_variant_from(
                 v,
                 n_starts,
                 n_epochs,
@@ -3457,7 +2905,7 @@ fn run_qmc(
                 seed,
                 start,
                 max_evals,
-            )
+            )?
         }
     };
     errors.finish(py)?;
@@ -3469,6 +2917,8 @@ fn run_qmc(
 /// `Normal(delta, sigma^2)` noise. Exposes the first-class Rust noise-aware
 /// acceptance component (`noise_accept::OsaAccept`) to Python; mirrors the
 /// reference `experiments/osa.py::acceptance_rate`.
+///
+/// Raises `InvalidArgumentError` for an argument that it cannot use.
 #[pyfunction]
 #[pyo3(signature = (delta, temp, sigma, trials = 20000, c_star = 0.0, seed = 0))]
 fn osa_acceptance_rate(
@@ -3479,15 +2929,9 @@ fn osa_acceptance_rate(
     c_star: f64,
     seed: u64,
 ) -> PyResult<(f64, f64)> {
-    if temp.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
-        return Err(PyValueError::new_err("temp must be positive"));
-    }
-    if sigma.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) {
-        return Err(PyValueError::new_err("sigma must be positive"));
-    }
     let osa = crate::noise_accept::OsaAccept::with_params(c_star, 100_000);
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
-    Ok(osa.acceptance_rate(delta, temp, sigma, trials, &mut rng))
+    Ok(osa.try_acceptance_rate(delta, temp, sigma, trials, &mut rng)?)
 }
 
 // ---------------------------------------------------------------------------
@@ -3526,10 +2970,55 @@ impl PyLedger {
         self.inner.spent()
     }
 
+    /// Settled evaluations that passed the budget and are not in `spent`.
+    #[getter]
+    fn settled_beyond_cap(&self) -> usize {
+        self.inner.settled_beyond_cap()
+    }
+
+    /// Every settled evaluation: `spent` plus `settled_beyond_cap`.
+    #[getter]
+    fn charged(&self) -> usize {
+        self.inner.charged()
+    }
+
     /// Charged evaluations remaining.
     #[getter]
     fn remaining(&self) -> usize {
         self.inner.remaining()
+    }
+
+    /// Whole units charged as a fraction of an evaluation, in `spent`.
+    #[getter]
+    fn priced(&self) -> usize {
+        self.inner.priced()
+    }
+
+    /// Charges `n` completed evaluations. Returns `False` when they do not
+    /// fit; the part past the budget is in `settled_beyond_cap`.
+    fn charge_many(&mut self, n: usize) -> bool {
+        self.inner.charge_many(n)
+    }
+
+    /// Charges a fraction of one evaluation. Returns `False` when the
+    /// budget is gone.
+    fn charge_frac(&mut self, frac: f64) -> bool {
+        self.inner.charge_frac(frac)
+    }
+
+    /// A child ledger with its own `budget`, to be settled with
+    /// `settle_child`.
+    fn slice(&self, budget: usize) -> Self {
+        Self {
+            inner: self.inner.slice(budget),
+        }
+    }
+
+    /// Settles a child made by `slice` onto this ledger: its spend, what it
+    /// priced and what it settled past its own budget. Returns `False` when
+    /// the work does not fit.
+    fn settle_child(&mut self, child: PyRef<'_, PyLedger>) -> bool {
+        self.inner.settle_child(&child.inner, 0)
     }
 
     /// Lowest objective value seen, or `+inf` if none.
@@ -3583,9 +3072,41 @@ impl PyLedger {
         self.inner.encounters().to_vec()
     }
 
+    /// The relaxation boundaries recorded so far, in order. Each is a dict
+    /// with `status` (`"validated"` or `"rejected"`), `charged_calls`,
+    /// `energy`, `state` and `gradient` (`None` unless validated).
+    #[getter]
+    fn quench_boundaries<'py>(&self, py: Python<'py>) -> PyResult<Vec<Bound<'py, PyDict>>> {
+        use crate::methods::cluster_hopping::QuenchStatus;
+        self.inner
+            .quench_boundaries()
+            .iter()
+            .map(|boundary| {
+                let item = PyDict::new(py);
+                let status = match boundary.status() {
+                    QuenchStatus::Validated => "validated",
+                    QuenchStatus::Rejected => "rejected",
+                };
+                item.set_item("status", status)?;
+                item.set_item("charged_calls", boundary.charged_calls())?;
+                item.set_item("energy", boundary.energy())?;
+                item.set_item("state", PyArray1::from_vec(py, boundary.state().to_vec()))?;
+                item.set_item(
+                    "gradient",
+                    boundary
+                        .gradient()
+                        .map(|values| PyArray1::from_vec(py, values.to_vec())),
+                )?;
+                Ok(item)
+            })
+            .collect()
+    }
+
     /// Stop once a recorded energy is at or below `energy`.
-    fn stop_below(&mut self, energy: f64) {
-        self.inner.stop_below(energy);
+    ///
+    /// Raises `InvalidArgumentError` for an `energy` that is not finite.
+    fn stop_below(&mut self, energy: f64) -> PyResult<()> {
+        Ok(self.inner.try_stop_below(energy)?)
     }
 
     /// Whether `energy` meets the installed target threshold.
@@ -3596,16 +3117,6 @@ impl PyLedger {
     /// Charge one evaluation, returning `False` once exhausted or stopped.
     fn charge(&mut self) -> bool {
         self.inner.charge()
-    }
-
-    /// Charge `n` evaluations at once, returning `False` if short of room.
-    fn charge_many(&mut self, n: usize) -> bool {
-        self.inner.charge_many(n)
-    }
-
-    /// Charge a fractional evaluation, settling whole units as debt crosses 1.
-    fn charge_frac(&mut self, frac: f64) -> bool {
-        self.inner.charge_frac(frac)
     }
 
     /// Record `(value, state)` when `value` is finite and improves `best`.
@@ -3798,13 +3309,7 @@ fn reconcile_python_charges(
 /// `NoFiniteStart` is a value the search cannot use. `UnnamedCharge` is a
 /// broken ledger, the same class of failure at the search return and here.
 fn search_failure(err: crate::methods::cluster_hopping::SearchError) -> PyErr {
-    use crate::methods::cluster_hopping::SearchError;
-    match err {
-        SearchError::NoFiniteStart { .. } => PyValueError::new_err(err.to_string()),
-        SearchError::UnnamedCharge { .. } => {
-            pyo3::exceptions::PyRuntimeError::new_err(err.to_string())
-        }
-    }
+    crate::python::errors::search_error(&err)
 }
 
 fn cluster_gradient_scale(
@@ -3863,7 +3368,7 @@ fn cluster_gradient_scale(
         }
     };
     if at.is_none() && probe.len() != 3 * cfg.n_points {
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "could not construct a gradient-orientation probe",
         ));
     }
@@ -4028,7 +3533,7 @@ fn cluster_archive_search<O: eindir_core::gradient::DifferentiableObjective<f64>
     _seed: u64,
     _probe_unbacked: usize,
 ) -> PyResult<Py<PyDict>> {
-    Err(PyValueError::new_err(
+    Err(crate::python::errors::feature_unavailable(
         "ras=True requires building with the graphkey feature",
     ))
 }
@@ -4123,7 +3628,7 @@ fn panic_is_bad_input(msg: &str) -> bool {
 
 fn reported_panic(msg: String) -> PyErr {
     if panic_is_bad_input(&msg) {
-        PyValueError::new_err(msg)
+        crate::python::errors::invalid_argument(msg)
     } else {
         PyRuntimeError::new_err(msg)
     }
@@ -4203,7 +3708,7 @@ fn scaled_water_geometry(scale: f64) -> PyResult<crate::rigid_body::RigidBodyGeo
         base.species().to_vec(),
         base.bonds().to_vec(),
     )
-    .map_err(PyValueError::new_err)
+    .map_err(crate::python::errors::invalid_argument)
 }
 
 fn rigid_probe(
@@ -4407,8 +3912,11 @@ fn rigid_probe(
 /// A callback raising `BaseException` that is not an `Exception`, such as
 /// `KeyboardInterrupt`, stops the search at once. The best state found is
 /// kept, and the exception is raised from this call.
-/// An opening quench that is never finite raises `ValueError`, including
-/// when `ras=True`.
+///
+/// Raises `InvalidArgumentError` for an argument that it cannot use,
+/// `MemoryError` for an `n` that is too large to hold, `NoFiniteStartError`
+/// for an opening quench that is never finite, also when `ras=True`, and
+/// `FeatureUnavailableError` for `ras=True` in a build without `graphkey`.
 #[pyfunction]
 #[pyo3(signature = (
     obj_fn,
@@ -4475,13 +3983,17 @@ fn cluster_search(
 
     if let Some(ref user_cfg) = config {
         if n < 2 {
-            return Err(PyValueError::new_err("n must be at least 2"));
+            return Err(crate::python::errors::invalid_argument(
+                "n must be at least 2",
+            ));
         }
         if budget < 1 {
-            return Err(PyValueError::new_err("budget must be positive"));
+            return Err(crate::python::errors::invalid_argument(
+                "budget must be positive",
+            ));
         }
         if user_cfg.inner.n_points != n {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "config.n_points = {} must match n = {n}",
                 user_cfg.inner.n_points
             )));
@@ -4501,19 +4013,21 @@ fn cluster_search(
             || hold_stereocentres.is_some()
             || measured_energy_scale.is_some()
         {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "config excludes preset-modifier arguments (derived, communicating, length_scale, \
                  energy_scale, species, sigmas, rigid, water_sites, bonds, groups, local_step, \
                  ring_moves, hold_stereocentres, measured_energy_scale); mutate config directly",
             ));
         }
         if layout != "block" && layout != "interleaved" {
-            return Err(PyValueError::new_err("layout must be block or interleaved"));
+            return Err(crate::python::errors::invalid_argument(
+                "layout must be block or interleaved",
+            ));
         }
         let cfg_rigid = user_cfg.inner.rigid_body_geometry.is_some()
             || user_cfg.inner.move_library.is_rigid_body();
         if !cfg_rigid && layout != "block" {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "interleaved layout is the rigid-body chart",
             ));
         }
@@ -4522,7 +4036,9 @@ fn cluster_search(
                 || user_cfg.inner.species.is_some()
                 || user_cfg.inner.move_library.is_molecular())
         {
-            return Err(PyValueError::new_err("ras is the cartesian archive search"));
+            return Err(crate::python::errors::invalid_argument(
+                "ras is the cartesian archive search",
+            ));
         }
     }
 
@@ -4530,34 +4046,42 @@ fn cluster_search(
         None => None,
         Some("lbfgs") => Some(LocalStep::Lbfgs),
         Some(name @ ("tric" | "auto")) if groups.is_none() => {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "local_step={name:?} needs groups"
             )));
         }
         Some("tric") => Some(LocalStep::Tric),
         Some("auto") => Some(LocalStep::Auto),
         Some(other) => {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "local_step must be \"lbfgs\", \"tric\" or \"auto\", got {other:?}"
             )));
         }
     };
 
     if ring_moves.is_some() && groups.is_none() {
-        return Err(PyValueError::new_err("ring_moves needs groups"));
+        return Err(crate::python::errors::invalid_argument(
+            "ring_moves needs groups",
+        ));
     }
     if hold_stereocentres.is_some() && groups.is_none() {
-        return Err(PyValueError::new_err("hold_stereocentres needs groups"));
+        return Err(crate::python::errors::invalid_argument(
+            "hold_stereocentres needs groups",
+        ));
     }
     if measured_energy_scale.is_some() && groups.is_none() {
-        return Err(PyValueError::new_err("measured_energy_scale needs groups"));
+        return Err(crate::python::errors::invalid_argument(
+            "measured_energy_scale needs groups",
+        ));
     }
     if let Some(groups) = groups.as_ref() {
         if groups.is_empty() || groups.iter().any(|group| group.is_empty()) {
-            return Err(PyValueError::new_err("groups must name at least one atom"));
+            return Err(crate::python::errors::invalid_argument(
+                "groups must name at least one atom",
+            ));
         }
         if ras || derived || communicating || length_scale.is_some() {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "groups excludes ras, derived, communicating and length_scale",
             ));
         }
@@ -4567,108 +4091,137 @@ fn cluster_search(
             || bonds.is_some()
             || layout != "block"
         {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "groups excludes rigid, sigmas, water_sites, bonds and a non-block layout",
             ));
         }
         if species.as_ref().is_none_or(|labels| labels.len() != n) {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "groups needs one species label per atom",
             ));
         }
         if start.is_none() {
-            return Err(PyValueError::new_err("groups needs a start"));
+            return Err(crate::python::errors::invalid_argument(
+                "groups needs a start",
+            ));
         }
         if groups.iter().flatten().any(|&atom| atom >= n) {
-            return Err(PyValueError::new_err("a group names an atom past n"));
+            return Err(crate::python::errors::invalid_argument(
+                "a group names an atom past n",
+            ));
         }
     }
     if n < 2 {
-        return Err(PyValueError::new_err("n must be at least 2"));
+        return Err(crate::python::errors::invalid_argument(
+            "n must be at least 2",
+        ));
     }
     if budget < 1 {
-        return Err(PyValueError::new_err("budget must be positive"));
+        return Err(crate::python::errors::invalid_argument(
+            "budget must be positive",
+        ));
     }
     if let Some(scale) = length_scale
         && (!scale.is_finite() || scale <= 0.0)
     {
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "length_scale must be finite and positive",
         ));
     }
     if let Some(escale) = energy_scale
         && (!escale.is_finite() || escale <= 0.0)
     {
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "energy_scale must be finite and positive",
         ));
     }
     if bonds.is_some() && water_sites.is_none() {
-        return Err(PyValueError::new_err("bonds needs water_sites"));
+        return Err(crate::python::errors::invalid_argument(
+            "bonds needs water_sites",
+        ));
     }
     if rigid && species.is_some() {
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "rigid bodies and species swaps are different charts",
         ));
     }
     if sigmas.is_some() && species.is_none() {
-        return Err(PyValueError::new_err("sigmas require species"));
+        return Err(crate::python::errors::invalid_argument(
+            "sigmas require species",
+        ));
     }
     if let Some(labels) = species.as_ref()
         && labels.len() != n
     {
-        return Err(PyValueError::new_err(format!(
+        return Err(crate::python::errors::invalid_argument(format!(
             "species length {} must match n ({n})",
             labels.len()
         )));
     }
     if let Some(vals) = sigmas.as_ref() {
         if vals.len() != n {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "sigmas length {} must match n ({n})",
                 vals.len()
             )));
         }
         if vals.iter().any(|v| !v.is_finite() || *v <= 0.0) {
-            return Err(PyValueError::new_err("sigmas must be finite and positive"));
+            return Err(crate::python::errors::invalid_argument(
+                "sigmas must be finite and positive",
+            ));
         }
     }
     if layout != "block" && layout != "interleaved" {
-        return Err(PyValueError::new_err("layout must be block or interleaved"));
+        return Err(crate::python::errors::invalid_argument(
+            "layout must be block or interleaved",
+        ));
     }
     let user_rigid = config.as_ref().is_some_and(|c| {
         c.inner.rigid_body_geometry.is_some() || c.inner.move_library.is_rigid_body()
     });
     if !(rigid || user_rigid) && layout != "block" {
-        return Err(PyValueError::new_err(
+        return Err(crate::python::errors::invalid_argument(
             "interleaved layout is the rigid-body chart",
         ));
     }
-    if ras && (rigid || species.is_some()) {
-        return Err(PyValueError::new_err("ras is the cartesian archive search"));
+    let has_species = config
+        .as_ref()
+        .map_or(species.is_some(), |cfg| cfg.inner.species.is_some());
+    let molecular_config = config.as_ref().is_some_and(|cfg| {
+        matches!(
+            cfg.inner.move_library,
+            crate::methods::cluster_hopping::MoveLibrary::Molecular { .. }
+        )
+    });
+    if ras && (rigid || has_species || molecular_config) {
+        return Err(crate::python::errors::invalid_argument(
+            "ras is the cartesian archive search",
+        ));
     }
     let water = match water_sites {
         None => None,
         Some(sites) => {
             let sl = sites.as_slice()?;
             if sl.len() != 9 {
-                return Err(PyValueError::new_err(format!(
+                return Err(crate::python::errors::invalid_argument(format!(
                     "water_sites length {} must be 9 (O, H, H)",
                     sl.len()
                 )));
             }
             if ras || derived || length_scale.is_some() || energy_scale.is_some() {
-                return Err(PyValueError::new_err(
+                return Err(crate::python::errors::invalid_argument(
                     "water_sites excludes ras, derived, length_scale and energy_scale",
                 ));
             }
             if rigid || species.is_some() || sigmas.is_some() || layout != "block" {
-                return Err(PyValueError::new_err(
+                return Err(crate::python::errors::invalid_argument(
                     "water_sites excludes rigid, species, sigmas and a non-block layout",
                 ));
             }
             if start.is_none() {
-                return Err(PyValueError::new_err("water_sites needs a start"));
+                return Err(crate::python::errors::invalid_argument(
+                    "water_sites needs a start",
+                ));
             }
             let sites = sl.chunks(3).map(|c| [c[0], c[1], c[2]]).collect();
             let declared = match bonds {
@@ -4677,7 +4230,9 @@ fn cluster_search(
                     .into_iter()
                     .map(|pair| {
                         if pair.len() != 2 {
-                            return Err(PyValueError::new_err("a bond is two site indices"));
+                            return Err(crate::python::errors::invalid_argument(
+                                "a bond is two site indices",
+                            ));
                         }
                         Ok([pair[0], pair[1]])
                     })
@@ -4685,18 +4240,19 @@ fn cluster_search(
             };
             Some(
                 crate::rigid_body::RigidBodyGeometry::new_bonded(sites, vec![8, 1, 1], declared)
-                    .map_err(PyValueError::new_err)?,
+                    .map_err(crate::python::errors::invalid_argument)?,
             )
         }
     };
     let rigid_chart = water.is_some() || rigid || user_rigid;
     let interleaved = (rigid || user_rigid) && layout == "interleaved";
-    let dim = if rigid_chart { 6 * n } else { 3 * n };
+    let dim = state_length(n, if rigid_chart { 6 } else { 3 })?;
+    reserve_working_set_for(n, dim)?;
     let start = match start {
         Some(start) => {
             let sl = start.as_slice()?;
             if sl.len() != dim {
-                return Err(PyValueError::new_err(format!(
+                return Err(crate::python::errors::invalid_argument(format!(
                     "start length {} must be {} = {}",
                     sl.len(),
                     if rigid_chart { "6*n" } else { "3*n" },
@@ -4715,7 +4271,9 @@ fn cluster_search(
             .as_ref()
             .is_some_and(|c| c.inner.move_library.is_molecular());
     if molecular && config.is_some() && start.is_none() {
-        return Err(PyValueError::new_err("molecular config needs a start"));
+        return Err(crate::python::errors::invalid_argument(
+            "molecular config needs a start",
+        ));
     }
     let stock = (species.is_some() || rigid) && !molecular && config.is_none();
     let has_water = water.is_some();
@@ -4725,9 +4283,9 @@ fn cluster_search(
     } else if let Some(groups) = groups {
         let labels = species.clone().unwrap_or_default();
         let mut cfg = if recommended {
-            Config::recommended_molecular(labels, groups, escale)
+            Config::try_recommended_molecular(labels, groups, escale)?
         } else {
-            Config::for_molecular(labels, groups, escale)
+            Config::try_for_molecular(labels, groups, escale)?
         };
         if let Some(step) = local_step {
             cfg.local_step = step;
@@ -4786,7 +4344,9 @@ fn cluster_search(
         crate::methods::cluster_hopping::Ledger::with_stop(budget, errors.abort_flag());
     if let Some(limit) = target {
         if !limit.is_finite() {
-            return Err(PyValueError::new_err("target must be finite"));
+            return Err(crate::python::errors::invalid_argument(
+                "target must be finite",
+            ));
         }
         ledger.stop_below(limit);
     }
@@ -4804,20 +4364,20 @@ fn cluster_search(
             let actual = if rigid_chart { "rigid-body" } else { "atomic" };
             let pot_unit = if pot_rigid { "bodies" } else { "atoms" };
             let actual_unit = if rigid_chart { "bodies" } else { "atoms" };
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "potential uses a {expected} chart ({} {pot_unit}), which does not match {actual} search ({n} {actual_unit})",
                 pot.n_points()
             )));
         }
         if pot.n_points() != n {
             let unit = if pot_rigid { "bodies" } else { "atoms" };
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "potential expects {} {unit}, which does not match n = {n}",
                 pot.n_points()
             )));
         }
         if Objective::dim(&pot) != dim {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "potential dimension {} does not match state dimension {dim}",
                 Objective::dim(&pot)
             )));
@@ -4885,7 +4445,7 @@ fn cluster_search(
         .map_err(search_failure)?
     } else {
         let Some(grad_fn) = grad_fn else {
-            return Err(pyo3::exceptions::PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "grad_fn is required when no native potential is selected",
             ));
         };
@@ -5110,12 +4670,12 @@ fn cluster_search(
 /// iterations/evaluations. `fg_fn` is either a Python callable
 /// `fg_fn(x) -> (energy, gradient)` (each call is one evaluation) or a native
 /// cluster potential (`PairPotential`, `BinaryLennardJones`, `SuttonChen`,
-/// `Gupta`, `Tip4pCluster`, or `GminTip4p`). A bad `gtol`, method, species
-/// length, or dimension is `ValueError` before the kernel runs. A panic
-/// inside the kernel is `ValueError` only when its text is an input
-/// contract, the same list `cluster_search` uses, and `RuntimeError`
-/// otherwise: an internal failure is not bad input. Returns a dict with
-/// `x`, `energy`, and `calls`.
+/// `Gupta`, `Tip4pCluster`, or `GminTip4p`). Returns a dict with `x`,
+/// `energy`, and `calls`.
+///
+/// Raises `InvalidArgumentError` for an argument that it cannot use, before
+/// the first evaluation, and `RuntimeError` for a panic inside the kernel
+/// whose text is not one of the input contracts that `cluster_search` knows.
 #[pyfunction]
 #[pyo3(signature = (fg_fn, x0, gtol, max_iter = 10000, method = "lbfgs", species = None))]
 fn quench(
@@ -5127,25 +4687,22 @@ fn quench(
     method: &str,
     species: Option<Vec<u32>>,
 ) -> PyResult<Py<PyDict>> {
-    if !gtol.is_finite() || gtol <= 0.0 {
-        return Err(PyValueError::new_err("gtol must be finite and positive"));
-    }
     let start = Array1::from_vec(x0.as_slice()?.to_vec());
     let dim = start.len();
     let tric = match (method, species) {
         ("lbfgs", _) => None,
-        ("tric", Some(labels)) if 3 * labels.len() == dim => {
+        ("tric", Some(labels)) => {
             let mut tric = crate::methods::tric_opt::TricOpt::new(labels);
             tric.gtol = gtol;
             Some(tric)
         }
-        ("tric", _) => {
-            return Err(PyValueError::new_err(
+        ("tric", None) => {
+            return Err(crate::python::errors::invalid_argument(
                 "method=\"tric\" needs one species label per atom of x0",
             ));
         }
         (other, _) => {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "method must be \"lbfgs\" or \"tric\", got {other:?}"
             )));
         }
@@ -5154,15 +4711,16 @@ fn quench(
     opt.max_line_evals = 64;
     opt.gtol = gtol;
     let mut calls = 0usize;
-    let (energy, x) = if let Some(pot) = potentials::NativePotential::extract_bound(fg_fn.bind(py))?
+    let (energy, x, _) = if let Some(pot) =
+        potentials::NativePotential::extract_bound(fg_fn.bind(py))?
     {
         if tric.is_some() && pot.is_rigid_body() {
-            return Err(PyValueError::new_err(
+            return Err(crate::python::errors::invalid_argument(
                 "method=\"tric\" requires an atomic potential, not a rigid-body potential",
             ));
         }
         if Objective::dim(&pot) != dim {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "potential dimension {} does not match x0 length {dim}",
                 Objective::dim(&pot)
             )));
@@ -5175,11 +4733,10 @@ fn quench(
                         eindir_core::gradient::DifferentiableObjective::value_and_gradient(&pot, v),
                     )
                 };
-                let (energy, x, _) = match tric.as_ref() {
-                    Some(tric) => tric.minimize(start.view(), max_iter, fg),
-                    None => opt.minimize(start.view(), max_iter, fg),
-                };
-                (energy, x)
+                match tric.as_ref() {
+                    Some(tric) => tric.try_minimize(start.view(), max_iter, fg),
+                    None => opt.try_minimize(start.view(), max_iter, fg),
+                }
             }))
             .map_err(panic_payload_message)
         })
@@ -5197,7 +4754,7 @@ fn quench(
             match out {
                 Ok((e, g)) if g.len() == dim => Some((e, Array1::from_vec(g))),
                 Ok(_) => {
-                    failure = Some(PyValueError::new_err(format!(
+                    failure = Some(crate::python::errors::invalid_argument(format!(
                         "fg_fn must return a gradient of {dim} numbers"
                     )));
                     None
@@ -5209,16 +4766,14 @@ fn quench(
             }
         };
         let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match tric.as_ref() {
-            Some(tric) => tric.minimize(start.view(), max_iter, fg),
-            None => opt.minimize(start.view(), max_iter, fg),
+            Some(tric) => tric.try_minimize(start.view(), max_iter, fg),
+            None => opt.try_minimize(start.view(), max_iter, fg),
         }));
         if let Some(err) = failure {
             return Err(err);
         }
-        let (energy, x, _) =
-            ran.map_err(|payload| reported_panic(panic_payload_message(payload)))?;
-        (energy, x)
-    };
+        ran.map_err(|payload| reported_panic(panic_payload_message(payload)))?
+    }?;
     let out = PyDict::new(py);
     out.set_item("x", PyArray1::from_vec(py, x.to_vec()))?;
     out.set_item("energy", energy)?;
@@ -5248,6 +4803,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
 
 /// Fill `anneal._core`. A host crate's module entry calls this.
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    errors::register(m)?;
     m.add("__version__", crate::version::ANNEAL_VERSION)?;
     m.add("DEFAULT_HIT_TOL", crate::DEFAULT_HIT_TOL)?;
     m.add("SEARCH_HIT_TOL", crate::SEARCH_HIT_TOL)?;
@@ -5264,6 +4820,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
         crate::methods::dmc_population::DEFAULT_BETA0,
     )?;
     m.add("IDENTITY_TOL", crate::methods::box_hopping::IDENTITY_TOL)?;
+    m.add_function(wrap_pyfunction!(make_bounds, m)?)?;
     m.add_function(wrap_pyfunction!(energy_hits, m)?)?;
     m.add_function(wrap_pyfunction!(recommend_target_n, m)?)?;
     device::register(m)?;

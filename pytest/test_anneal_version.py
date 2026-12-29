@@ -85,3 +85,67 @@ def test_package_version_needs_no_toml_library():
         ]
     )
     assert anneal_version._table_string(decoy, "workspace.package", "version") == "1.2.3"
+
+
+def test_packaged_manifest_uses_the_inlined_package_version(tmp_path, monkeypatch):
+    """cargo package removes [workspace] and inlines the version."""
+    root = str(ROOT / "scripts")
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    import anneal_version
+
+    cargo = tmp_path / "Cargo.toml"
+    cargo.write_text(
+        "\n".join(
+            [
+                "[package]",
+                'name = "anneal-core"',
+                'version = "0.16.0"',
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(anneal_version, "repo_root", lambda: tmp_path)
+    assert anneal_version.package_version() == "0.16.0"
+
+    monkeypatch.setattr(anneal_version, "_toml_module", lambda: None)
+    assert anneal_version.package_version() == "0.16.0"
+
+
+def test_workspace_table_without_a_version_is_still_missing(tmp_path, monkeypatch):
+    """A package version does not replace a broken workspace table."""
+    root = str(ROOT / "scripts")
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    import anneal_version
+
+    cargo = tmp_path / "Cargo.toml"
+    cargo.write_text(
+        "\n".join(
+            [
+                "[workspace.package]",
+                'license = "MIT"',
+                "[package]",
+                'name = "anneal-core"',
+                'version = "9.9.9"',
+                "",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(anneal_version, "repo_root", lambda: tmp_path)
+    try:
+        anneal_version.package_version()
+    except SystemExit as exc:
+        assert exc.code == "workspace package version is missing"
+    else:
+        raise AssertionError("a workspace table without a version was accepted")
+
+    monkeypatch.setattr(anneal_version, "_toml_module", lambda: None)
+    try:
+        anneal_version.package_version()
+    except SystemExit as exc:
+        assert exc.code == "workspace package version is missing"
+    else:
+        raise AssertionError("the text reader accepted a broken workspace table")

@@ -22,6 +22,8 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use crate::accept::{AcceptRule, TsallisAccept};
+use crate::error::InputError;
+use crate::input;
 use crate::methods::local_polish::projected_gradient_polish;
 use crate::movekernel::{MoveKernel, TsallisVisit, reflect_into_box};
 
@@ -1481,6 +1483,79 @@ where
         DEFAULT_BETA0,
         &mut rng,
     )
+}
+
+fn check_run<O: Objective<f64>>(
+    obj: &O,
+    budget: usize,
+    seed_x: Option<ArrayView1<f64>>,
+) -> Result<(), InputError> {
+    let bounds = obj.bounds();
+    input::search_box(bounds)?;
+    input::at_least("budget", budget, 1)?;
+    seed_x.map_or(Ok(()), |x| input::start("x0", x, bounds))
+}
+
+/// Checked form of [`run_dmc_population_seeded`].
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] unless the box is finite with `low < high` on each
+/// axis, and [`InputError::Argument`] for no `budget` or `steps_per_control`,
+/// a `target_n` below 2, a `beta0` that is not finite and positive, or a
+/// `seed_x` of the wrong length or not finite.
+#[allow(clippy::too_many_arguments)]
+pub fn try_run_dmc_population_seeded<O, G, R>(
+    obj: &O,
+    grad: Option<&G>,
+    budget: usize,
+    seed: u64,
+    target_n: usize,
+    steps_per_control: usize,
+    beta0: f64,
+    seed_x: Option<ArrayView1<f64>>,
+    rng: &mut R,
+) -> Result<DmcPopulationResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+    R: Rng,
+{
+    check_run(obj, budget, seed_x)?;
+    input::at_least("target_n", target_n, 2)?;
+    input::at_least("steps_per_control", steps_per_control, 1)?;
+    input::positive("beta0", beta0)?;
+    Ok(run_dmc_population_seeded(
+        obj,
+        grad,
+        budget,
+        seed,
+        target_n,
+        steps_per_control,
+        beta0,
+        seed_x,
+        rng,
+    ))
+}
+
+/// Checked form of [`dmc_population_optimize`].
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] unless the box is finite with `low < high` on each
+/// axis, and [`InputError::Argument`] for no `budget`.
+pub fn try_dmc_population_optimize<O, G>(
+    obj: &O,
+    grad: Option<&G>,
+    budget: usize,
+    seed: u64,
+) -> Result<DmcPopulationResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    check_run(obj, budget, None)?;
+    Ok(dmc_population_optimize(obj, grad, budget, seed))
 }
 
 #[cfg(test)]

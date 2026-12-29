@@ -310,9 +310,8 @@ def write_summary(seeds: Path, summary: Path) -> list[dict[str, str]]:
 
 
 def main() -> None:
-    root = Path(__file__).resolve().parents[2]
-    seeds = root / "bench" / "cmcts-au" / "seeds.csv"
-    summary = root / "bench" / "cmcts-au" / "summary.csv"
+    seeds = Path("/work/cmcts-au/seeds.csv")
+    summary = Path("/work/cmcts-au/summary.csv")
     lines = write_summary(seeds, summary)
     for line in lines:
         print(

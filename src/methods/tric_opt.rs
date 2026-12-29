@@ -38,6 +38,8 @@
 use ndarray::{Array1, ArrayView1};
 
 use crate::catalog::molecular::{bohr_angstrom, hartree_ev};
+use crate::error::InputError;
+use crate::input;
 use crate::methods::cluster_hopping::covalent_radius;
 
 const BOND_FACTOR: f64 = 1.2;
@@ -980,6 +982,34 @@ impl TricOpt {
         F: FnMut(ArrayView1<f64>) -> Option<(f64, Array1<f64>)>,
     {
         self.minimize_watched(x0, max_calls, fg, |_, _| true)
+    }
+
+    /// Checked form of [`TricOpt::minimize`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `gtol` is finite and positive and `x0`
+    /// holds three finite values for each species label.
+    pub fn try_minimize<F>(
+        &self,
+        x0: ArrayView1<f64>,
+        max_calls: usize,
+        fg: F,
+    ) -> Result<(f64, Array1<f64>, usize), InputError>
+    where
+        F: FnMut(ArrayView1<f64>) -> Option<(f64, Array1<f64>)>,
+    {
+        input::positive("gtol", self.gtol)?;
+        if self.species.len().checked_mul(3) != Some(x0.len()) {
+            return Err(input::argument(format!(
+                "the internal-coordinate quench needs one species label per atom of x0 \
+                 (got {} labels for {} values)",
+                self.species.len(),
+                x0.len()
+            )));
+        }
+        input::finite_values("x0", x0)?;
+        Ok(self.minimize(x0, max_calls, fg))
     }
 
     /// As [`TricOpt::minimize`], with `watch(calls, energy)` consulted at

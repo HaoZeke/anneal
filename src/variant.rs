@@ -9,6 +9,8 @@ use num_traits::Float;
 
 use crate::accept::{AcceptRule, Metropolis, TsallisAccept};
 use crate::cool::{Cooling, LogCool, ReciprocalCool, TsallisCool};
+use crate::error::InputError;
+use crate::input;
 use crate::laws::LawViolation;
 use crate::movekernel::{Cauchy, Gaussian, MoveKernel, Reflected, TsallisVisit};
 use crate::neigh::{BoxConstrained, ContinuousR_n, Neighborhood};
@@ -415,6 +417,68 @@ pub fn gsa_in_box<O: Objective<f64> + Send + Sync>(
         Reflected::new(TsallisVisit::new(q_v), bounds),
         TsallisAccept::new(q_a),
     )
+}
+
+fn in_checked_box(bounds: &eindir_core::Bounds<f64>, t_init: f64) -> Result<(), InputError> {
+    input::search_box_with_fixed_axes(bounds)?;
+    input::positive("t_init", t_init)
+}
+
+fn lawful<V>(variant: Result<V, LawViolation>) -> Result<V, InputError> {
+    variant.map_err(|violation| input::argument(violation.to_string()))
+}
+
+/// Checked form of [`boltzmann_in_box`].
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] for a box that is not finite or not ordered, and
+/// [`InputError::Argument`] unless `t_init` and `sigma` are finite and
+/// positive.
+pub fn try_boltzmann_in_box<O: Objective<f64> + Send + Sync>(
+    obj: O,
+    t_init: f64,
+    sigma: f64,
+) -> Result<BoxBoltzmannVariant<O>, InputError> {
+    in_checked_box(obj.bounds(), t_init)?;
+    input::positive("sigma", sigma)?;
+    lawful(boltzmann_in_box(obj, t_init, sigma))
+}
+
+/// Checked form of [`fast_in_box`].
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] for a box that is not finite or not ordered, and
+/// [`InputError::Argument`] unless `t_init` and `gamma` are finite and
+/// positive.
+pub fn try_fast_in_box<O: Objective<f64> + Send + Sync>(
+    obj: O,
+    t_init: f64,
+    gamma: f64,
+) -> Result<BoxFastVariant<O>, InputError> {
+    in_checked_box(obj.bounds(), t_init)?;
+    input::positive("gamma", gamma)?;
+    lawful(fast_in_box(obj, t_init, gamma))
+}
+
+/// Checked form of [`gsa_in_box`].
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] for a box that is not finite or not ordered, and
+/// [`InputError::Argument`] unless `t_init` is finite and positive, `q_v`
+/// lies in (1, 3) and `q_a` is finite.
+pub fn try_gsa_in_box<O: Objective<f64> + Send + Sync>(
+    obj: O,
+    t_init: f64,
+    q_v: f64,
+    q_a: f64,
+) -> Result<BoxGsaVariant<O>, InputError> {
+    in_checked_box(obj.bounds(), t_init)?;
+    input::visiting_index(q_v)?;
+    input::finite("q_a", q_a)?;
+    lawful(gsa_in_box(obj, t_init, q_v, q_a))
 }
 
 /// Names used by the boxed-preset callers. Each is [`boltzmann_in_box`],

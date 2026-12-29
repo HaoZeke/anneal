@@ -42,10 +42,10 @@ LJ103 entry, so LJ103 runs on a second build of the same revision with
 and the 4e6 budget and nothing else; those rows have driver
 `h2h_gmin_proof+lj103`.
 
-GMIN is one build (`scripts/gmin_panel/build_gmin.sh`) of the public
-tarball with the evaluator cap and Lennard-Jones timer of
-`bench/lj104-lattice/v2/h2h-gmin.patch`, the Morse timer of
-`scripts/morse_h2h/morse-timer.patch` and the binary Gupta timer of
+GMIN is one build (`scripts/gmin_panel/build_gmin.sh`) of the pinned 2026-11-19 snapshot.
+The builder fetches that archive from the paper dataset at revision `2d639566`, and uses the rolling Wales URL only when the dataset download fails.
+It fixes `SOURCE_DATE_EPOCH` and maps the source and build prefixes so two builds of the snapshot write the same binary.
+The build applies the evaluator cap and Lennard-Jones timer of `bench/lj104-lattice/v2/h2h-gmin.patch`, the Morse timer of `scripts/morse_h2h/morse-timer.patch` and the binary Gupta timer of
 `bench/metal-cluster-h2h/gmin-bgupta.patch`, without ALIGN, MPI or OpenMP,
 linked against the reference BLAS and LAPACK. Its inputs are
 `examples/h2h_gmin_lj.data` (from the Wales group LJ38 introduction),

@@ -58,6 +58,7 @@ See [[file:release.org][Release process]].
 * Style
 
 Rust code is formatted with =cargo fmt= and linted with =cargo clippy --all-features -- -D warnings=.
+Documentation builds deny missing docs, and CI runs ~RUSTDOCFLAGS=-D warnings cargo doc --no-deps --locked~.
 Python code follows =ruff=.
 
 * Tests

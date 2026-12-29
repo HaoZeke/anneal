@@ -444,7 +444,7 @@ rule covalent_h2h:
 # anneal's general arm against CREST 3.0.2, 1e5 calls, 3000 K electronic
 # temperature. Si20 runs once it has a reference. Needs xtb 6.7.1, CREST and rgpot's
 # libxtb_engine.so (paths in the script). Not part of `rule all`.
-# Rows and summaries are appended to bench/covalent-h2h/gfn2/rows.csv and
+# Rows and summaries are appended to bench/covalent-h2h/gfn2/rows-v2.csv and
 # summaries.csv; the output is a stamp under /work, because Snakemake
 # deletes declared outputs before a job and would take the rows with it.
 #   snakemake -s workflow/Snakefile covalent_gfn2_crest --cores 1 --force
@@ -623,18 +623,21 @@ rule growpal_h2h_v2:
         """
 
 
-# anneal (Config::recommended and Config::for_cluster) against ABCluster 3.4
-# on LJ38, LJ55, LJ75, LJ98, LJ104 and Gupta Au55, seeds 2000 to 2011, at the
-# paper call budgets. Rows are appended, never rewritten. Not part of
-# `rule all`:
+# anneal runs recommended and for_cluster against ABCluster 3.4.
+# Systems are LJ38, LJ55, LJ75, LJ98, LJ104 and Gupta Au55.
+# Seeds run from 2000 to 2011 at the paper call budgets.
+# Rows are appended, never rewritten.
+# Declared tables live under /work.
+# A rerun leaves the committed copies in bench/abcluster-h2h.
+# Not part of `rule all`:
 #   snakemake -s workflow/Snakefile abcluster_h2h
 rule abcluster_h2h:
     output:
-        "bench/abcluster-h2h/seeds.csv",
-        "bench/abcluster-h2h/parity.csv",
-        "bench/abcluster-h2h/counter.csv",
-        "bench/abcluster-h2h/pilot.csv",
-        "bench/abcluster-h2h/summary.csv",
+        "/work/abcluster-h2h/seeds.csv",
+        "/work/abcluster-h2h/parity.csv",
+        "/work/abcluster-h2h/counter.csv",
+        "/work/abcluster-h2h/pilot.csv",
+        "/work/abcluster-h2h/summary.csv",
     shell:
         """
         set -euo pipefail
@@ -1086,9 +1089,10 @@ rule ase_recommended:
 
 
 # Non-LJ ASE head-to-head on Cambridge Morse clusters: M38 and M55 at
-# rho = 6 and rho = 14, seeds 2000-2011, paper budgets, one core, host
-# bench. Both Config::for_cluster and Config::recommended run against ASE
-# basin hopping and minima hopping. Not part of `rule all`.
+# rho = 3, 6, 10 and 14, plus M75 and M80 at rho = 6 and 14, seeds
+# 2000-2011, paper budgets, one core, host bench. Both Config::for_cluster
+# and Config::recommended run against ASE basin hopping and minima hopping.
+# Not part of `rule all`.
 #   snakemake -s workflow/Snakefile ase_nonlj
 rule ase_nonlj:
     input:
@@ -1158,12 +1162,14 @@ rule gmin_panel:
         """
 
 # Sutton–Chen Au35, Au38 and Au55 against public PyPhysTree c-MCTS.
+# Declared tables live under /work.
+# The committed bench/cmcts-au copies stay the registry rows.
 # Not part of `rule all`.
 #   snakemake -s workflow/Snakefile cmcts_au
 rule cmcts_au:
     output:
-        "bench/cmcts-au/seeds.csv",
-        "bench/cmcts-au/summary.csv",
+        "/work/cmcts-au/seeds.csv",
+        "/work/cmcts-au/summary.csv",
     shell:
         """
         set -euo pipefail

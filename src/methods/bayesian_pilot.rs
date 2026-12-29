@@ -31,6 +31,9 @@ use rand::Rng;
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
+use crate::error::InputError;
+use crate::input;
+
 /// Roberts/Rosenthal 2001 doi:10.1214/ss/1015346320: the asymptotically
 /// optimal acceptance rate for random-walk Metropolis on a generic
 /// product target. SA at high T behaves random-walk-like, so this is
@@ -283,21 +286,21 @@ pub fn fit_laplace(obs: &[PilotObservation], prior: &PilotPrior) -> LaplacePoste
         .fold(f64::NEG_INFINITY, f64::max);
 
     // Grid search in log space, 3 sd around the prior mean.
-    let n = 11;
+    let grid = 11;
     let mut best = (prior.log_t_init_mean, prior.log_sigma_mean, prior.q_v_mean);
     let mut best_nll = neg_log_posterior(best.0, best.1, best.2, obs, prior, best_val_ref);
-    for i in 0..n {
-        for j in 0..n {
-            for k in 0..n {
+    for i in 0..grid {
+        for j in 0..grid {
+            for k in 0..grid {
                 let log_t = prior.log_t_init_mean - 3.0 * prior.log_t_init_sd
-                    + 6.0 * prior.log_t_init_sd * (i as f64) / (n as f64 - 1.0);
+                    + 6.0 * prior.log_t_init_sd * (i as f64) / (grid as f64 - 1.0);
                 let log_s = prior.log_sigma_mean - 3.0 * prior.log_sigma_sd
-                    + 6.0 * prior.log_sigma_sd * (j as f64) / (n as f64 - 1.0);
+                    + 6.0 * prior.log_sigma_sd * (j as f64) / (grid as f64 - 1.0);
                 let q_v = (prior.q_v_mean - 3.0 * prior.q_v_sd).max(Q_V_MIN + 0.01)
                     + ((prior.q_v_mean + 3.0 * prior.q_v_sd).min(Q_V_MAX - 0.01)
                         - (prior.q_v_mean - 3.0 * prior.q_v_sd).max(Q_V_MIN + 0.01))
                         * (k as f64)
-                        / (n as f64 - 1.0);
+                        / (grid as f64 - 1.0);
                 let nll = neg_log_posterior(log_t, log_s, q_v, obs, prior, best_val_ref);
                 if nll < best_nll {
                     best_nll = nll;
@@ -410,6 +413,20 @@ pub fn pilot_draws(prior: &PilotPrior, n_pilot: usize, seed: u64) -> Vec<(f64, f
     (0..n_pilot)
         .map(|_| sample_prior(prior, &mut rng))
         .collect()
+}
+
+/// Checked form of [`pilot_draws_qmc`].
+///
+/// # Errors
+///
+/// [`InputError::Memory`] for more draws than the allocator can hold.
+pub fn try_pilot_draws_qmc(
+    prior: &PilotPrior,
+    n_pilot: usize,
+    seed: u64,
+) -> Result<Vec<(f64, f64, f64)>, InputError> {
+    input::reserve(&format!("n = {n_pilot} draws"), n_pilot.checked_mul(3))?;
+    Ok(pilot_draws_qmc(prior, n_pilot, seed))
 }
 
 /// Low-discrepancy design over the bounded high-mass prior region.

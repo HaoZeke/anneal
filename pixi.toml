@@ -1,6 +1,6 @@
 [workspace]
 name      = "anneal"
-version   = "0.16.0"
+version   = "0.17.0"
 description = "Simulated annealing components on the eindir typed primitives."
 channels  = ["conda-forge"]
 platforms = ["linux-64", "osx-arm64", "osx-64"]
@@ -50,6 +50,7 @@ gpu-test = { cmd = "pytest pytest/test_device.py -q -m gpu", depends-on = ["pyth
 python   = ">=3.11"
 emacs    = ">=29"
 graphviz = "*"
+pandoc   = "*"
 
 [feature.docs.pypi-dependencies]
 meerkat-stats              = { git = "https://github.com/TurtleTech-ehf/meerkat.git", rev = "35ad3c2105af23c9180aa40904c38bb6c639c4ac", extras = ["site"] }

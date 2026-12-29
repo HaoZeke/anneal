@@ -181,10 +181,16 @@ def test_with_scales_defaults_match_rust_config_exactly():
     assert cfg.hold_stereocentres is False
     assert cfg.measured_energy_scale is False
     assert cfg.branch_on_stall is False
+    assert cfg.adaptive_search is False
+    assert cfg.stream_hold is False
 
 
 def test_config_constructors_and_digests_match_rust_presets():
     rec = anneal.Config.recommended(13)
+    adaptive = anneal.Config.recommended_adaptive(13)
+    assert adaptive.adaptive_search is True
+    assert adaptive.stream_hold is True
+    assert adaptive.replicas == 2
     rec_scaled = anneal.Config.recommended_with_scales(13, 1.0, 1.0)
     rec_lj = anneal.Config.recommended_for_pair(13, "lj")
     assert rec.resolved_sha256() == rec_scaled.resolved_sha256()

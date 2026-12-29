@@ -12,6 +12,7 @@ import csv, hashlib, os, struct, subprocess, sys, tempfile, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+from machine_provenance import require_lf  # noqa: E402
 from target_tol import energy_hits  # noqa: E402
 
 REFERENCES = {
@@ -55,7 +56,9 @@ def main():
     logs.mkdir(parents=True, exist_ok=True)
     done = set()
     if rows_path.exists():
-        done = {(r["cell"], r["arm"], r["seed"]) for r in csv.DictReader(rows_path.open())}
+        require_lf(rows_path)
+        with rows_path.open(newline="") as handle:
+            done = {(r["cell"], r["arm"], r["seed"]) for r in csv.DictReader(handle)}
     else:
         with rows_path.open("w", newline="") as f:
             csv.writer(f, lineterminator="\n").writerow(FIELDS)

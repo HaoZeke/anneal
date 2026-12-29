@@ -20,12 +20,14 @@
 //! only up to noise -- exactly the regime of the finite-precision audit, where
 //! the rounding error on the energy difference is a bounded noise channel.
 //!
-//! Unlike [`AcceptRule`], whose `(delta_e, T) -> p`
+//! Unlike [`crate::accept::AcceptRule`], whose `(delta_e, T) -> p`
 //! shape assumes an exact `delta_e`, OSA consumes a *sampler* of noisy energy
 //! differences plus a known noise scale, so it is its own component rather
 //! than an `AcceptRule` impl. This Rust component is the typed counterpart of
 //! the reference `experiments/osa.py`.
 
+use crate::error::InputError;
+use crate::input;
 use rand::Rng;
 use rand_distr::{Distribution, Normal as NormalDist};
 
@@ -152,5 +154,37 @@ impl OsaAccept {
             accepts as f64 / trials as f64,
             total_samples as f64 / trials as f64,
         )
+    }
+
+    /// Checked form of [`Self::acceptance_rate`]. An infinite `temp` is
+    /// allowed: it accepts every move that the noise law can weigh.
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for no `trials` or [`Self::max_samples`], a
+    /// `delta` that is not finite, a `sigma` that is not finite and positive,
+    /// or a `temp` or [`Self::c_star`] that is not a number, or a `temp` that
+    /// is not positive.
+    pub fn try_acceptance_rate<R: Rng>(
+        &self,
+        delta: f64,
+        temp: f64,
+        sigma: f64,
+        trials: usize,
+        rng: &mut R,
+    ) -> Result<(f64, f64), InputError> {
+        input::at_least("trials", trials, 1)?;
+        input::at_least("max_samples", self.max_samples, 1)?;
+        input::finite("delta", delta)?;
+        input::positive("sigma", sigma)?;
+        if temp.is_nan() || temp <= 0.0 {
+            return Err(input::argument(format!(
+                "temp must be positive (got {temp})"
+            )));
+        }
+        if self.c_star.is_nan() {
+            return Err(input::argument("c_star must be a number (got NaN)"));
+        }
+        Ok(self.acceptance_rate(delta, temp, sigma, trials, rng))
     }
 }

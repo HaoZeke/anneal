@@ -54,6 +54,10 @@ WRAPPED = (
 TUNED_REASON = "frozen: the committed tuned rows are verified against this file's exact blob"
 EXEMPT = {
     (
+        "scripts/gmin_panel/build_gmin.sh",
+        "export HOSTNAME=reproducible",
+    ): "sets a fixed build name and does not read the machine's hostname",
+    (
         "scripts/gmin_panel/tuned.py",
         'if socket.gethostname() != "bench":',
     ): TUNED_REASON + ", and the name only decides whether the run starts",

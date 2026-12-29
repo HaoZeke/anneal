@@ -1008,7 +1008,7 @@ fn run_arm(engine: &str, arm_name: &str, smoke: bool) -> String {
             }
         };
         let per_second = if wall_s > 0.0 {
-            ledger.spent() as f64 / wall_s
+            ledger.charged() as f64 / wall_s
         } else {
             0.0
         };
@@ -1034,7 +1034,7 @@ fn run_arm(engine: &str, arm_name: &str, smoke: bool) -> String {
             .unwrap_or_else(|| "none".to_owned());
         text.push_str(&format!(
             "seed: {seed}\nstart_monomers_intact: {start_intact}\nstart_spread_steps: {spread_steps}\nstart_oh_min_A: {start_oh_min:.6}\nstart_oh_max_A: {start_oh_max:.6}\nbest_energy: {best}\nbest_monomers_intact: {intact}\nbest_oh_min_A: {best_oh_min:.6}\nbest_oh_max_A: {best_oh_max:.6}\nisomer: {isomer_name}\nisomer_rmsd_A: {isomer_rmsd}\nisomer_gate_A: {gate_text}\nisomer_reason: {isomer_reason}\nfirst_hit_calls: {first_hit_calls_text}\nfirst_hit_wall_seconds: {first_hit_wall_text}\nfirst_hit_isomer: {first_hit_isomer_text}\nfirst_prism_calls: {first_prism_calls_text}\nfirst_prism_wall_seconds: {first_prism_wall_text}\nforce_calls: {}\nwall_seconds: {wall_s:.6}\nforce_calls_per_second: {per_second:.6}\nhops: {}\nhop_stop: {}\nbasins: {}\nconverged: {}\nquenches: {}\nhit: {hit}\n",
-            ledger.spent(),
+            ledger.charged(),
             outcome.hops,
             outcome.stop.as_ref().map_or("none", |stop| stop.code()),
             outcome.basins,
@@ -1078,7 +1078,7 @@ fn run_arm(engine: &str, arm_name: &str, smoke: bool) -> String {
         ));
         eprintln!(
             "seed_done: {seed} force_calls={} wall_seconds={wall_s:.6} best_energy={best}",
-            ledger.spent()
+            ledger.charged()
         );
     }
     text
@@ -1224,7 +1224,7 @@ fn load_gfn2(atomic_numbers: &[i32], n_atoms: usize) -> Result<ForceObjective, S
 fn load_pbe(_atomic_numbers: Vec<i32>, _n_atoms: usize) -> Result<ForceObjective, String> {
     let library = engine_file("POTENTIAL_LIBRARY", "libnwchemc.so")
         .or_else(|| engine_file("RGPOT_NWCHEMC_ENGINE", "libnwchemc.so"));
-    let config = env_file("POTENTIAL_CONFIG").or_else(|| env_file("NWCHEMC_CONFIG"));
+    let config = env_file("NWCHEMC_CONFIG").or_else(|| env_file("POTENTIAL_CONFIG"));
     let library_state = match &library {
         Some(path) => format!("library present at {}", path.display()),
         None => "libnwchemc.so not found".to_owned(),
@@ -1239,6 +1239,23 @@ fn load_pbe(_atomic_numbers: Vec<i32>, _n_atoms: usize) -> Result<ForceObjective
 }
 
 fn load_petmad(atomic_numbers: Vec<i32>, n_atoms: usize) -> Result<ForceObjective, String> {
+    // The hexamer manifest records the potlib file name. A different
+    // checkpoint is reported and still loaded.
+    load_petmad_file(atomic_numbers, n_atoms, PETMAD_MODEL_NAME, false)
+}
+
+/// Checkpoint file the finite-difference check loads.
+///
+/// pet-mad 1.4.4 publishes this file. [`PETMAD_MODEL_NAME`] is the
+/// different file named by the potlib dlopen test.
+pub(crate) const PETMAD_CHECKPOINT: &str = "pet-mad-1.0.2.pt";
+
+fn load_petmad_file(
+    atomic_numbers: Vec<i32>,
+    n_atoms: usize,
+    cited: &str,
+    require_cited_name: bool,
+) -> Result<ForceObjective, String> {
     let Some(library) = engine_file("RGPOT_METATOMIC_ENGINE", "libmetatomic_engine.so") else {
         return Err(
             "libmetatomic_engine.so not found (RGPOT_METATOMIC_ENGINE or ./libmetatomic_engine.so)"
@@ -1247,15 +1264,20 @@ fn load_petmad(atomic_numbers: Vec<i32>, n_atoms: usize) -> Result<ForceObjectiv
     };
     let Some(model) = env_file("RGPOT_METATOMIC_MODEL") else {
         return Err(format!(
-            "PET-MAD model not found (RGPOT_METATOMIC_MODEL). Cited file name is {PETMAD_MODEL_NAME}."
+            "PET-MAD model not found (RGPOT_METATOMIC_MODEL). Cited file name is {cited}."
         ));
     };
     let model_name = model
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("unnamed");
-    if model_name != PETMAD_MODEL_NAME {
-        eprintln!("petmad model file is {model_name}; the cited name is {PETMAD_MODEL_NAME}");
+    if model_name != cited {
+        if require_cited_name {
+            return Err(format!(
+                "pet-mad model file is {model_name}; the cited name is {cited}"
+            ));
+        }
+        eprintln!("petmad model file is {model_name}; the cited name is {cited}");
     }
     let lib = unsafe { Library::new(&library) }.map_err(|error| error.to_string())?;
     let create: Symbol<MtaCreate> =
@@ -1330,6 +1352,24 @@ fn load_petmad(atomic_numbers: Vec<i32>, n_atoms: usize) -> Result<ForceObjectiv
         let _ = variance;
         (energy, gradient)
     }))
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn petmad_published(
+    atomic_numbers: &[i32],
+    coordinates: &[f64],
+) -> Result<(f64, Vec<f64>), String> {
+    let objective = load_petmad_file(
+        atomic_numbers.to_vec(),
+        coordinates.len() / 3,
+        PETMAD_CHECKPOINT,
+        true,
+    )?;
+    let (energy, gradient) = objective.value_and_gradient(ArrayView1::from(coordinates));
+    if !energy.is_finite() || gradient.iter().any(|component| !component.is_finite()) {
+        return Err("pet-mad returned a non-finite energy or gradient".into());
+    }
+    Ok((energy, gradient.to_vec()))
 }
 
 fn vacuum_box() -> [f64; 9] {

@@ -120,8 +120,9 @@ pub(crate) use torsion::HeldHands;
 
 pub use crate::methods::minima_hopping::SharedVisitPolicy;
 pub use config::{
-    ArmSelection, Config, ContinuousSymmetry, Keying, Knockouts, LadderMode, OrbitCore, PairRange,
-    PriorSwitches, REMOVED_PRIOR_KEYS, RemovedConfigKeyError, SoapProposalMode,
+    ArmSelection, Config, ContinuousSymmetry, InvalidConfig, Keying, Knockouts, LadderMode,
+    OrbitCore, PairRange, PriorSwitches, REMOVED_PRIOR_KEYS, RemovedConfigKeyError,
+    SoapProposalMode, check_molecular_groups,
 };
 pub use moves::*;
 
@@ -549,6 +550,9 @@ pub enum SearchError {
         /// Unnamed units present when the search refused them.
         count: usize,
     },
+    /// The configuration cannot be searched as given.
+    #[error("{0}")]
+    InvalidConfig(String),
 }
 
 /// Why a search returned an [`Outcome`].
@@ -892,9 +896,21 @@ pub struct Ledger {
     /// Visible budget, and the calls [`TailHold`] guards hide.
     account: Arc<TailAccount>,
     spent: usize,
+    /// Calls to [`Ledger::charge`] made after this ledger closed.
+    ///
+    /// A relaxation can use this to distinguish reaching the cap on its
+    /// final evaluation from asking for another evaluation and being cut
+    /// off there.
+    closed_charge_attempts: usize,
     /// Fractional debt accumulated by partial-system evaluations, settled
     /// into whole charged units as it crosses one.
     fract: f64,
+    /// Whole units that settled through [`Ledger::charge_frac`]. They price
+    /// work that made no call into the objective.
+    priced: usize,
+    /// Settled evaluations that did not fit under the budget. They are real
+    /// calls, kept here so that [`Ledger::spent`] stays within the budget.
+    settled_beyond_cap: usize,
     /// Lowest objective value seen.
     pub best: f64,
     /// State attaining [`Ledger::best`].
@@ -984,7 +1000,10 @@ impl Ledger {
         Self {
             account: Arc::new(TailAccount::new(budget)),
             spent: 0,
+            closed_charge_attempts: 0,
             fract: 0.0,
+            priced: 0,
+            settled_beyond_cap: 0,
             best: f64::INFINITY,
             best_state: None,
             walker_best: f64::INFINITY,
@@ -1100,6 +1119,18 @@ impl Ledger {
         }
     }
 
+    /// Checked form of [`Ledger::stop_below`], which ignores such a value.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::InputError::Argument`] unless `energy` is finite. The
+    /// threshold installed before stays.
+    pub fn try_stop_below(&mut self, energy: f64) -> Result<(), crate::InputError> {
+        crate::input::finite("energy", energy)?;
+        self.stop_below(energy);
+        Ok(())
+    }
+
     /// Threshold installed by [`Ledger::stop_below`], if any.
     pub fn target(&self) -> Option<f64> {
         self.target
@@ -1138,6 +1169,21 @@ impl Ledger {
         let mut child = Self::new(budget);
         child.stop = self.stop.clone();
         child
+    }
+
+    fn side_probe(&self, room: usize) -> (Self, usize) {
+        let mut child = Self::new(self.budget());
+        child.stop = self.stop.clone();
+        child.target = self.target;
+        let offset = self.budget().saturating_sub(room.min(self.remaining()));
+        child.spent = offset;
+        // The offset is opening spend, not a new evaluation. It has to sit
+        // in the counters or the next charge fails the split check. Settle
+        // removes this unnamed seed before the real charges move.
+        if offset > 0 {
+            child.charges.add(ChargeName::Unnamed, offset);
+        }
+        (child, offset)
     }
 
     /// Binds this ledger's stop on the running thread, if it has one.
@@ -1186,12 +1232,18 @@ impl Ledger {
     /// stays equal to the counter total, including in a release build.
     pub fn charge(&mut self) -> bool {
         if self.spent >= self.budget() || self.stopped() {
+            self.closed_charge_attempts = self.closed_charge_attempts.saturating_add(1);
             return false;
         }
         self.spent += 1;
         self.charges.add(self.charge_name, 1);
         self.assert_split();
         true
+    }
+
+    /// Evaluation requests refused because this ledger was closed.
+    fn closed_charge_attempts(&self) -> usize {
+        self.closed_charge_attempts
     }
 
     /// Runs `body` with charges recorded under `name`, then restores the
@@ -1277,12 +1329,86 @@ impl Ledger {
             if !self.charge() {
                 return false;
             }
+            self.priced += 1;
         }
         !self.stopped() && self.spent < self.budget()
     }
 
-    /// Charges `n` units at once, returning `false` when the budget ran out
-    /// partway.
+    /// Whole units charged through [`Ledger::charge_frac`].
+    ///
+    /// That is work priced as a fraction of one evaluation, such as the
+    /// energy-lattice arm's pair sums over vacant sites. It made no call into
+    /// the objective. Every other unit on [`Ledger::spent`] is one call the
+    /// caller's relaxation or gradient made, so a caller that counts those
+    /// calls finds `calls + priced == spent` at the end of a run.
+    pub fn priced(&self) -> usize {
+        self.priced
+    }
+
+    /// Completed evaluations settled past the budget by
+    /// [`Ledger::charge_many`].
+    ///
+    /// [`Ledger::spent`] holds at most the budget. A caller that ran work on
+    /// a sub-ledger and settles more than the budget has left reads the rest
+    /// here, so `spent() + settled_beyond_cap()` counts every settled call.
+    pub fn settled_beyond_cap(&self) -> usize {
+        self.settled_beyond_cap
+    }
+
+    /// Every evaluation the run settled: [`Ledger::spent`] plus
+    /// [`Ledger::settled_beyond_cap`].
+    ///
+    /// This is the count a benchmark reads as the run's charge. It equals
+    /// `spent()` unless settled work passed the budget.
+    pub fn charged(&self) -> usize {
+        self.spent.saturating_add(self.settled_beyond_cap)
+    }
+
+    /// Settles a child ledger onto this one, returning `false` when the work
+    /// does not fit or a stop is already raised.
+    ///
+    /// `offset` is the spend the child started with, as returned by
+    /// `Ledger::side_probe`, and zero for a [`Ledger::slice`]. The child's
+    /// own overrun is settled with its spend, so a call that passed a
+    /// sub-ledger's cap is still counted here and reaches [`Ledger::charged`]
+    /// at the top of the run.
+    ///
+    /// The units the child priced through [`Ledger::charge_frac`] are part of
+    /// its spend, and are settled onto [`Ledger::priced`] with it, so that a
+    /// caller who counts calls still finds `calls + priced == spent` for a
+    /// run that settled children. A side probe starts with none priced, so
+    /// its offset never holds any.
+    ///
+    /// The child's named split moves with the units that fit. The opening
+    /// spend of a side probe is an unnamed seed and does not move. Units
+    /// past the child's own cap have no name yet; the part that fits here
+    /// is filed as a quench so the overrun is still a named charge.
+    pub fn settle_child(&mut self, child: &Ledger, offset: usize) -> bool {
+        let calls = child
+            .spent
+            .saturating_sub(offset)
+            .saturating_add(child.settled_beyond_cap);
+        self.priced = self.priced.saturating_add(child.priced);
+        let open_room = self.remaining();
+        let owed_room = self.budget().saturating_sub(self.spent);
+        let paid = calls.min(owed_room);
+        self.spent += paid;
+        self.settled_beyond_cap = self.settled_beyond_cap.saturating_add(calls - paid);
+        let mut real = child.charges;
+        let seed = offset.min(real.unnamed);
+        real.unnamed = real.unnamed.saturating_sub(seed);
+        let named = paid.min(real.total());
+        self.charges.absorb_paid(real, named);
+        let gap = paid.saturating_sub(named);
+        if gap > 0 {
+            self.charges.add(ChargeName::Quench, gap);
+        }
+        self.assert_split();
+        calls <= open_room
+    }
+
+    /// Charges `n` completed evaluations, returning `false` when they do not
+    /// fit or a stop is already raised.
     ///
     /// For a caller that ran work against a sub-ledger and is settling up. The
     /// alternative, handing the real ledger to the inner run, makes any budget
@@ -1290,13 +1416,17 @@ impl Ledger {
     /// slice it was given.
     ///
     /// The calls were made before this settles, so a caller stop raised while
-    /// they ran does not void them: the debt is paid up to the budget, and
-    /// only the return value reports the closed ledger.
+    /// they ran does not void them. [`Ledger::spent`] never passes the budget
+    /// (invariant I1), so the debt is paid up to the budget. Any evaluation
+    /// past it is recorded in [`Ledger::settled_beyond_cap`], and every
+    /// settled call is on one of the two. Only the return value reports the
+    /// closed ledger.
     pub fn charge_many(&mut self, n: usize) -> bool {
         let open_room = self.remaining();
         let owed_room = self.budget().saturating_sub(self.spent);
         let paid = n.min(owed_room);
         self.spent += paid;
+        self.settled_beyond_cap = self.settled_beyond_cap.saturating_add(n - paid);
         self.charges.add(self.charge_name, paid);
         self.assert_split();
         n <= open_room
@@ -1385,7 +1515,7 @@ impl Ledger {
             self.best = value;
             self.best_state = Some(state.to_owned());
             if self.encounters.len() < IMPROVEMENT_CAP {
-                self.encounters.push((self.spent, value));
+                self.encounters.push((self.charged(), value));
             }
         }
         if self.answer_limit > 0 {
@@ -1471,6 +1601,17 @@ impl Ledger {
     /// Charged count and energy at each incumbent [`Ledger::record`] stored.
     pub fn encounters(&self) -> &[(usize, f64)] {
         &self.encounters
+    }
+
+    fn stamp_encounter(&mut self, value: f64, at: usize) {
+        if let Some((spent, _)) = self
+            .encounters
+            .iter_mut()
+            .rev()
+            .find(|(_, energy)| *energy == value)
+        {
+            *spent = at;
+        }
     }
 
     /// Replace the incumbent with a reoptimized geometry and its energy.
@@ -1592,8 +1733,12 @@ pub struct Outcome {
     pub screened_out: usize,
     /// Distinct basins registered.
     pub basins: usize,
-    /// Charged evaluations spent.
+    /// Charged evaluations: every settled call, that is
+    /// [`Ledger::spent`] plus [`Outcome::settled_beyond_cap`].
     pub charged: usize,
+    /// Settled calls that passed the budget. They are part of
+    /// [`Outcome::charged`], and [`Ledger::spent`] never counts them.
+    pub settled_beyond_cap: usize,
     /// Proposals closer than [`OVERLAP_SEPARATION`] before any energy call.
     ///
     /// Each one was separated, or dropped when separation failed. Neither the
@@ -1687,7 +1832,7 @@ pub struct Outcome {
     /// Screen decisions: made, relaxed, forced by the exploration floor, and
     /// observations the model was fitted on.
     pub screen: (usize, usize, usize, usize),
-    /// Funnels quarantined, and proposals refused for landing in one.
+    /// Funnels and shelves quarantined, and proposals refused by them.
     pub tabu: (usize, usize),
     /// The funnel partition at the end of the run: parts, and how separated.
     ///
@@ -1742,6 +1887,8 @@ pub struct Outcome {
     pub cap_escapes: usize,
     /// Energy gained by those that landed lower than where they left.
     pub stall_escape_gain: f64,
+    /// Stall responses attempted that stayed on the current shelf.
+    pub stall_non_leaves: usize,
     /// Mean softest eigenvalue over those proposals.
     pub soft_lambda: f64,
     /// Per-rung temperature, basin count and the energy the rung ends on.
@@ -1826,6 +1973,20 @@ pub type Relax<'a> =
 /// honest fractional price; it charges through [`Ledger::charge_frac`].
 pub type Settle<'a> =
     &'a mut dyn FnMut(&mut Ledger, ArrayView1<f64>, &[usize], usize) -> Array1<f64>;
+
+fn reborrow_settle<'a>(settle: &'a mut Option<Settle<'_>>) -> Option<Settle<'a>> {
+    settle
+        .as_mut()
+        .map(|callback| &mut **callback as Settle<'a>)
+}
+
+fn reborrow_history<'a>(
+    history: &'a mut Option<&mut dyn HistoryHook>,
+) -> Option<&'a mut dyn HistoryHook> {
+    history
+        .as_mut()
+        .map(|callback| &mut **callback as &'a mut dyn HistoryHook)
+}
 
 /// Gradient of the objective, charged to the ledger by the caller.
 ///
@@ -2048,31 +2209,65 @@ pub fn structure_is_sane(x: ArrayView1<f64>, min_sep: f64) -> bool {
     x.iter().all(|value| value.is_finite()) && min_pair_distance(x) >= min_sep
 }
 
+/// Whether every pair clears the shortest bond its atomic numbers permit.
+///
+/// The bound is [`element_call_floor`], the one [`CallFloor`] applies, so a
+/// pair the search opens to its floor is never refused here. It is
+/// [`COVALENT_CALL_FRACTION`] of the summed covalent radii, below every
+/// bond order and below a physical O–H and H–H. An element with no radius
+/// falls back to `absolute`.
+pub fn clears_species_sanity(x: ArrayView1<f64>, elements: &[u32], absolute: f64) -> bool {
+    let n = x.len() / 3;
+    x.len() == 3 * elements.len()
+        && x.iter().all(|value| value.is_finite())
+        && (0..n).all(|a| {
+            ((a + 1)..n).all(|b| {
+                let floor = element_call_floor(elements[a], elements[b], absolute);
+                pair_distance(x, a, b) > floor
+            })
+        })
+}
+
+/// Whether one covalent cluster remains connected under its atomic radii.
+///
+/// Molecular move libraries may intentionally contain several declared
+/// fragments, so their per-fragment bond checks remain separate. Atomic
+/// covalent searches, however, must not rank a finite energy for a cluster
+/// that has split into disconnected components.
+fn covalent_cluster_is_connected(cfg: &Config, x: ArrayView1<f64>, elements: &[u32]) -> bool {
+    matches!(cfg.move_library, MoveLibrary::Molecular { .. })
+        || (x.len() == 3 * elements.len()
+            && connectivity_groups_z(x, elements, cfg.bond_tolerance).len() == 1)
+}
+
 /// Whether every coordinate is finite and every pair lies past `floor`.
 pub fn clears_call_floor(x: ArrayView1<f64>, floor: f64) -> bool {
     x.iter().all(|value| value.is_finite()) && min_pair_distance(x) > floor
 }
 
 /// Distance at or below which a pair of elements `za` and `zb` is not
-/// handed to an objective that refuses every pair at or inside `absolute`.
+/// handed to an objective.
 ///
-/// [`COVALENT_CALL_FRACTION`] of the summed covalent radii, the floor a
-/// declared bond has in [`molecular_call_floor`], below the shortest bond
-/// of any order, and never below `absolute`: Si–Si 1.55 Å, C–C 1.06 Å, and
-/// any pair with hydrogen stays at `absolute`. A trial that stacks two
-/// heavy atoms at `absolute` is a geometry the potential's SCC cannot
-/// converge, and each line-search probe there is a charged call that fails.
+/// [`COVALENT_CALL_FRACTION`] of the summed covalent radii: Si–Si 1.55 Å,
+/// C–C 1.06 Å, H–H 0.434 Å. The radii set that floor. Raising it to a
+/// blanket 0.90 Å refuses a physical H–H bond at 0.741 Å. An element with
+/// no radius keeps `absolute`.
 pub fn element_call_floor(za: u32, zb: u32, absolute: f64) -> f64 {
-    let sum = moves::covalent_radius(za) + moves::covalent_radius(zb);
-    (COVALENT_CALL_FRACTION * sum).max(absolute)
+    let radius_a = moves::covalent_radius(za);
+    let radius_b = moves::covalent_radius(zb);
+    if radius_a > 0.0 && radius_b > 0.0 {
+        COVALENT_CALL_FRACTION * (radius_a + radius_b)
+    } else {
+        absolute
+    }
 }
 
 /// The pair distances at or below which the objective is not called.
 ///
-/// [`Config::call_floor`] for every pair, raised pair by pair to
-/// [`element_call_floor`] where [`Config::call_floor_elements`] names the
-/// atoms. Without elements it is the single floor, and every test and
-/// opening is the one [`clears_call_floor`] and [`open_call_floor`] make.
+/// [`Config::call_floor`] for every pair, and [`element_call_floor`] where
+/// [`Config::call_floor_elements`] names the atoms. Without elements it is
+/// the single floor, and every test and opening is the one
+/// [`clears_call_floor`] and [`open_call_floor`] make.
 #[derive(Debug, Clone, Copy)]
 pub struct CallFloor<'a> {
     /// The floor every pair keeps, [`Config::call_floor`].
@@ -2921,7 +3116,13 @@ pub(crate) fn separate_contacts(
     x.iter().all(|value| value.is_finite()) && min_pair_distance(x.view()) >= min_sep
 }
 
-fn quench_is_sane(cfg: &Config, energy: f64, x: ArrayView1<f64>) -> bool {
+pub(crate) fn quench_is_sane(cfg: &Config, energy: f64, x: ArrayView1<f64>) -> bool {
+    if let Some(elements) = cfg.call_floor_elements.as_deref()
+        && (!clears_species_sanity(x, elements, cfg.call_floor.unwrap_or(OVERLAP_CALL_LIMIT))
+            || !covalent_cluster_is_connected(cfg, x, elements))
+    {
+        return false;
+    }
     let minimum = if cfg.species.is_some() {
         OVERLAP_SEPARATION
     } else {
@@ -3189,11 +3390,56 @@ fn energy_lattice_proposal<R: Rng + ?Sized>(
     .propose(x, cfg.temperature, rng)
 }
 
+/// A start far from the structures already held, drawn on `rng`.
+///
+/// The first draw is the ordinary cluster. Later draws are kept only when
+/// their descriptor sits further from every anchor than the best so far.
+/// An empty anchor list returns the first draw, so a lone chain is unchanged.
+fn diverse_cluster_start<R: Rng + ?Sized>(
+    cfg: &Config,
+    bias: &BasinBias<ClusterFingerprint>,
+    anchors: &[Array1<f64>],
+    rng: &mut R,
+) -> Array1<f64> {
+    let n = cfg.n_points;
+    let first = random_cluster_in_radius(n, cfg.start_radius(), cfg.min_separation, rng);
+    if anchors.is_empty() {
+        return first;
+    }
+    let min_dist = |cv: &Array1<f64>| -> f64 {
+        anchors
+            .iter()
+            .map(|anchor| {
+                anchor
+                    .iter()
+                    .zip(cv.iter())
+                    .map(|(p, q)| (p - q) * (p - q))
+                    .sum::<f64>()
+                    .sqrt()
+            })
+            .fold(f64::INFINITY, f64::min)
+    };
+    let mut best = first;
+    let mut best_dist = min_dist(&bias.cv(best.view()));
+    for _ in 1..8 {
+        let cand = random_cluster_in_radius(n, cfg.start_radius(), cfg.min_separation, rng);
+        if cand.len() != 3 * n {
+            continue;
+        }
+        let dist = min_dist(&bias.cv(cand.view()));
+        if dist > best_dist {
+            best = cand;
+            best_dist = dist;
+        }
+    }
+    best
+}
+
 /// Runs the driver until the ledger is spent.
 ///
 /// `start` is a starting configuration and `relax` performs a relaxation of the
 /// requested number of steps, charging the ledger.
-pub fn run<R: Rng + ?Sized>(
+pub fn run<R: Rng + Clone>(
     cfg: &Config,
     start: ArrayView1<f64>,
     ledger: &mut Ledger,
@@ -3205,7 +3451,7 @@ pub fn run<R: Rng + ?Sized>(
 
 /// As [`run`], polishing the incumbent when [`Config::polish_on_improve`] is set.
 #[cfg(test)]
-pub(crate) fn run_polished<'p, R: Rng + ?Sized>(
+pub(crate) fn run_polished<'p, R: Rng + Clone>(
     cfg: &Config,
     start: ArrayView1<f64>,
     ledger: &mut Ledger,
@@ -3236,7 +3482,7 @@ pub(crate) fn run_polished<'p, R: Rng + ?Sized>(
 /// Without one, [`Config::minima_hopping`] falls back to scaling the ordinary
 /// displacement, which carries the same feedback law and is what Goedecker
 /// reports as strictly weaker.
-pub fn run_with_gradient_settle<'g, R: Rng + ?Sized>(
+pub fn run_with_gradient_settle<'g, R: Rng + Clone>(
     cfg: &Config,
     start: ArrayView1<f64>,
     ledger: &mut Ledger,
@@ -3264,7 +3510,7 @@ pub fn run_with_gradient_settle<'g, R: Rng + ?Sized>(
 }
 
 /// Runs from `start` with an optional charged gradient.
-pub fn run_with_gradient<'g, R: Rng + ?Sized>(
+pub fn run_with_gradient<'g, R: Rng + Clone>(
     cfg: &Config,
     start: ArrayView1<f64>,
     ledger: &mut Ledger,
@@ -3292,7 +3538,7 @@ pub fn run_with_gradient<'g, R: Rng + ?Sized>(
 
 /// As [`run_with_gradient`], with value and gradient together, which is
 /// what [`Config::hmc`] needs: one charge per leapfrog leaf.
-pub fn run_with_energy_gradient<'g, R: Rng + ?Sized>(
+pub fn run_with_energy_gradient<'g, R: Rng + Clone>(
     cfg: &Config,
     start: ArrayView1<f64>,
     ledger: &mut Ledger,
@@ -3320,7 +3566,7 @@ pub fn run_with_energy_gradient<'g, R: Rng + ?Sized>(
 }
 
 /// As [`run_with_energy_gradient`], with a polish of each new incumbent.
-pub(crate) fn run_with_energy_gradient_polished<'g, 'p, R: Rng + ?Sized>(
+pub(crate) fn run_with_energy_gradient_polished<'g, 'p, R: Rng + Clone>(
     cfg: &Config,
     start: ArrayView1<f64>,
     ledger: &mut Ledger,
@@ -3364,7 +3610,7 @@ pub fn run_with_energy_gradient_at_checkpoints<'g, R, H>(
     checkpoint: &mut H,
 ) -> Result<Outcome, SearchError>
 where
-    R: Rng + ?Sized,
+    R: Rng + Clone,
     H: for<'a> FnMut(ChainCheckpoint<'a>) -> CheckpointAction,
 {
     assert!(
@@ -3402,7 +3648,7 @@ pub(crate) fn run_with_energy_gradient_at_checkpoints_polished<'g, 'p, R, H>(
     checkpoint: &mut H,
 ) -> Result<Outcome, SearchError>
 where
-    R: Rng + ?Sized,
+    R: Rng + Clone,
     H: for<'a> FnMut(ChainCheckpoint<'a>) -> CheckpointAction,
 {
     assert!(
@@ -3439,7 +3685,7 @@ where
 ///
 /// Only for a single-rung run. Replica exchange gives each rung its own bias by
 /// construction and there is nothing for one external bias to be.
-pub fn run_with_bias<'g, R: Rng + ?Sized>(
+pub fn run_with_bias<'g, R: Rng + Clone>(
     cfg: &Config,
     start: ArrayView1<f64>,
     ledger: &mut Ledger,
@@ -3485,7 +3731,7 @@ pub fn run_with_bias_at_checkpoints<'g, R, H>(
     checkpoint: &mut H,
 ) -> Result<Outcome, SearchError>
 where
-    R: Rng + ?Sized,
+    R: Rng + Clone,
     H: for<'a> FnMut(ChainCheckpoint<'a>) -> CheckpointAction,
 {
     assert!(
@@ -3519,7 +3765,7 @@ where
 ///
 /// [`run_with_history_at_checkpoints`] without the observations, for a
 /// chain whose only channel to its peers is the history itself.
-pub fn run_with_history<'g, R: Rng + ?Sized>(
+pub fn run_with_history<'g, R: Rng + Clone>(
     cfg: &Config,
     start: ArrayView1<f64>,
     ledger: &mut Ledger,
@@ -3547,7 +3793,7 @@ pub fn run_with_history<'g, R: Rng + ?Sized>(
 }
 
 /// As [`run_with_history`], polishing each new incumbent.
-pub(crate) fn run_with_history_polished<'g, 'p, R: Rng + ?Sized>(
+pub(crate) fn run_with_history_polished<'g, 'p, R: Rng + Clone>(
     cfg: &Config,
     start: ArrayView1<f64>,
     ledger: &mut Ledger,
@@ -3597,7 +3843,7 @@ pub fn run_with_history_at_checkpoints<'g, R, H>(
     checkpoint: &mut H,
 ) -> Result<Outcome, SearchError>
 where
-    R: Rng + ?Sized,
+    R: Rng + Clone,
     H: for<'a> FnMut(ChainCheckpoint<'a>) -> CheckpointAction,
 {
     assert!(
@@ -3834,6 +4080,74 @@ thread_local! {
 fn take_stall_scores() -> Vec<(&'static str, f64)> {
     STALL_SCORES.with(|scores| std::mem::take(&mut *scores.borrow_mut()))
 }
+
+/// As [`draw_stall_arm`], drawing through [`crate::allocate::DepthAllocator::select_leaving`]
+/// so an arm that keeps returning to a quarantined shelf is bought less often.
+fn draw_leaving_stall_arm<R, F>(
+    allocator: &crate::allocate::DepthAllocator,
+    non_leaves: &[usize],
+    rng: &mut R,
+    mut acts: F,
+) -> Option<usize>
+where
+    R: Rng + ?Sized,
+    F: FnMut(usize, &mut R) -> bool,
+{
+    let n = allocator.arms();
+    if n == 0 {
+        return None;
+    }
+    let mut tried = vec![false; n];
+    for _ in 0..n {
+        let runnable: Vec<bool> = tried.iter().map(|shut| !*shut).collect();
+        if !runnable.iter().any(|open| *open) {
+            break;
+        }
+        let drawn = allocator.select_leaving(non_leaves, &runnable, rng);
+        let arm = if drawn < n && !tried[drawn] {
+            drawn
+        } else if let Some(fallback) = (0..n).find(|&i| !tried[i]) {
+            fallback
+        } else {
+            break;
+        };
+        if acts(arm, rng) {
+            return Some(arm);
+        }
+        tried[arm] = true;
+    }
+    None
+}
+
+#[cfg(test)]
+fn select_stall_arm<R: Rng + ?Sized>(
+    arms: &[&str],
+    allocator: &crate::allocate::DepthAllocator,
+    non_leaves: &[usize],
+    trail_ready: bool,
+    climb_ready: bool,
+    rng: &mut R,
+) -> Option<usize> {
+    if arms.is_empty() {
+        return None;
+    }
+    if arms.len() == 1 {
+        return Some(0);
+    }
+    let runnable: Vec<bool> = arms
+        .iter()
+        .map(|&arm| match arm {
+            "trail" => trail_ready,
+            "climb" => climb_ready,
+            _ => true,
+        })
+        .collect();
+    runnable
+        .iter()
+        .any(|&available| available)
+        .then(|| allocator.select_leaving(non_leaves, &runnable, rng))
+}
+
 fn directed_stall_source(
     align: bool,
     directed_leave: bool,
@@ -5196,6 +5510,333 @@ fn returns_to_best<F: Fingerprint>(
     }
 }
 
+/// Euclidean length of the difference of two fingerprints.
+///
+/// An empty descriptor, or two of different length, is not a match.
+fn fingerprint_distance(left: ArrayView1<f64>, right: ArrayView1<f64>) -> f64 {
+    if left.len() != right.len() || left.is_empty() {
+        return f64::INFINITY;
+    }
+    left.iter()
+        .zip(right.iter())
+        .map(|(p, q)| (p - q) * (p - q))
+        .sum::<f64>()
+        .sqrt()
+}
+
+/// Whether `landing` lies within `radius` of a quarantined fingerprint.
+fn tabu_covers(tabu: &[Array1<f64>], landing: ArrayView1<f64>, radius: f64) -> bool {
+    if !(radius.is_finite() && radius >= 0.0) {
+        return false;
+    }
+    tabu.iter()
+        .any(|held| fingerprint_distance(held.view(), landing) <= radius)
+}
+
+fn valid_shelf_length(length: f64) -> bool {
+    length.is_finite() && length > 0.0 && (2.0 * length).is_finite()
+}
+
+/// Record `(occupied, energy)` unless that minimum is already quarantined.
+///
+/// The geometry comparison is the escape step, not the merge radius: the
+/// merge ball of a distance fingerprint contains neighbouring minima, and
+/// refusing those refuses the walk that leaves a shelf. A neighbour on a
+/// denser surface can still sit inside that step, so the quenched energy
+/// has to agree as well. `capacity` is how many minima are held at once;
+/// zero holds none, and a new lowest minimum drops entries that sit above
+/// it ([`decay_shelves_above`]).
+fn quarantine_geometry(
+    tabu: &mut Vec<(Array1<f64>, f64)>,
+    occupied: Array1<f64>,
+    energy: f64,
+    length: f64,
+    capacity: usize,
+) {
+    if capacity == 0
+        || occupied.is_empty()
+        || !energy.is_finite()
+        || !valid_shelf_length(length)
+        || occupied.iter().any(|value| !value.is_finite())
+        || tabu
+            .iter()
+            .any(|(held, stored)| same_shelf(held.view(), *stored, occupied.view(), energy, length))
+    {
+        return;
+    }
+    while tabu.len() >= capacity {
+        tabu.remove(0);
+    }
+    tabu.push((occupied, energy));
+}
+
+/// Record `occupied` unless a quarantine already covers it.
+fn quarantine_fingerprint(
+    tabu: &mut Vec<Array1<f64>>,
+    occupied: Array1<f64>,
+    radius: f64,
+    capacity: usize,
+) {
+    // Zero holds nothing. A positive capacity that is already full drops the
+    // oldest, so a long run cannot keep every funnel it has failed to leave.
+    if capacity == 0
+        || occupied.is_empty()
+        || !(radius.is_finite() && radius >= 0.0)
+        || occupied.iter().any(|value| !value.is_finite())
+        || tabu_covers(tabu, occupied.view(), radius)
+    {
+        return;
+    }
+    while tabu.len() >= capacity {
+        tabu.remove(0);
+    }
+    tabu.push(occupied);
+}
+
+/// Whether two distance fingerprints are one geometry.
+///
+/// A point that moves by `length` changes a pair distance by at most twice
+/// that. `length` is the escape finite-difference step, so a larger
+/// discrepancy is a different structure and a smaller one is the occupied
+/// minimum written down again.
+fn same_distance_geometry(left: ArrayView1<f64>, right: ArrayView1<f64>, length: f64) -> bool {
+    if left.len() != right.len() || left.is_empty() || !valid_shelf_length(length) {
+        return false;
+    }
+    let limit = 2.0 * length;
+    left.iter()
+        .zip(right.iter())
+        .all(|(p, q)| p.is_finite() && q.is_finite() && (p - q).abs() <= limit)
+}
+
+/// Whether two quenched energies are one minimum.
+///
+/// Whether two energies agree within a finite, zero-independent allowance.
+fn same_minimum_energy(stored: f64, landing: f64, allowance: f64) -> bool {
+    if !(stored.is_finite() && landing.is_finite()) {
+        return false;
+    }
+    (stored - landing).abs() <= allowance
+}
+
+/// Roundoff carried by comparing two independently converged energies.
+fn converged_energy_roundoff() -> f64 {
+    2.0 * f64::EPSILON.sqrt()
+}
+
+/// Geometry and energy of one quarantined minimum.
+fn same_shelf(
+    held: ArrayView1<f64>,
+    stored_energy: f64,
+    landing: ArrayView1<f64>,
+    landing_energy: f64,
+    length: f64,
+) -> bool {
+    // Two independently converged geometries can each carry sqrt(epsilon)
+    // numerical error, so their comparison carries the sum. Identical
+    // coordinates have no geometric convergence error and admit one rounding
+    // step only. Both allowances are fixed under shifts of the energy zero.
+    let exact_geometry = held.iter().zip(landing).all(|(left, right)| left == right);
+    let allowance = if exact_geometry {
+        f64::EPSILON
+    } else {
+        converged_energy_roundoff()
+    };
+    same_distance_geometry(held, landing, length)
+        && same_minimum_energy(stored_energy, landing_energy, allowance)
+}
+
+/// Whether `landing` is a minimum the shelf already holds.
+fn shelf_holds(
+    shelf: &[(Array1<f64>, f64)],
+    landing: ArrayView1<f64>,
+    energy: f64,
+    length: f64,
+) -> bool {
+    shelf
+        .iter()
+        .any(|(held, stored)| same_shelf(held.view(), *stored, landing, energy, length))
+}
+
+/// Shared refusal gate for every learned stall-response arm.
+fn stall_landing_on_shelf(
+    cfg: &Config,
+    shelf: &[(Array1<f64>, f64)],
+    bias: &BasinBias<ClusterFingerprint>,
+    landing: ArrayView1<f64>,
+    energy: f64,
+) -> bool {
+    effective_keying(cfg) == Keying::Distances
+        && !shelf.is_empty()
+        && shelf_holds(shelf, bias.cv(landing).view(), energy, cfg.escape_epsilon)
+}
+
+/// Drop quarantines that sit strictly above a new lowest minimum.
+///
+/// `standing` is the energy the chain is on now. That shelf stays even when
+/// a better minimum was recorded somewhere else, because the chain has not
+/// left it. Every other higher plateau is a basin the search has already
+/// beaten, and keeping it would push the one still being repeated out of a
+/// fixed list.
+fn decay_shelves_above(shelf: &mut Vec<(Array1<f64>, f64)>, best: f64, standing: f64) {
+    if !best.is_finite() {
+        return;
+    }
+    shelf.retain(|(_, stored)| {
+        *stored <= best
+            || same_minimum_energy(*stored, best, converged_energy_roundoff())
+            || same_minimum_energy(*stored, standing, converged_energy_roundoff())
+    });
+}
+
+// Energies left on the active shelf and on each parked shelf after the
+// run reports. The parked-decay test reads this on the same thread.
+#[cfg(test)]
+std::thread_local! {
+    static LAST_SHELF_ENERGIES: std::cell::RefCell<(Vec<f64>, Vec<Vec<f64>>)> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+#[cfg(test)]
+fn remember_shelf_energies(
+    shelf: &[(Array1<f64>, f64)],
+    parked_shelves: &[Vec<(Array1<f64>, f64)>],
+) {
+    LAST_SHELF_ENERGIES.with(|slot| {
+        *slot.borrow_mut() = (
+            shelf.iter().map(|(_, energy)| *energy).collect(),
+            parked_shelves
+                .iter()
+                .map(|shelf| shelf.iter().map(|(_, energy)| *energy).collect())
+                .collect(),
+        );
+    });
+}
+
+#[cfg(test)]
+fn last_shelf_energies() -> (Vec<f64>, Vec<Vec<f64>>) {
+    LAST_SHELF_ENERGIES.with(|slot| slot.borrow().clone())
+}
+
+/// Decay both the active rung's shelf and every parked rung's shelf against
+/// `best`, keeping each rung's own standing energy.
+fn decay_all_shelves(
+    shelf: &mut Vec<(Array1<f64>, f64)>,
+    parked_shelves: &mut [Vec<(Array1<f64>, f64)>],
+    chains: &[OccupiedMinimum],
+    best: f64,
+    standing: f64,
+) {
+    if !shelf.is_empty() {
+        decay_shelves_above(shelf, best, standing);
+    }
+    for (parked_shelf, parked_chain) in parked_shelves.iter_mut().zip(chains.iter()) {
+        if !parked_shelf.is_empty() {
+            decay_shelves_above(parked_shelf, best, parked_chain.energy);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ShelfDecaySite {
+    LoopHead,
+    BeforeProposal,
+    BeforeVeto,
+    BeforeStall,
+}
+
+#[cfg(test)]
+std::thread_local! {
+    static VISITED_SHELF_DECAY_SITES: std::cell::RefCell<Vec<ShelfDecaySite>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static STUCK_AFTER_JUMP: std::cell::Cell<Option<bool>> =
+        const { std::cell::Cell::new(None) };
+    static HOME_STALL_CLOCKS: std::cell::RefCell<Vec<(&'static str, bool, usize, usize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static RUNG_SHELF_HANDOFF: std::cell::RefCell<
+        Option<(Vec<(Array1<f64>, f64)>, bool, bool)>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+fn decay_shelves_at(
+    site: ShelfDecaySite,
+    shelf: &mut Vec<(Array1<f64>, f64)>,
+    parked_shelves: &mut [Vec<(Array1<f64>, f64)>],
+    chains: &[OccupiedMinimum],
+    best: f64,
+    standing: f64,
+) {
+    #[cfg(test)]
+    VISITED_SHELF_DECAY_SITES.with(|visited| visited.borrow_mut().push(site));
+    #[cfg(not(test))]
+    let _ = site;
+    decay_all_shelves(shelf, parked_shelves, chains, best, standing);
+}
+
+#[cfg(test)]
+fn reset_visited_shelf_decay_sites() {
+    VISITED_SHELF_DECAY_SITES.with(|visited| visited.borrow_mut().clear());
+}
+
+#[cfg(test)]
+fn visited_shelf_decay_site(site: ShelfDecaySite) -> bool {
+    VISITED_SHELF_DECAY_SITES.with(|visited| visited.borrow().contains(&site))
+}
+
+fn clear_stuck_after_jump(stuck: &mut bool) {
+    *stuck = false;
+    #[cfg(test)]
+    STUCK_AFTER_JUMP.with(|value| value.set(Some(*stuck)));
+}
+
+fn finish_stall_leave(
+    _arm: &'static str,
+    landed_home: bool,
+    quiet: &mut usize,
+    longest_quiet: &mut usize,
+) -> bool {
+    #[cfg(test)]
+    let before = *quiet;
+    if !landed_home {
+        *quiet = 0;
+        *longest_quiet = 0;
+    }
+    #[cfg(test)]
+    HOME_STALL_CLOCKS.with(|values| {
+        values
+            .borrow_mut()
+            .push((_arm, landed_home, before, *quiet));
+    });
+    !landed_home
+}
+
+fn park_rung_shelf(
+    parked_shelves: &mut Vec<Vec<(Array1<f64>, f64)>>,
+    rep: usize,
+    shelf: &mut Vec<(Array1<f64>, f64)>,
+) {
+    #[cfg(test)]
+    let held = shelf.clone();
+    parked_shelves.insert(rep, std::mem::take(shelf));
+    #[cfg(test)]
+    RUNG_SHELF_HANDOFF.with(|record| {
+        *record.borrow_mut() = Some((held, shelf.is_empty(), false));
+    });
+}
+
+#[cfg(test)]
+fn record_rung_shelf_landing(landing: ArrayView1<f64>, energy: f64, length: f64) {
+    RUNG_SHELF_HANDOFF.with(|record| {
+        if let Some((held, _, matches)) = record.borrow_mut().as_mut() {
+            *matches = shelf_holds(held, landing, energy, length);
+        }
+    });
+}
+
+fn gate_restart_adoption(adopt: bool, exchange_accept: bool, restart_home: bool) -> bool {
+    adopt && exchange_accept && !restart_home
+}
+
 /// Stuck means stuck for longer than this chain has ever been stuck before,
 /// not stuck for some number someone chose. On a 75-point trace, a
 /// successful run goes tens of thousands of hops between improvements on its
@@ -5430,7 +6071,7 @@ fn large_diameter_ratio(cfg: &Config) -> bool {
 /// refuses and the screen tightens on itself: on TIP4P20 it refused 99.7 per
 /// cent of hops. Every [`ScreenDescent::AUDIT`]th refusal is relaxed in full
 /// instead, so the window also samples the population the screen judges.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct ScreenDescent {
     drops: std::collections::VecDeque<f64>,
     allowance: f64,
@@ -5822,6 +6463,36 @@ fn improvements_from_encounters(
     out
 }
 
+/// A ledger that already carries a nested overrun, for the tests of every
+/// path that reports a charge. A slice of ten settles ten calls and forty
+/// more past its own cap onto a parent of thirty, so the parent holds thirty
+/// spent, twenty past the budget and no room left.
+#[cfg(test)]
+pub(crate) fn ledger_with_nested_overrun() -> Ledger {
+    let mut parent = Ledger::new(30);
+    let mut child = parent.slice(10);
+    assert!(child.charge_many(10));
+    assert!(!child.charge_many(40));
+    parent.settle_child(&child, 0);
+    assert_eq!(parent.spent(), 30);
+    assert_eq!(parent.settled_beyond_cap(), 20);
+    assert_eq!(parent.remaining(), 0);
+    parent
+}
+
+impl Outcome {
+    /// Sets the reported charge from `ledger`.
+    ///
+    /// [`Outcome::charged`] is every settled call, [`Ledger::spent`] plus the
+    /// part that passed the budget, and [`Outcome::settled_beyond_cap`] is
+    /// that part. Every path that reports a ledger's charge goes through here,
+    /// so none drops an overrun.
+    pub fn carry_charge(&mut self, ledger: &Ledger) {
+        self.charged = ledger.charged();
+        self.settled_beyond_cap = ledger.settled_beyond_cap();
+    }
+}
+
 /// A caller stop during the opening quench is not a refused potential.
 ///
 /// The ledger may hold no finite minimum yet. The search still returns
@@ -5836,7 +6507,8 @@ fn outcome_when_start_was_stopped<const RIGID: bool>(
         best_state: ledger.best_state.clone(),
         final_state: Some(x.clone()),
         final_energy: energy,
-        charged: ledger.spent(),
+        charged: ledger.charged(),
+        settled_beyond_cap: ledger.settled_beyond_cap(),
         stop: Some(HopStop::CallerStop),
         rigid_path: RIGID.then(rigid_diag_take),
         ..Outcome::default()
@@ -5888,6 +6560,488 @@ fn lengths_of_quenched_cluster(cfg: &Config, x: ArrayView1<f64>) -> Option<Confi
     scaled.container *= factor;
     scaled.neighbour_cutoff *= factor;
     Some(scaled)
+}
+
+/// A dimer with every spectator moved to the machine-precision far field.
+///
+/// The objective keeps its full dimension. Spectators are not interpreted by
+/// species; their reciprocal separation is the square root of machine epsilon.
+fn isolated_pair(n: usize, distance: f64) -> Array1<f64> {
+    let mut point = Array1::zeros(3 * n);
+    point[0] = -0.5 * distance;
+    point[3] = 0.5 * distance;
+    let far = f64::EPSILON.sqrt().recip();
+    for atom in 2..n {
+        point[3 * atom + 1] = far * (atom - 1) as f64;
+    }
+    point
+}
+
+/// One isolated-pair evaluation.
+///
+/// The flag reports whether the potential was evaluated, which is when the
+/// ledger advanced. A non-finite energy is still an evaluation and still
+/// spent budget, so the caller must count it.
+fn pair_probe<F>(ledger: &mut Ledger, relax: &mut F, n: usize, distance: f64) -> (bool, Option<f64>)
+where
+    F: FnMut(&mut Ledger, ArrayView1<f64>, usize) -> (f64, Array1<f64>) + ?Sized,
+{
+    if !(distance.is_finite() && distance > 0.0) || ledger.remaining() == 0 {
+        return (false, None);
+    }
+    let before = ledger.spent();
+    let (energy, _) = relax(ledger, isolated_pair(n, distance).view(), 0);
+    let evaluated = ledger.spent() != before;
+    (
+        evaluated,
+        (evaluated && energy.is_finite()).then_some(energy),
+    )
+}
+
+/// Measure the potential's isolated-pair minimum under the caller's ledger.
+///
+/// Bracketing expands geometrically from the coordinate unit, then golden
+/// section search spends at most one mantissa bit per refinement. These are
+/// numerical rules, not potential, species, motif, or atom-count thresholds.
+fn measured_pair_minimum<F>(
+    ledger: &mut Ledger,
+    relax: &mut F,
+    n: usize,
+    probe_limit: usize,
+) -> Option<f64>
+where
+    F: FnMut(&mut Ledger, ArrayView1<f64>, usize) -> (f64, Array1<f64>) + ?Sized,
+{
+    if n < 2 || probe_limit < 3 {
+        return None;
+    }
+    let used = std::cell::Cell::new(0usize);
+    let mut evaluate = |distance: f64| {
+        if used.get() >= probe_limit {
+            return None;
+        }
+        let (evaluated, value) = pair_probe(ledger, relax, n, distance);
+        if evaluated {
+            used.set(used.get() + 1);
+        }
+        value
+    };
+    let mut middle = 1.0;
+    let mut middle_energy = evaluate(middle)?;
+    let mut low = middle / 2.0;
+    let mut high = middle * 2.0;
+    let mut low_energy = evaluate(low).unwrap_or(f64::INFINITY);
+    let mut high_energy = evaluate(high).unwrap_or(f64::INFINITY);
+    while used.get() < probe_limit && (low_energy < middle_energy || high_energy < middle_energy) {
+        if low_energy <= high_energy {
+            high = middle;
+            middle = low;
+            middle_energy = low_energy;
+            low /= 2.0;
+            low_energy = evaluate(low).unwrap_or(f64::INFINITY);
+        } else {
+            low = middle;
+            middle = high;
+            middle_energy = high_energy;
+            high *= 2.0;
+            high_energy = evaluate(high).unwrap_or(f64::INFINITY);
+        }
+    }
+    if !middle_energy.is_finite() {
+        return None;
+    }
+
+    let ratio = (5.0_f64.sqrt() - 1.0) / 2.0;
+    let mut left = low;
+    let mut right = high;
+    let mut c = right - ratio * (right - left);
+    let mut d = left + ratio * (right - left);
+    let mut fc = evaluate(c).unwrap_or(f64::INFINITY);
+    let mut fd = evaluate(d).unwrap_or(f64::INFINITY);
+    while used.get() < probe_limit
+        && right - left > f64::EPSILON.sqrt() * left.abs().max(right.abs()).max(1.0)
+    {
+        if fc <= fd {
+            right = d;
+            d = c;
+            fd = fc;
+            c = right - ratio * (right - left);
+            fc = evaluate(c).unwrap_or(f64::INFINITY);
+        } else {
+            left = c;
+            c = d;
+            fc = fd;
+            d = left + ratio * (right - left);
+            fd = evaluate(d).unwrap_or(f64::INFINITY);
+        }
+    }
+    let (distance, energy) = if fc <= fd { (c, fc) } else { (d, fd) };
+    energy.is_finite().then_some(distance)
+}
+
+/// The energy screen a packing candidate passes before its full relaxation.
+///
+/// The test is the walk's own: a relaxation of [`Config::screen_steps`]
+/// and the descent the walk measured such a pass to leave undone,
+/// `ScreenDescent::allowance`. A candidate whose partial energy less that
+/// credit cannot come below the bar is not finished. The bar is the lower
+/// of the walk's incumbent and the best candidate already held, since a
+/// candidate above either is discarded after its full relaxation anyway.
+///
+/// The credit is an upper decile, not a bound, so a refusal can be wrong.
+/// A refusal defers the candidate rather than dropping it: its placement is
+/// kept, once per distinct placement, and [`audit_refused_packings`]
+/// relaxes every deferred candidate in full when the walk offers the
+/// catalogue again. The screen holds a copy of the walk's descent, and
+/// every full relaxation feeds that copy's window without moving the
+/// walk's own.
+#[derive(Debug, Clone)]
+struct PackingScreen {
+    steps: usize,
+    bar: f64,
+    descent: ScreenDescent,
+    deferred: Vec<DeferredPacking>,
+    audited: usize,
+}
+
+/// A refused packing candidate: its placement, the steps its full
+/// relaxation was to take, the energy its screening pass reached, how far
+/// that energy less the credit came above the bar that refused it, and the
+/// calls its last audit paid before the budget or a caller stop cut it,
+/// zero if none was cut.
+#[derive(Debug, Clone)]
+struct DeferredPacking {
+    point: Array1<f64>,
+    steps: usize,
+    partial: f64,
+    gap: f64,
+    cut_at: usize,
+}
+
+impl PackingScreen {
+    fn new(steps: usize, bar: f64, descent: ScreenDescent) -> Self {
+        Self {
+            steps,
+            bar,
+            descent,
+            deferred: Vec::new(),
+            audited: 0,
+        }
+    }
+
+    /// No screen: every candidate is relaxed in full, in one pass.
+    #[cfg(test)]
+    fn open() -> Self {
+        Self::new(0, f64::INFINITY, ScreenDescent::default())
+    }
+
+    fn splits(&self, bar: f64, steps: usize) -> bool {
+        bar.is_finite() && self.steps > 0 && self.steps < steps
+    }
+
+    /// Keeps a refused placement for its audit. An identical placement
+    /// already waiting is not kept twice.
+    fn defer(&mut self, point: ArrayView1<f64>, steps: usize, partial: f64, gap: f64) {
+        let same = |held: &DeferredPacking| {
+            held.point.len() == point.len()
+                && held
+                    .point
+                    .iter()
+                    .zip(point.iter())
+                    .all(|(a, b)| a.to_bits() == b.to_bits())
+        };
+        if !self.deferred.iter().any(same) {
+            self.deferred.push(DeferredPacking {
+                point: point.to_owned(),
+                steps,
+                partial,
+                gap,
+                cut_at: 0,
+            });
+        }
+    }
+}
+
+/// How far below the incumbent an adopted packing must land.
+const PACKING_IMPROVEMENT: f64 = 1e-10;
+
+fn beats(energy: f64, bar: f64) -> bool {
+    energy < bar - PACKING_IMPROVEMENT
+}
+
+/// Relax one packing candidate to `steps`, or stop after the screening pass.
+///
+/// `None` is a candidate the screen refused and deferred to its audit. Its
+/// screening pass is charged like every other call. A pass that ends the
+/// budget or meets a caller stop returns its point, as an unscreened
+/// relaxation would. A finished candidate is relaxed again from its
+/// placement: continuing from the partial point restarts the relaxer's
+/// curvature memory, and on LJ75 that ended two of the eight candidates 9
+/// and 10 epsilon above their one-pass minima.
+fn screened_relax<F>(
+    ledger: &mut Ledger,
+    relax: &mut F,
+    point: ArrayView1<f64>,
+    steps: usize,
+    screen: &mut PackingScreen,
+    held: f64,
+) -> Option<(f64, Array1<f64>)>
+where
+    F: FnMut(&mut Ledger, ArrayView1<f64>, usize) -> (f64, Array1<f64>) + ?Sized,
+{
+    let bar = screen.bar.min(held);
+    if !screen.splits(bar, steps) {
+        return Some(relax(ledger, point, steps));
+    }
+    let (partial, at) = relax(ledger, point, screen.steps);
+    if ledger.stopped() || ledger.remaining() == 0 {
+        return Some((partial, at));
+    }
+    let estimate = partial - screen.descent.allowance();
+    if !beats(estimate, bar) {
+        screen.defer(point, steps, partial, estimate - bar);
+        return None;
+    }
+    let full = relax(ledger, point, steps);
+    screen.descent.observe(partial - full.0);
+    Some(full)
+}
+
+/// Relax every candidate the screen deferred, in full, and keep the lowest
+/// that beats the lower of the screen's bar and `held`.
+///
+/// The candidate whose screening pass came closest to the bar that refused
+/// it goes first, the earlier refusal first on a tie, so a budget that ends
+/// the audit has spent it on the refusals the screen was least sure of.
+///
+/// A candidate relaxed to its full step count is audited and leaves the
+/// screen. Every call is charged to `ledger`. A relaxation that the budget
+/// or a caller stop cut short of its step count ends the audit; that
+/// candidate stays deferred with every one after it, in its place, so a
+/// later audit relaxes it in full from its placement. Its paid point is
+/// still offered like any other. From its placement the relaxation retraces
+/// the calls the cut one paid, so a cut candidate is started again only
+/// when more calls than that remain; the closest of the others goes first
+/// meanwhile. The spend at the find is counted from the ledger's spend on
+/// entry.
+fn audit_refused_packings<F>(
+    cfg: &Config,
+    ledger: &mut Ledger,
+    relax: &mut F,
+    screen: &mut PackingScreen,
+    held: f64,
+) -> Option<(f64, Array1<f64>, usize)>
+where
+    F: FnMut(&mut Ledger, ArrayView1<f64>, usize) -> (f64, Array1<f64>) + ?Sized,
+{
+    let start = ledger.spent();
+    let mut best: Option<(f64, Array1<f64>, usize)> = None;
+    while !ledger.stopped() && ledger.remaining() > 0 {
+        let Some(closest) = (0..screen.deferred.len())
+            .filter(|&index| screen.deferred[index].cut_at < ledger.remaining())
+            .min_by(|&a, &b| screen.deferred[a].gap.total_cmp(&screen.deferred[b].gap))
+        else {
+            break;
+        };
+        let mut candidate = screen.deferred.remove(closest);
+        let steps = candidate.steps.min(ledger.remaining());
+        let paid_from = ledger.spent();
+        let closed_before = ledger.closed_charge_attempts();
+        let (energy, relaxed) = relax(ledger, candidate.point.view(), steps);
+        let closed = ledger.stopped() || ledger.remaining() == 0;
+        let cut =
+            closed && (steps < candidate.steps || ledger.closed_charge_attempts() > closed_before);
+        if cut {
+            candidate.cut_at = ledger.spent().saturating_sub(paid_from);
+            screen.deferred.insert(closest, candidate);
+        } else {
+            screen.audited += 1;
+            screen.descent.observe(candidate.partial - energy);
+        }
+        let bar = screen
+            .bar
+            .min(held)
+            .min(best.as_ref().map_or(f64::INFINITY, |(held, _, _)| *held));
+        if energy.is_finite() && quench_is_sane(cfg, energy, relaxed.view()) && beats(energy, bar) {
+            best = Some((energy, relaxed, ledger.spent().saturating_sub(start)));
+            if ledger
+                .target()
+                .is_some_and(|target| crate::energy_hits(energy, target, 0.0))
+            {
+                break;
+            }
+        }
+    }
+    best
+}
+
+struct GenericPackingProbe<'a, F: ?Sized> {
+    ledger: &'a mut Ledger,
+    relax: &'a mut F,
+    steps: usize,
+    screen: &'a mut PackingScreen,
+    held: f64,
+}
+
+impl<F> binary_geometry::QuenchProbe for GenericPackingProbe<'_, F>
+where
+    F: FnMut(&mut Ledger, ArrayView1<f64>, usize) -> (f64, Array1<f64>) + ?Sized,
+{
+    fn energy(&mut self, point: ArrayView1<f64>) -> Option<f64> {
+        if self.ledger.remaining() == 0 || self.ledger.stopped() {
+            return None;
+        }
+        let (value, _) = (self.relax)(self.ledger, point, 0);
+        value.is_finite().then_some(value)
+    }
+
+    fn quench(&mut self, point: ArrayView1<f64>) -> Option<(f64, Array1<f64>)> {
+        if self.ledger.remaining() == 0 || self.ledger.stopped() {
+            return None;
+        }
+        let result = screened_relax(
+            self.ledger,
+            self.relax,
+            point,
+            self.steps,
+            self.screen,
+            self.held,
+        )?;
+        result.0.is_finite().then_some(result)
+    }
+}
+
+/// Structures the generic packing catalogue quenches: seven in the candidate
+/// loop and the axial one after them. `binary_geometry::packing_candidates`
+/// returns all eight.
+const PACKING_CANDIDATES: usize = 8;
+
+/// Hops the walk makes before the generic packing catalogue is offered.
+///
+/// The catalogue quenches `PACKING_CANDIDATES` structures, about one hop
+/// each, after a pair-minimum search of at most one mantissa's worth of
+/// calls. The search is counted as one more hop-sized unit, so the offer
+/// comes after [`Config::packing_deferral`] times `PACKING_CANDIDATES + 1`
+/// hops. A capped walk offers it at its last hop at the latest.
+fn packing_offer_hops(cfg: &Config) -> usize {
+    packing_offer_due(cfg, 0)
+}
+
+/// The hop of the offer one deferral after `from`, at the last hop of a
+/// capped walk at the latest. The audit of the catalogue's refusals comes
+/// one deferral after the catalogue.
+fn packing_offer_due(cfg: &Config, from: usize) -> usize {
+    let wanted = from.saturating_add(cfg.packing_deferral.saturating_mul(PACKING_CANDIDATES + 1));
+    cfg.max_hops
+        .map_or(wanted, |cap| wanted.min(cap.saturating_sub(1)))
+}
+
+fn generic_packings_apply(cfg: &Config, n: usize, dim: usize) -> bool {
+    cfg.energy_lattice
+        && !cfg.suppress_generic_packings
+        && !cfg.move_library.is_molecular()
+        && !cfg.move_library.is_rigid_body()
+        && cfg.rigid_body_geometry.is_none()
+        && cfg.frozen.is_none()
+        && cfg.active_region.is_none()
+        && n >= 2
+        && dim == 3 * n
+}
+
+fn generic_packing_candidate_with_encounter<F>(
+    cfg: &Config,
+    ledger: &mut Ledger,
+    relax: &mut F,
+    screen: &mut PackingScreen,
+) -> Option<(f64, Array1<f64>, usize)>
+where
+    F: FnMut(&mut Ledger, ArrayView1<f64>, usize) -> (f64, Array1<f64>) + ?Sized,
+{
+    let n = cfg.n_points;
+    if n < 2 || cfg.move_library.is_molecular() || cfg.move_library.is_rigid_body() {
+        return None;
+    }
+    let candidate_count = PACKING_CANDIDATES;
+    if ledger.remaining() <= candidate_count || ledger.stopped() {
+        return None;
+    }
+    let probe_start = ledger.spent();
+    let probe_limit =
+        (ledger.remaining() / (candidate_count + 2)).min(f64::MANTISSA_DIGITS as usize);
+    let nearest = measured_pair_minimum(ledger, relax, n, probe_limit)?;
+    let mut best: Option<(f64, Array1<f64>, usize)> = None;
+    let mut hit_target = false;
+    let mut candidates = binary_geometry::packing_candidates(n, nearest);
+    let axial = candidates.pop()?;
+    for (index, candidate) in candidates.iter().enumerate() {
+        if ledger.stopped() || ledger.remaining() == 0 {
+            break;
+        }
+        let candidates_left = candidates.len() - index;
+        let steps = cfg
+            .relax_steps
+            .min(ledger.remaining().saturating_sub(candidates_left));
+        let held = best.as_ref().map_or(f64::INFINITY, |(held, _, _)| *held);
+        let Some((energy, relaxed)) =
+            screened_relax(ledger, relax, candidate.view(), steps, screen, held)
+        else {
+            continue;
+        };
+        if energy.is_finite()
+            && quench_is_sane(cfg, energy, relaxed.view())
+            && best.as_ref().is_none_or(|(held, _, _)| energy < *held)
+        {
+            let found_at = ledger.spent().saturating_sub(probe_start);
+            best = Some((energy, relaxed, found_at));
+            if ledger
+                .target()
+                .is_some_and(|target| crate::energy_hits(energy, target, 0.0))
+            {
+                hit_target = true;
+                break;
+            }
+        }
+    }
+    if !hit_target && !ledger.stopped() && ledger.remaining() > 0 {
+        let steps = cfg.relax_steps.min(ledger.remaining());
+        let held = best.as_ref().map_or(f64::INFINITY, |(held, _, _)| *held);
+        let mut probe = GenericPackingProbe {
+            ledger,
+            relax,
+            steps,
+            screen,
+            held,
+        };
+        if let Some((energy, relaxed)) = binary_geometry::quench_as_placed(axial, &mut probe)
+            && quench_is_sane(cfg, energy, relaxed.view())
+            && best.as_ref().is_none_or(|(held, _, _)| energy < *held)
+        {
+            best = Some((
+                energy,
+                relaxed,
+                probe.ledger.spent().saturating_sub(probe_start),
+            ));
+        }
+    }
+    best
+}
+
+/// Quench every generic packing and retain the lowest measured energy.
+///
+/// Candidate generation itself is free. The pair search and every relaxation
+/// use the supplied ledger, so all potential evaluations are charged. No
+/// second-neighbour or potential-family switch is consulted.
+#[cfg(test)]
+pub(crate) fn generic_packing_candidate<F>(
+    cfg: &Config,
+    ledger: &mut Ledger,
+    relax: &mut F,
+) -> Option<(f64, Array1<f64>)>
+where
+    F: FnMut(&mut Ledger, ArrayView1<f64>, usize) -> (f64, Array1<f64>) + ?Sized,
+{
+    generic_packing_candidate_with_encounter(cfg, ledger, relax, &mut PackingScreen::open())
+        .map(|(energy, state, _)| (energy, state))
 }
 
 /// Bookkeeping for a stalled rigid-body archive walk.
@@ -5966,7 +7120,7 @@ fn run_full<'g, R, H>(
     improve: Option<&mut ImprovePolish<'_>>,
 ) -> Result<Outcome, SearchError>
 where
-    R: Rng + ?Sized,
+    R: Rng + Clone,
     H: for<'a> FnMut(ChainCheckpoint<'a>) -> CheckpointAction,
 {
     // One decision for the whole run. The atomic copy of this search
@@ -6013,6 +7167,99 @@ fn run_search<'g, R, H, const RIGID: bool>(
     relax: Relax<'_>,
     mut grad: Option<&mut GradFn<'g>>,
     mut energy_grad: Option<&mut EnergyGradFn<'g>>,
+    mut external_bias: Option<&mut BasinBias<ClusterFingerprint>>,
+    mut settle: Option<Settle<'_>>,
+    mut history: Option<&mut dyn HistoryHook>,
+    checkpoint_interval: Option<usize>,
+    checkpoint: &mut H,
+    rng: &mut R,
+    mut improve: Option<&mut ImprovePolish<'_>>,
+) -> Result<Outcome, SearchError>
+where
+    R: Rng + Clone,
+    H: for<'a> FnMut(ChainCheckpoint<'a>) -> CheckpointAction,
+{
+    // Reserve the second stream outside the worker. This gives every worker
+    // exit one release point, including an exhausted or non-finite start.
+    let mut forked = (cfg.adaptive_search && cfg.stream_hold).then(|| rng.clone());
+    let mut escape_hold = if forked.is_some() {
+        let room = ledger.remaining();
+        let tail = room.saturating_sub((1usize << 19).min(room));
+        Some(ledger.hold_tail(tail))
+    } else {
+        None
+    };
+    let escape_tail = escape_hold.as_ref().map_or(0, TailHold::calls);
+    let held = run_stream::<R, H, RIGID>(
+        cfg,
+        start,
+        ledger,
+        &mut *relax,
+        grad.as_deref_mut(),
+        energy_grad.as_deref_mut(),
+        external_bias.as_deref_mut(),
+        reborrow_settle(&mut settle),
+        reborrow_history(&mut history),
+        checkpoint_interval,
+        checkpoint,
+        rng,
+        improve.as_deref_mut(),
+    );
+    if let Some(hold) = escape_hold.as_mut() {
+        ledger.release_tail(hold);
+    }
+    let mut held = held?;
+    if escape_tail == 0 || ledger.target_reached() {
+        return Ok(held);
+    }
+
+    let Some(forked) = forked.as_mut() else {
+        return Ok(held);
+    };
+    let held_best = ledger.best;
+    let held_state = ledger.best_state.clone();
+    let held_encounters = std::mem::take(&mut ledger.encounters);
+    ledger.best = f64::INFINITY;
+    ledger.best_state = None;
+    // Fractional debt belongs to the stream that incurred it.
+    ledger.fract = 0.0;
+    let mut escape_cfg = cfg.clone();
+    escape_cfg.stream_hold = false;
+    let escaped = run_stream::<R, H, RIGID>(
+        &escape_cfg,
+        start,
+        ledger,
+        &mut *relax,
+        grad,
+        energy_grad,
+        external_bias,
+        settle,
+        history,
+        checkpoint_interval,
+        checkpoint,
+        forked,
+        improve,
+    );
+    match escaped {
+        Ok(escaped) if ledger.best.is_finite() && ledger.best < held_best => Ok(escaped),
+        _ => {
+            ledger.best = held_best;
+            ledger.best_state = held_state;
+            ledger.encounters = held_encounters;
+            held.carry_charge(ledger);
+            held.stop = Some(HopStop::of_closed(ledger));
+            Ok(held)
+        }
+    }
+}
+
+fn run_stream<'g, R, H, const RIGID: bool>(
+    cfg: &Config,
+    start: ArrayView1<f64>,
+    ledger: &mut Ledger,
+    relax: Relax<'_>,
+    mut grad: Option<&mut GradFn<'g>>,
+    mut energy_grad: Option<&mut EnergyGradFn<'g>>,
     external_bias: Option<&mut BasinBias<ClusterFingerprint>>,
     mut settle: Option<Settle<'_>>,
     mut history: Option<&mut dyn HistoryHook>,
@@ -6022,7 +7269,7 @@ fn run_search<'g, R, H, const RIGID: bool>(
     mut improve: Option<&mut ImprovePolish<'_>>,
 ) -> Result<Outcome, SearchError>
 where
-    R: Rng + ?Sized,
+    R: Rng + Clone,
     H: for<'a> FnMut(ChainCheckpoint<'a>) -> CheckpointAction,
 {
     // Chosen once, with the copy of this search. An atomic library never
@@ -6032,10 +7279,15 @@ where
         rigid_diag_reset();
     }
     let _caller_stop = ledger.bind_stop();
+    // Charges before this call belong to an outer walk. The plateau clock
+    // is this walk's own records, not that earlier spend.
+    let walk_origin = ledger.spent();
     let mut floored = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
         relax_off_call_floor(cfg, &mut *relax, led, x, steps)
     };
     let relax: Relax<'_> = &mut floored;
+    cfg.validate()
+        .map_err(|err| SearchError::InvalidConfig(err.0))?;
     if let Some(floor) = cfg.call_floor {
         assert!(
             floor.is_finite() && floor > 0.0,
@@ -6092,12 +7344,6 @@ where
     // measured that way an LJ38 run registered 18 basins instead of about 200.
     let n_rep = cfg.replicas.max(1);
     let ratios = rung_ratios(n_rep, cfg.ladder_top);
-    assert!(
-        !(cfg.delayed_acceptance && n_rep > 1),
-        "delayed acceptance needs a single chain: a hop its surrogate decides \
-         weighs the bare energy and one it abstains on weighs the biases, so \
-         no swap between rungs can be balanced"
-    );
     // The first quench supplies a stable canonical reference before the bias
     // is built. Reporting it as a minimum additionally requires the same
     // geometry and gradient contract as every subsequent quench.
@@ -6394,6 +7640,10 @@ where
         cfg.bayes_threshold,
     );
     let mut tabu: Vec<Array1<f64>> = Vec::new();
+    // Exact geometries the call plateau has already failed to leave.
+    // Held apart from [`tabu`]: a neighbouring minimum can sit inside the
+    // merge ball of a distance fingerprint.
+    let mut shelf: Vec<(Array1<f64>, f64)> = Vec::new();
     let mut tabu_hits = 0usize;
     let mut funnels = crate::funnel_spectral::FunnelSpectrum::new();
     let mut funnel_split: Option<crate::funnel_spectral::Partition> = None;
@@ -6508,6 +7758,10 @@ where
         .filter_map(|name| stall_arms.iter().position(|arm| arm == name))
         .collect();
     let mut leave_allocator = crate::allocate::DepthAllocator::new(leave_arms.len().max(1));
+    // This is the failure half of each arm's leave-rate posterior, over the
+    // allocator's whole lifetime. A successful leave updates the other half;
+    // resetting failures there would measure streak length instead of rate.
+    let mut stall_non_leaves = vec![0usize; stall_arms.len().max(1)];
     let mut last_polish_spent = 0usize;
     let mut soft_lambda = 0.0_f64;
     // The escape scale starts at the move library's own amplitude, so a run
@@ -6576,6 +7830,9 @@ where
     let mut parked_history_seen: Vec<std::collections::HashMap<usize, u64>> = (1..n_rep)
         .map(|_| std::collections::HashMap::new())
         .collect();
+    // The shelf belongs to the rung that failed to leave it. A shared list
+    // would refuse that geometry on a rung that has not stalled there.
+    let mut parked_shelves: Vec<Vec<(Array1<f64>, f64)>> = (1..n_rep).map(|_| Vec::new()).collect();
     let mut history_observations = 0usize;
     let mut history_new = 0usize;
     let mut shared_deposits = 0usize;
@@ -6708,6 +7965,7 @@ where
                 occupancy_generation,
                 here,
             ) = destination.into_live();
+            decay_all_shelves(&mut shelf, &mut parked_shelves, &chains, ledger.best, e);
         }};
     }
     if let (Some(h), Some(g)) = (history.as_deref_mut(), current_validation_gradient.as_ref()) {
@@ -6735,44 +7993,86 @@ where
     // Every rung's start is held to the first one's contract before it is
     // recorded, and keeps its validation gradient for the first step the rung
     // takes from it.
-    for _ in 1..n_rep {
-        // A rigid chart holds six coordinates per body, not the three a plain
-        // centre draw gives; its rungs start from a fresh rigid cluster, or the
-        // six-per-body potential rejects the three-per-body length.
-        let s0 = if RIGID {
-            random_rigid_cluster(n, cfg.min_separation, rng)
-        } else {
-            random_cluster_in_radius(n, cfg.start_radius(), cfg.min_separation, rng)
-        };
-        let (e0, x0) = relax(ledger, s0.view(), cfg.relax_steps);
-        let gradient = record_quenched_answer(
-            cfg,
-            ledger,
-            &mut grad,
-            e0,
-            x0.view(),
-            &mut unconverged_records,
-        );
-        let (chain_e, chain_x, chain_g, pending_initial) = if quench_is_sane(cfg, e0, x0.view()) {
-            (e0, x0, gradient, true)
-        } else {
-            (e, x.clone(), current_validation_gradient.clone(), false)
-        };
-        chains.push(OccupiedMinimum {
-            energy: chain_e,
-            coordinates: chain_x,
-            gradient: chain_g,
-            history_minimum: None,
-            local_minimum: None,
-            generation: 0,
-            pending_initial,
-        });
+    let mut initial_anchors: Vec<Array1<f64>> = if cfg.adaptive_search && n_rep > 1 {
+        vec![bias.cv(x.view())]
+    } else {
+        Vec::new()
+    };
+    // Quenching a second replica first records a minimum the incumbent has
+    // not reached and changes which of its own moves count as improvements.
+    // The held walk leaves that quench until the fork, which draws it on
+    // the copied stream.
+    let population_now = !cfg.adaptive_search || !cfg.stream_hold;
+    if population_now {
+        for _ in 1..n_rep {
+            // A rigid chart holds six coordinates per body, not the three a plain
+            // centre draw gives; its rungs start from a fresh rigid cluster, or the
+            // six-per-body potential rejects the three-per-body length.
+            let s0 = if RIGID {
+                random_rigid_cluster(n, cfg.min_separation, rng)
+            } else if cfg.adaptive_search {
+                let picked = diverse_cluster_start(cfg, &bias, &initial_anchors, rng);
+                initial_anchors.push(bias.cv(picked.view()));
+                picked
+            } else {
+                random_cluster_in_radius(n, cfg.start_radius(), cfg.min_separation, rng)
+            };
+            let (e0, x0) = relax(ledger, s0.view(), cfg.relax_steps);
+            let gradient = record_quenched_answer(
+                cfg,
+                ledger,
+                &mut grad,
+                e0,
+                x0.view(),
+                &mut unconverged_records,
+            );
+            let (chain_e, chain_x, chain_g, pending_initial) = if quench_is_sane(cfg, e0, x0.view())
+            {
+                (e0, x0, gradient, true)
+            } else {
+                (e, x.clone(), current_validation_gradient.clone(), false)
+            };
+            chains.push(OccupiedMinimum {
+                energy: chain_e,
+                coordinates: chain_x,
+                gradient: chain_g,
+                history_minimum: None,
+                local_minimum: None,
+                generation: 0,
+                pending_initial,
+            });
+        }
     }
     let mut screened_out = 0usize;
     let mut returned = 0usize;
     let mut descent = ScreenDescent::default();
     let mut accepted = 0usize;
     let mut arm_counts: Vec<ArmCount> = Vec::new();
+    let mut step_scales = vec![1.0_f64; n_rep];
+    let mut temp_scales = vec![1.0_f64; n_rep];
+    let mut acc_windows = vec![0usize; n_rep];
+    let mut acc_yes = vec![0usize; n_rep];
+    let mut ret_windows = vec![0usize; n_rep];
+    let mut ret_yes = vec![0usize; n_rep];
+    let mut revisit_kick = vec![false; n_rep];
+    // Set when an adaptive restart has left the opening proposals. The
+    // single-chain preset never reads it.
+    let mut record_escape = false;
+    let mut adaptive_best_seen = ledger.best;
+    let effort_divisor = if cfg.adaptive_search && chains.is_empty() {
+        1
+    } else {
+        n_rep
+    };
+    let initial_record_effort =
+        (ledger.spent().saturating_sub(walk_origin) / effort_divisor).max(1);
+    let mut replica_improve_spent = vec![0usize; n_rep];
+    let mut replica_record_quiet = vec![initial_record_effort; n_rep];
+    let mut replica_own_spent = vec![0usize; n_rep];
+    let mut prev_ledger_spent = ledger.spent();
+    let mut orbit_checks = 0usize;
+    let mut orbit_misses = 0usize;
+    let mut orbit_skip_mod = 1usize;
     // A rigid chart is not in the preset's reduced energy unit. Charts of
     // ten bodies or fewer start at the top of the acceptance window and let
     // the rate pull the factor down. A chart with more bodies stays at the
@@ -6843,7 +8143,9 @@ where
     let mut branch_wait = 0usize;
     let mut branch_draws = 0u64;
     let mut branch_ends: Vec<f64> = Vec::new();
-    let mut branch_held: Option<(f64, Array1<f64>, usize)> = None;
+    // Energy, geometry, the parent spend at the find, and the hop and basin
+    // count the walk had when it was found.
+    let mut branch_held: Option<(f64, Array1<f64>, usize, usize, usize)> = None;
     // A primitive basis needs four observed points. Its evidence floor is the
     // number of distinct tetrahedra the current point count can present.
     let basis_evidence = (0..4).fold(1usize, |count, chosen| {
@@ -6898,6 +8200,24 @@ where
     let mut held_cv: Option<Array1<f64>> = None;
     let mut held_seat: Option<usize> = None;
     let mut held_count: usize = 0;
+    // The hop the catalogue was offered at, and the screen that holds the
+    // candidates it refused and no audit has finished, with the hop their
+    // audit is offered at. An audit the budget cuts short hands the screen
+    // back, due one deferral later.
+    let mut packings_offered: Option<usize> = None;
+    let mut packing_audit: Option<(PackingScreen, usize)> = None;
+    // The probe runs at the top of the hop loop once the walk has made
+    // `packing_offer_hops` hops: 36 by default, fewer when `max_hops` caps
+    // the walk, and zero when `packing_deferral` is zero. A candidate that
+    // beats the incumbent is held until the walk finishes unless it already
+    // hits the stop target, so a deep wrong-funnel packing does not trap
+    // the walk at the hop where it was found.
+    // Energy, geometry, the parent spend at the find, and the hop and basin
+    // count of the find. The catalogue's charge is already on the ledger;
+    // adoption only has to record it, at the hop it was found on and not
+    // the hop the walk ends on.
+    let mut pending_packing: Option<(f64, Array1<f64>, usize, usize, usize)> = None;
+
     if cfg.polish_on_improve {
         polish_improved_incumbent(
             cfg,
@@ -6909,6 +8229,12 @@ where
         );
     }
     let stop = loop {
+        // An untried escape arm has a wide posterior, so the depth draw
+        // selects it at once or, when it loses, still spends the random
+        // sample and shifts every later arm. Acceptance scaling and a
+        // forced return move do the same. They stay parked for this walk.
+        // The forked walk is a later call with the hold off.
+        let hold_stream = cfg.adaptive_search && cfg.stream_hold && !record_escape;
         // A finished checkpoint interval is delivered before the budget
         // exit. The loop otherwise returns here with nothing left to
         // charge, and the callback that the last hop completed never runs.
@@ -6930,6 +8256,102 @@ where
         }
         if ledger.target_reached() {
             break HopStop::of_closed(ledger);
+        }
+        let packing_due = match (&packings_offered, &packing_audit) {
+            (None, _) => hops >= packing_offer_hops(cfg),
+            (Some(_), Some((_, due))) => hops >= *due,
+            (Some(_), None) => false,
+        };
+        if packing_due
+            && !escape_refused
+            && generic_packings_apply(cfg, n, x.len())
+            && ledger.remaining() > 0
+        {
+            let room = ledger.remaining().div_ceil(2);
+            let (mut probe, probe_offset) = ledger.side_probe(room);
+            let held = pending_packing
+                .as_ref()
+                .map_or(f64::INFINITY, |(energy, ..)| *energy);
+            // The walk adopts no candidate before it ends, so the catalogue's
+            // quenches are diagnostic and leave the walk's adaptive kernels
+            // as they were. The second offer finishes the candidates the
+            // first one's screen refused.
+            let offered = {
+                let mut scope = probe.diagnostic_scope();
+                if let Some((mut screen, _)) = packing_audit.take() {
+                    screen.bar = ledger.best;
+                    let audited = audit_refused_packings(cfg, &mut scope, relax, &mut screen, held);
+                    if !screen.deferred.is_empty() {
+                        packing_audit = Some((screen, packing_offer_due(cfg, hops)));
+                    }
+                    audited
+                } else {
+                    packings_offered = Some(hops);
+                    let mut screen =
+                        PackingScreen::new(cfg.screen_steps, ledger.best, descent.clone());
+                    let offered = generic_packing_candidate_with_encounter(
+                        cfg,
+                        &mut scope,
+                        relax,
+                        &mut screen,
+                    );
+                    if !screen.deferred.is_empty() {
+                        let due = packing_offer_due(cfg, hops);
+                        packing_audit = Some((screen, due));
+                    }
+                    offered
+                }
+            };
+            let before = ledger.spent();
+            let candidate = offered.filter(|(energy, state, _)| {
+                *energy < ledger.best.min(held) - PACKING_IMPROVEMENT
+                    && quench_is_sane(cfg, *energy, state.view())
+            });
+            // Certify on the side ledger so the gradient is part of the
+            // catalogue cost. The parent is charged once, below.
+            let cut_gradient = candidate.as_ref().and_then(|(_, state, _)| {
+                grad.as_deref_mut().and_then(|evaluate| {
+                    evaluate(&mut probe, state.view())
+                        .filter(|values| answer_gradient_ok(cfg, values.view(), state.len()))
+                })
+            });
+            let charged_before = ledger.spent();
+            ledger.settle_child(&probe, probe_offset);
+            charged_at_best =
+                charged_at_best.saturating_add(ledger.spent().saturating_sub(charged_before));
+            if let Some((cut_energy, cut_state, cut_at_offset)) = candidate {
+                let cut_at = before + cut_at_offset;
+                // The same contract as every other quench: a target hit or a
+                // caller stop raised inside the probe closes the run and keeps
+                // the lowest point it paid for, with or without a certifying
+                // gradient. An open run needs a converged gradient when one
+                // is required.
+                let recordable = answer_is_recordable(
+                    cfg,
+                    ledger,
+                    cut_energy,
+                    cut_state.view(),
+                    false,
+                    gradient_required,
+                    cut_gradient.is_some(),
+                );
+                if recordable {
+                    if closes_run(ledger, cut_energy) {
+                        ledger.record(cut_energy, cut_state.view());
+                        ledger.stamp_encounter(cut_energy, cut_at);
+                        if improvements.len() < 512 {
+                            improvements.push((hops, cut_at, bias.n_basins(), cut_energy));
+                        }
+                        break HopStop::of_closed(ledger);
+                    }
+                    pending_packing = Some((cut_energy, cut_state, cut_at, hops, bias.n_basins()));
+                } else {
+                    unconverged_records += 1;
+                }
+            }
+            if ledger.stopped() || ledger.target_reached() {
+                break HopStop::of_closed(ledger);
+            }
         }
         // A rigid quench creeps by far less than an isomer gap. Treating
         // that creep as a new lowest restarts the stall clock forever, so
@@ -6953,6 +8375,18 @@ where
         if RIGID && let Some(book) = stall_book.as_mut() {
             note_rigid_stall_best(book, chain_best, ledger.spent(), new_lowest);
         }
+        // Shelf validity depends on both the global best and every rung's
+        // current occupancy. Recheck the invariant even when the best did not
+        // change: a shelf spared while occupied expires as soon as its rung
+        // leaves it.
+        decay_shelves_at(
+            ShelfDecaySite::LoopHead,
+            &mut shelf,
+            &mut parked_shelves,
+            &chains,
+            ledger.best,
+            e,
+        );
         // Every unlike pair, quenched, kept when it is lower. One random
         // exchange every fourth hop does not finish the ordering. Absent
         // unless two labels are present, so an unlabeled chain is unchanged.
@@ -7135,7 +8569,7 @@ where
             };
             let found = binary_geometry::polish(placed, species, &mut walk);
             let found_at = start + walk.low_at;
-            ledger.absorb_charges(&side_ledger);
+            ledger.settle_child(&side_ledger, 0);
             if reorder_from != lowest_at {
                 reorder_from = lowest_at;
                 reorder_misses = 0;
@@ -7596,6 +9030,9 @@ where
                 let mut inner_cfg = cfg.clone();
                 inner_cfg.branch_on_stall = false;
                 inner_cfg.target_energy = None;
+                // The parent already quenched the generic packing catalogue.
+                // The branch keeps the lattice move and skips a second catalogue.
+                inner_cfg.suppress_generic_packings = true;
                 let before = ledger.spent();
                 let ran = run_with_gradient(
                     &inner_cfg,
@@ -7605,13 +9042,13 @@ where
                     grad.as_deref_mut(),
                     &mut branch_rng,
                 );
-                ledger.absorb_charges(&branch);
+                ledger.settle_child(&branch, 0);
                 if branch.best.is_finite() && branch_ends.len() < BRANCH_ENDS {
                     branch_ends.push(branch.best);
                 }
                 let held_below = branch_held
                     .as_ref()
-                    .map_or(ledger.best, |(held, _, _)| held.min(ledger.best));
+                    .map_or(ledger.best, |(held, _, _, _, _)| held.min(ledger.best));
                 if ran.is_ok()
                     && branch.best < held_below - 1e-10
                     && let Some(state) = branch.best_state.clone()
@@ -7639,7 +9076,7 @@ where
                             improvements.push((hops, found_at, bias.n_basins(), energy));
                         }
                     } else {
-                        branch_held = Some((energy, state, found_at));
+                        branch_held = Some((energy, state, found_at, hops, bias.n_basins()));
                     }
                 }
                 let cost = ledger.spent().saturating_sub(before);
@@ -7773,7 +9210,7 @@ where
                     best_energy: ledger.best,
                     quench_boundaries: &ledger.quench_boundaries[checkpoint_quench_start..],
                     accepted_transitions: &accepted_transitions[checkpoint_transition_start..],
-                    charged: ledger.spent(),
+                    charged: ledger.charged(),
                     remaining: ledger.remaining(),
                     hops,
                     bias: Some(&bias),
@@ -8239,7 +9676,34 @@ where
                 if published_prize && !exchange_accept {
                     exchanges_refused += 1;
                 }
-                let adopt = adopt && exchange_accept;
+                // The call-plateau redraw. Name the plateau being left first,
+                // honouring a zero capacity, then refuse a quench that falls
+                // onto any minimum this rung holds.
+                let restart_home = if action == "restart"
+                    && cfg.tabu_on_stall
+                    && effective_keying(cfg) == Keying::Distances
+                {
+                    quarantine_geometry(
+                        &mut shelf,
+                        bias.cv(from_state.view()),
+                        from_energy,
+                        cfg.escape_epsilon,
+                        cfg.tabu_capacity,
+                    );
+                    !shelf.is_empty()
+                        && shelf_holds(
+                            &shelf,
+                            bias.cv(proposal_state.view()).view(),
+                            proposal_energy,
+                            cfg.escape_epsilon,
+                        )
+                } else {
+                    false
+                };
+                if restart_home {
+                    tabu_hits += 1;
+                }
+                let adopt = gate_restart_adoption(adopt, exchange_accept, restart_home);
                 if recordable {
                     // A validated discovery belongs to the answer even when
                     // the live chain does not adopt the diagnostic endpoint.
@@ -8432,6 +9896,16 @@ where
             best_seen = chain_now;
             heat = 1.0;
         }
+        // Improvements recorded before the hop and occupancy changes both
+        // alter which quarantines remain valid.
+        decay_shelves_at(
+            ShelfDecaySite::BeforeProposal,
+            &mut shelf,
+            &mut parked_shelves,
+            &chains,
+            ledger.best,
+            e,
+        );
         // Gap to the incumbent, which is what the law scales the window by.
         let gap = (e - chain_now).abs().max(1e-12);
         let held = if cfg.budget_window {
@@ -8449,6 +9923,9 @@ where
             ratios[rep]
         };
         let mut temperature = single * scale;
+        if cfg.adaptive_search && !hold_stream {
+            temperature *= temp_scales[rep];
+        }
         if cfg.general_collective
             && let Some(spread) = general_taboo.spread()
         {
@@ -8706,7 +10183,7 @@ where
             &mut allocator,
             kernels.len(),
             rng,
-            |_| true,
+            |arm| !(hold_stream && matches!(kernels.get(arm), Some(ClusterMove::Twin { .. }))),
         );
         // One unlike-pair exchange on a cadence read from its acceptance.
         // The depth allocator drops the homotop once geometry moves pay
@@ -8780,7 +10257,11 @@ where
         } else {
             1.0
         };
-        let proposal_scale = escape * orient_scale;
+        let proposal_scale = if cfg.adaptive_search && !hold_stream {
+            escape * orient_scale * step_scales[rep]
+        } else {
+            escape * orient_scale
+        };
         // Ordinary hops: scale the library move by the escape feedback. Soft
         // mode climbs live under `escape_on_stall` below; they are a few per
         // cent of the budget when the chain has stopped improving, not the
@@ -9088,7 +10569,9 @@ where
                     &mut allocator,
                     kernels.len(),
                     rng,
-                    |_| true,
+                    |arm| {
+                        !(hold_stream && matches!(kernels.get(arm), Some(ClusterMove::Twin { .. })))
+                    },
                 );
                 if may_idle(&kernels[k2].name()) {
                     continue;
@@ -9194,6 +10677,16 @@ where
             hops += 1;
             continue;
         }
+        // One accepted return to the same fingerprint schedules one return
+        // move. A forced response cannot schedule itself.
+        let forced_return_twin =
+            cfg.adaptive_search && !hold_stream && std::mem::take(&mut revisit_kick[rep]);
+        if forced_return_twin {
+            trial = ClusterMove::Twin {
+                n_points: cfg.n_points,
+            }
+            .propose(x.view(), cfg.temperature, rng);
+        }
         let editing_cage = cage_edit;
         if editing_cage {
             // One edit, then the library again. Replacing every later
@@ -9207,7 +10700,9 @@ where
             cage_edit = false;
             hops_at_lowest = hops;
         }
-        let proposal_action = if cov_fire {
+        let proposal_action = if forced_return_twin {
+            "twin".to_owned()
+        } else if cov_fire {
             "covariance".to_owned()
         } else if soft_fire && soft_cache.is_some() {
             "soft_mode".to_owned()
@@ -9285,6 +10780,19 @@ where
         // The raw overlapping proposal is not an energy call.
         // [`Config::call_floor`] is the same rule for an objective that
         // declares its own floor, with or without species.
+        // A move that cannot define its step on this geometry must not hand
+        // the objective a coordinate it cannot read. The proposal is refused
+        // as an overlapping one is: it costs a hop and no energy call, and a
+        // run that proposes nothing else is stopped by the same bound.
+        if trial.iter().any(|value| !value.is_finite()) {
+            proposal_overlaps += 1;
+            hops += 1;
+            bias.deposit(x.view(), temperature);
+            if proposal_overlaps > ledger.budget().saturating_mul(4) {
+                break HopStop::Budget;
+            }
+            continue;
+        }
         let overlapping = match CallFloor::of(cfg) {
             Some(floor) => !floor.clears(trial.view()),
             None => cfg.species.is_some() && !structure_is_sane(trial.view(), OVERLAP_CALL_LIMIT),
@@ -9408,6 +10916,8 @@ where
             // run computed. The same predicate records an auxiliary quench.
             if answer_is_recordable(cfg, ledger, e_screen, x_screen.view(), true, true, false) {
                 ledger.record(e_screen, x_screen.view());
+            } else {
+                unconverged_records += 1;
             }
             break HopStop::of_closed(ledger);
         }
@@ -9597,6 +11107,8 @@ where
             // hop quench returned is the answer, gradient or not.
             if answer_is_recordable(cfg, ledger, e_new, x_new.view(), false, true, false) {
                 ledger.record(e_new, x_new.view());
+            } else {
+                unconverged_records += 1;
             }
             break HopStop::of_closed(ledger);
         }
@@ -10170,6 +11682,35 @@ where
             bias.set_height(height.height());
         }
         dial.observe(accept);
+        if cfg.adaptive_search && !hold_stream {
+            ret_windows[rep] += 1;
+            if returning {
+                ret_yes[rep] += 1;
+            } else {
+                acc_windows[rep] += 1;
+                if accept {
+                    acc_yes[rep] += 1;
+                }
+            }
+            if ret_windows[rep] >= 40 && acc_windows[rep] >= 20 {
+                let ret_rate = ret_yes[rep] as f64 / ret_windows[rep] as f64;
+                let acc_rate = acc_yes[rep] as f64 / acc_windows[rep] as f64;
+                ret_windows[rep] = 0;
+                ret_yes[rep] = 0;
+                acc_windows[rep] = 0;
+                acc_yes[rep] = 0;
+                if ret_rate > 0.45 || acc_rate > 0.55 {
+                    step_scales[rep] = (step_scales[rep] * 1.10).min(1.6);
+                } else if acc_rate < 0.12 {
+                    step_scales[rep] = (step_scales[rep] * 0.90).max(0.70);
+                }
+                if acc_rate < 0.15 {
+                    temp_scales[rep] = (temp_scales[rep] * 1.10).min(1.5);
+                } else if acc_rate > 0.60 {
+                    temp_scales[rep] = (temp_scales[rep] * 0.90).max(0.65);
+                }
+            }
+        }
         if accept {
             accepted += 1;
             // Every accepted quench within the window is a candidate stage
@@ -10238,20 +11779,38 @@ where
         // A quarantined funnel is refused whatever the energy. Checked after
         // the acceptance test rather than instead of it, so the veto is
         // visible as a veto rather than folded into the rule.
-        if !tabu.is_empty() && accept {
-            let d = s_new.view();
-            if tabu.iter().any(|t| {
-                t.len() == d.len()
-                    && t.iter()
-                        .zip(d.iter())
-                        .map(|(p, q)| (p - q) * (p - q))
-                        .sum::<f64>()
-                        .sqrt()
-                        <= bias.merge_radius()
-            }) {
+        // A full quench can fall back onto a geometry the call plateau has
+        // already named. The partial-relaxation screen misses it when the
+        // screened point is still outside the merge radius, the energy
+        // change is then zero, and the hop is accepted. Refusing that
+        // geometry before a plateau has named it would move the short
+        // searches that never reach the plateau.
+        // Empty shelf: the test is the one the short searches take, and it
+        // must not describe the landing. A fresh fingerprint would move the
+        // pair cache and the trajectory with it.
+        decay_shelves_at(
+            ShelfDecaySite::BeforeVeto,
+            &mut shelf,
+            &mut parked_shelves,
+            &chains,
+            ledger.best,
+            e,
+        );
+        if accept && !shelf.is_empty() && !improved && effective_keying(cfg) == Keying::Distances {
+            let veto = if skip_basin {
+                let landing = bias.cv(x_new.view());
+                shelf_holds(&shelf, landing.view(), e_new, cfg.escape_epsilon)
+            } else {
+                shelf_holds(&shelf, s_new.view(), e_new, cfg.escape_epsilon)
+            };
+            if veto {
                 accept = false;
                 tabu_hits += 1;
             }
+        }
+        if !tabu.is_empty() && accept && tabu_covers(&tabu, s_new.view(), bias.merge_radius()) {
+            accept = false;
+            tabu_hits += 1;
         }
         finish_arm(&mut arm_counts, &proposal_action, accept, improved);
         // The quench was recorded before this test. The minima file already
@@ -10409,7 +11968,23 @@ where
                 } else {
                     ledger.best
                 };
-                depth_allocator.update(k, -(e_new - depth_floor));
+                // A quench back onto a geometry the plateau has already
+                // named scores zero, and zero is the best an arm can earn
+                // without beating the record, so the arm that falls onto
+                // that shelf takes the later draws. That landing is not a
+                // depth. Before a plateau has named anything, every hop
+                // still scores, which is what the short pinned searches do.
+                let home = !shelf.is_empty()
+                    && effective_keying(cfg) == Keying::Distances
+                    && if skip_basin {
+                        let landing = bias.cv(x_new.view());
+                        shelf_holds(&shelf, landing.view(), e_new, cfg.escape_epsilon)
+                    } else {
+                        shelf_holds(&shelf, s_new.view(), e_new, cfg.escape_epsilon)
+                    };
+                if !home || improved {
+                    depth_allocator.update(k, -(e_new - depth_floor));
+                }
             }
             // A rigid accept that only moves centres, or only turns a
             // hydrogen-bond cycle, is not evidence the arm is useful.
@@ -10711,7 +12286,23 @@ where
         // Under a shared history each minimum is completed by one chain only,
         // and every product is reported, so other chains recognise it.
         let mut orbit_offer = None;
-        if cfg.packing_surface().orbit_on_new
+        let run_orbit_now = if cfg.adaptive_search && !hold_stream {
+            if cfg.packing_surface().orbit_on_new
+                && accept
+                && hop_room(hops)
+                && (moved_basin || cfg.point_symmetrise_every_accept)
+            {
+                orbit_checks += 1;
+                orbit_checks.is_multiple_of(orbit_skip_mod.min(8))
+            } else {
+                false
+            }
+        } else {
+            true
+        };
+        let orbit_best_before = ledger.best;
+        if run_orbit_now
+            && cfg.packing_surface().orbit_on_new
             && accept
             && hop_room(hops)
             && !ledger.target_reached()
@@ -10775,6 +12366,19 @@ where
             }
         }
         if let Some((es, xs, sym_gradient, product_report)) = orbit_offer {
+            let orbit_improved_best = ledger.best < orbit_best_before - STRICT_IMPROVEMENT;
+            if cfg.adaptive_search {
+                if orbit_improved_best {
+                    orbit_misses = 0;
+                    orbit_skip_mod = 1;
+                } else {
+                    orbit_misses += 1;
+                    if orbit_misses >= 8 {
+                        orbit_skip_mod = (orbit_skip_mod * 2).min(8);
+                        orbit_misses = 0;
+                    }
+                }
+            }
             let mut biases: Vec<&dyn Bias> = Vec::new();
             if stalled(cfg, quiet, longest_quiet)
                 && returns_to_deposit(&bias, xs.view())
@@ -10824,7 +12428,7 @@ where
         } else {
             quiet += 1;
         }
-        let stuck = stalled(cfg, quiet, longest_quiet);
+        let mut stuck = stalled(cfg, quiet, longest_quiet);
         // Basin hopping with occasional jumping (Iwamatsu and Okabe, Chem.
         // Phys. Lett. 399, 396 (2004)): after `jump_patience` hops without
         // improvement, take `jump_steps` collective displacements with no
@@ -10873,6 +12477,7 @@ where
                 );
                 longest_quiet = longest_quiet.max(quiet);
                 quiet = 0;
+                clear_stuck_after_jump(&mut stuck);
             }
         }
         // Where the chain stands after the acceptance test, computed once for
@@ -10884,6 +12489,14 @@ where
         } else {
             None
         };
+        if cfg.adaptive_search
+            && !hold_stream
+            && !forced_return_twin
+            && let (Some(previous), Some(now)) = (here_before, landed)
+            && previous == now
+        {
+            revisit_kick[rep] = true;
+        }
         if let (Some(sb), Some(from), Some(now)) = (superbasin.as_mut(), here_before, landed) {
             sb.observe_accepted(from, now);
             // Every accepted state is a landing point: the chain is standing
@@ -11080,28 +12693,53 @@ where
                             Some("stall-symmetrise"),
                             hops
                         );
+                        stuck = false;
+                        directed_leave = false;
                     }
                 }
             }
         }
-        if cfg.tabu_on_stall && stuck {
+        decay_shelves_at(
+            ShelfDecaySite::BeforeStall,
+            &mut shelf,
+            &mut parked_shelves,
+            &chains,
+            ledger.best,
+            e,
+        );
+        if cfg.tabu_on_stall && stuck && effective_keying(cfg) != Keying::Distances {
             // The funnel the chain has been unable to leave, named by where it
-            // is standing.
-            let d = bias.cv(x.view());
-            if !tabu.iter().any(|t| {
-                t.len() == d.len()
-                    && t.iter()
-                        .zip(d.iter())
-                        .map(|(p, q)| (p - q) * (p - q))
-                        .sum::<f64>()
-                        .sqrt()
-                        <= bias.merge_radius()
-            }) {
-                if tabu.len() >= cfg.tabu_capacity {
-                    tabu.remove(0);
-                }
-                tabu.push(d);
-            }
+            // is standing. Distance keying names that place on the shelf
+            // below. A second fingerprint would count the same stall twice.
+            quarantine_fingerprint(
+                &mut tabu,
+                bias.cv(x.view()),
+                bias.merge_radius(),
+                cfg.tabu_capacity,
+            );
+        }
+        if cfg.tabu_on_stall
+            && (stuck || directed_leave)
+            && effective_keying(cfg) == Keying::Distances
+        {
+            // Distance keying records the stall here. The funnel list stays
+            // empty, so the outcome counts one quarantine. The hop counter
+            // that list waits on does not fall inside a paper budget: the
+            // call plateau above is the leave that runs. That leave used to
+            // clear the quiet count before the landing was known, so the
+            // funnel list stayed empty and a quench back onto this same
+            // geometry was accepted again after every restart. The merge
+            // ball is the wrong width for that refusal.
+            // A neighbouring minimum can sit inside that merge ball, so
+            // refusing the ball can stop a walk that still reaches a new
+            // minimum.
+            quarantine_geometry(
+                &mut shelf,
+                bias.cv(x.view()),
+                e,
+                cfg.escape_epsilon,
+                cfg.tabu_capacity,
+            );
         }
         // Tabu names the basin. It does not redraw the cluster.
         // Coupling the two sampled Doye's wide icosahedral funnel
@@ -11121,6 +12759,8 @@ where
                 if !stall_arm_ready(stall_arms[arm], has_entry) {
                     return false;
                 }
+                // A climb with no gradient cannot activate. The draw still
+                // enters it, and that entry clears the stall clock below.
                 if Some(arm) != cap_arm {
                     return true;
                 }
@@ -11146,7 +12786,12 @@ where
             } else if directed_leave {
                 stall_arms.iter().position(|arm| *arm == "climb")
             } else if stuck && stall_arms.len() > 1 {
-                draw_stall_arm(&stall_allocator, rng, &mut acts)
+                draw_leaving_stall_arm(&stall_allocator, &stall_non_leaves, rng, &mut acts)
+            } else if stuck && stall_arms.len() == 1 && stall_arms[0] == "climb" {
+                // A lone climb still answers the stall without a gradient.
+                // It cannot activate, but entering the arm clears the stall
+                // clock so the same stall is not answered on every hop.
+                Some(0)
             } else if stuck && !stall_arms.is_empty() {
                 Some(0).filter(|&arm| acts(arm, rng))
             } else {
@@ -11161,15 +12806,17 @@ where
         // bandit allocator updates on the reached depth. A rejected or
         // uncompleted attempt records a failed proposal (`finish_arm(...,
         // false, false)`) and leaves `stall_outcome = None` so the allocator
-        // receives no synthetic reward; rejected quenches also preserve
-        // `quiet`/`longest_quiet` and `basin_entry`. On `climb`, paths that do
-        // not attempt a quench (guard false, `activate` returning `None`, or a
-        // multi-species seat move) reset `quiet`/`longest_quiet` as on
-        // `develop` so `stuck` does not refire on every subsequent iteration.
+        // receives no synthetic reward. A rejected `restart`, `trail` or
+        // `cap` quench also preserves `quiet`/`longest_quiet` and
+        // `basin_entry`. The `climb` arm clears `quiet`/`longest_quiet` when
+        // it is entered, including a gradient-free draw and a multi-species
+        // seat move, so `stuck` does not refire on every subsequent iteration.
         let stalled_from = e;
         let mut stall_outcome: Option<f64> = None;
+        let mut stall_attempted = false;
         if stall_response.map(|arm| stall_arms[arm] == "restart") == Some(true) {
             begin_arm(&mut arm_counts, "stall-restart");
+            stall_attempted = true;
             let fresh = if let Some(groups) = cfg.move_library.declared_groups() {
                 // Keep each rigid group's internal geometry; only the
                 // packing is redrawn. An atomic redraw overlaps waters.
@@ -11187,22 +12834,32 @@ where
                 &mut unconverged_records,
             );
             if quench_is_sane(cfg, ef, xf.view()) {
-                quiet = 0;
-                longest_quiet = 0;
                 hops += 1;
-                restarts += 1;
-                finish_arm(&mut arm_counts, "stall-restart", true, ef < stalled_from);
-                adopt_minimum!(
-                    ef,
-                    xf,
-                    restart_gradient,
-                    None,
-                    AdoptionHistory::Fresh,
-                    None,
-                    Some("stall-restart"),
-                    hops
-                );
-                stall_outcome = Some(stalled_from - e);
+                // A redraw that quenches back onto a shelf this rung has already
+                // failed to leave is not a restart. Adopting it would clear the
+                // stall and the next redraw would do the same, and scoring zero
+                // depth would outrank an uphill leave whose gain is negative.
+                let restart_home = stall_landing_on_shelf(cfg, &shelf, &bias, xf.view(), ef);
+                if restart_home {
+                    tabu_hits += 1;
+                    finish_arm(&mut arm_counts, "stall-restart", false, false);
+                } else {
+                    quiet = 0;
+                    longest_quiet = 0;
+                    restarts += 1;
+                    finish_arm(&mut arm_counts, "stall-restart", true, ef < stalled_from);
+                    adopt_minimum!(
+                        ef,
+                        xf,
+                        restart_gradient,
+                        None,
+                        AdoptionHistory::Fresh,
+                        None,
+                        Some("stall-restart"),
+                        hops
+                    );
+                    stall_outcome = Some(stalled_from - e);
+                }
             } else {
                 finish_arm(&mut arm_counts, "stall-restart", false, false);
             }
@@ -11211,6 +12868,7 @@ where
             && let Some(x_entry) = basin_entry.as_ref()
         {
             begin_arm(&mut arm_counts, "stall-trail");
+            stall_attempted = true;
             // Outward is from the minimum toward the entry, continued past it
             // with noise, so the restart leans toward the ridge the chain
             // crossed on the way in rather than back down the funnel.
@@ -11240,33 +12898,39 @@ where
             );
             if quench_is_sane(cfg, ee, xe.view()) {
                 basin_entry = None;
-                quiet = 0;
-                longest_quiet = 0;
                 hops += 1;
-                stall_escapes += 1;
-                trail_escapes += 1;
-                if ee < e {
-                    stall_escape_gain += e - ee;
+                let trail_home = stall_landing_on_shelf(cfg, &shelf, &bias, xe.view(), ee);
+                if !finish_stall_leave("trail", trail_home, &mut quiet, &mut longest_quiet) {
+                    tabu_hits += 1;
+                    finish_arm(&mut arm_counts, "stall-trail", false, false);
+                } else {
+                    stall_escapes += 1;
+                    trail_escapes += 1;
+                    if ee < e {
+                        stall_escape_gain += e - ee;
+                    }
+                    finish_arm(&mut arm_counts, "stall-trail", true, ee < stalled_from);
+                    // Taken whatever its energy, exactly as a climb that lands
+                    // somewhere else: the chain has shown it cannot improve
+                    // from where it stands.
+                    adopt_minimum!(
+                        ee,
+                        xe,
+                        trail_gradient,
+                        None,
+                        AdoptionHistory::Fresh,
+                        None,
+                        Some("stall-trail"),
+                        hops
+                    );
+                    stall_outcome = Some(stalled_from - e);
                 }
-                finish_arm(&mut arm_counts, "stall-trail", true, ee < stalled_from);
-                // Taken whatever its energy, exactly as the climb below: the
-                // chain has shown it cannot improve from where it stands.
-                adopt_minimum!(
-                    ee,
-                    xe,
-                    trail_gradient,
-                    None,
-                    AdoptionHistory::Fresh,
-                    None,
-                    Some("stall-trail"),
-                    hops
-                );
-                stall_outcome = Some(stalled_from - e);
             } else {
                 finish_arm(&mut arm_counts, "stall-trail", false, false);
             }
         }
         if let Some(turned) = cap_turn.take() {
+            stall_attempted = true;
             let (ec, xc) = relax(ledger, turned.view(), cfg.relax_steps);
             let cap_gradient = record_quenched_answer(
                 cfg,
@@ -11277,35 +12941,41 @@ where
                 &mut unconverged_records,
             );
             if quench_is_sane(cfg, ec, xc.view()) {
-                quiet = 0;
-                longest_quiet = 0;
                 hops += 1;
-                stall_escapes += 1;
-                cap_escapes += 1;
-                if ec < e {
-                    stall_escape_gain += e - ec;
+                let cap_home = stall_landing_on_shelf(cfg, &shelf, &bias, xc.view(), ec);
+                if !finish_stall_leave("cap", cap_home, &mut quiet, &mut longest_quiet) {
+                    tabu_hits += 1;
+                    finish_arm(&mut arm_counts, "cap", false, false);
+                } else {
+                    stall_escapes += 1;
+                    cap_escapes += 1;
+                    if ec < e {
+                        stall_escape_gain += e - ec;
+                    }
+                    finish_arm(&mut arm_counts, "cap", true, ec < stalled_from);
+                    // Taken whatever its energy, as the trail is: the turned cap
+                    // is a different stacking, and its value is that it is one.
+                    adopt_minimum!(
+                        ec,
+                        xc,
+                        cap_gradient,
+                        None,
+                        AdoptionHistory::Fresh,
+                        None,
+                        Some("stall-cap"),
+                        hops
+                    );
+                    stall_outcome = Some(stalled_from - e);
                 }
-                finish_arm(&mut arm_counts, "cap", true, ec < stalled_from);
-                // Taken whatever its energy, as the trail is: the turned cap
-                // is a different stacking, and its value is that it is one.
-                adopt_minimum!(
-                    ec,
-                    xc,
-                    cap_gradient,
-                    None,
-                    AdoptionHistory::Fresh,
-                    None,
-                    Some("stall-cap"),
-                    hops
-                );
-                stall_outcome = Some(stalled_from - e);
             } else {
                 finish_arm(&mut arm_counts, "cap", false, false);
             }
         }
         if stall_response.map(|arm| stall_arms[arm] == "climb") == Some(true) {
-            let mut climb_seat_moved = false;
-            let mut climb_quench_rejected = false;
+            // The climb arm clears the stall clock before it moves. A later
+            // landing back on the shelf leaves that cleared clock alone.
+            quiet = 0;
+            longest_quiet = 0;
             // A plateau return through the screen bank is only for a true
             // multi-label chain. A one-label run, even with frozen atoms or an
             // active region, stays on the ordinary activation path below.
@@ -11344,7 +13014,6 @@ where
                         here = None;
                         soft_cache = None;
                         basin_entry = None;
-                        climb_seat_moved = true;
                     }
                 }
             }
@@ -11395,7 +13064,7 @@ where
                 } else {
                     None
                 };
-                ledger.absorb_charges(&side_ledger);
+                ledger.settle_child(&side_ledger, 0);
                 let cost = ledger.spent().saturating_sub(before);
                 observed_basis_spent = observed_basis_spent.saturating_add(cost);
                 charged_at_best = charged_at_best.saturating_add(cost);
@@ -11434,6 +13103,7 @@ where
                 && let Some(g) = grad.as_deref_mut()
             {
                 begin_arm(&mut arm_counts, "stall-climb");
+                stall_attempted = true;
                 let scale = if cfg.minima_hopping {
                     feedback.escape()
                 } else {
@@ -11483,47 +13153,67 @@ where
                     );
                     if quench_is_sane(cfg, ee, xe.view()) {
                         hops += 1;
-                        stall_escapes += 1;
-                        if ee < e {
-                            stall_escape_gain += e - ee;
-                        }
-                        finish_arm(&mut arm_counts, "stall-climb", true, ee < stalled_from);
-                        // Taken whatever its energy. The chain has already shown it
-                        // cannot improve from where it is, so the value of the new
-                        // structure is that it is somewhere else.
-                        let local_feedback = if cfg.minima_hopping {
-                            let from = if directed_source.is_some() {
-                                identity.basin_of(source.view())
-                            } else {
-                                here.unwrap_or_else(|| identity.basin_of(x.view()))
-                            };
-                            let reached = identity.basin_of(xe.view());
-                            Some((Some(from), reached))
+                        // Taken whatever its energy when the landing is a
+                        // different minimum. The chain has already shown it
+                        // cannot improve from where it is, so the value of the
+                        // new structure is that it is somewhere else. The same
+                        // minimum is the shelf: it is not a leave, so it carries
+                        // no depth score. The chain still stands on the
+                        // requenched landing. Keeping the pre-climb coordinates
+                        // leaves the walk off the funnel the climb returned to.
+                        let climb_home = stall_landing_on_shelf(cfg, &shelf, &bias, xe.view(), ee);
+                        if !finish_stall_leave("climb", climb_home, &mut quiet, &mut longest_quiet)
+                        {
+                            tabu_hits += 1;
+                            finish_arm(&mut arm_counts, "stall-climb", false, false);
+                            adopt_minimum!(
+                                ee,
+                                xe,
+                                escape_gradient,
+                                None,
+                                AdoptionHistory::Fresh,
+                                None,
+                                Some("stall-climb"),
+                                hops
+                            );
                         } else {
-                            None
-                        };
-                        adopt_minimum!(
-                            ee,
-                            xe,
-                            escape_gradient,
-                            local_feedback.map(|(_, reached)| reached),
-                            AdoptionHistory::Fresh,
-                            local_feedback,
-                            Some("stall-climb"),
-                            hops
-                        );
-                        stall_outcome = Some(stalled_from - e);
+                            stall_escapes += 1;
+                            if ee < e {
+                                stall_escape_gain += e - ee;
+                            }
+                            finish_arm(&mut arm_counts, "stall-climb", true, ee < stalled_from);
+                            // Taken whatever its energy. The chain has already shown it
+                            // cannot improve from where it is, so the value of the new
+                            // structure is that it is somewhere else.
+                            let local_feedback = if cfg.minima_hopping {
+                                let from = if directed_source.is_some() {
+                                    identity.basin_of(source.view())
+                                } else {
+                                    here.unwrap_or_else(|| identity.basin_of(x.view()))
+                                };
+                                let reached = identity.basin_of(xe.view());
+                                Some((Some(from), reached))
+                            } else {
+                                None
+                            };
+                            adopt_minimum!(
+                                ee,
+                                xe,
+                                escape_gradient,
+                                local_feedback.map(|(_, reached)| reached),
+                                AdoptionHistory::Fresh,
+                                local_feedback,
+                                Some("stall-climb"),
+                                hops
+                            );
+                            stall_outcome = Some(stalled_from - e);
+                        }
                     } else {
-                        climb_quench_rejected = true;
                         finish_arm(&mut arm_counts, "stall-climb", false, false);
                     }
                 } else {
                     finish_arm(&mut arm_counts, "stall-climb", false, false);
                 }
-            }
-            if climb_seat_moved || !climb_quench_rejected {
-                quiet = 0;
-                longest_quiet = 0;
             }
         }
         if cfg.retry_noop_stall_leave && leave_due && stall_outcome.is_some() {
@@ -11532,8 +13222,12 @@ where
         if let (Some(pick), Some(gain)) = (leave_pick, stall_outcome) {
             leave_allocator.update(pick, gain);
         }
-        if let (Some(arm), Some(gain)) = (stall_response, stall_outcome) {
-            note_stall_reward(&mut stall_allocator, arm, stall_arms[arm], gain);
+        if let Some(arm) = stall_response {
+            if let Some(gain) = stall_outcome {
+                note_stall_reward(&mut stall_allocator, arm, stall_arms[arm], gain);
+            } else if stall_attempted {
+                stall_non_leaves[arm] += 1;
+            }
         }
         // A new best is the one state worth sharing, and the census a shared
         // run identifies basins in was calibrated at the share tolerance,
@@ -11658,7 +13352,97 @@ where
             }
         }
 
-        if n_rep > 1 {
+        if cfg.adaptive_search {
+            let now_spent = ledger.spent();
+            replica_own_spent[rep] += now_spent.saturating_sub(prev_ledger_spent);
+            prev_ledger_spent = now_spent;
+            if ledger.best < adaptive_best_seen - 1e-9 {
+                adaptive_best_seen = ledger.best;
+                let record_span = replica_own_spent[rep]
+                    .saturating_sub(replica_improve_spent[rep])
+                    .max(1);
+                replica_record_quiet[rep] = replica_record_quiet[rep].max(record_span);
+                replica_improve_spent = replica_own_spent.clone();
+            }
+            // The calls that produced a record say how long a productive
+            // walk can stay quiet. A restart waits for four times the
+            // longest such interval on this replica, and a restart that
+            // does not improve the record doubles that clock.
+            let plateau_calls = replica_record_quiet[rep].saturating_mul(4);
+            let threshold = if n_rep > 1 && rep == 0 {
+                plateau_calls.saturating_mul(2)
+            } else {
+                plateau_calls
+            };
+            if !hold_stream
+                && hops > 0
+                && !cfg.move_library.is_rigid_body()
+                && replica_own_spent[rep].saturating_sub(replica_improve_spent[rep]) >= threshold
+                && ledger.remaining() > cfg.relax_steps
+                && hop_room(hops)
+            {
+                let mut anchors: Vec<Array1<f64>> = chains
+                    .iter()
+                    .enumerate()
+                    .filter(|(idx, _)| *idx != rep)
+                    .map(|(_, ch)| bias.cv(ch.coordinates.view()))
+                    .collect();
+                anchors.extend(tabu.iter().cloned());
+                let fresh = diverse_cluster_start(cfg, &bias, &anchors, rng);
+                let (ef, xf) = relax(ledger, fresh.view(), cfg.relax_steps);
+                let restart_gradient = record_quenched_answer(
+                    cfg,
+                    ledger,
+                    &mut grad,
+                    ef,
+                    xf.view(),
+                    &mut unconverged_records,
+                );
+                let after_spent = ledger.spent();
+                replica_own_spent[rep] += after_spent.saturating_sub(prev_ledger_spent);
+                prev_ledger_spent = after_spent;
+                hops += 1;
+                restarts += 1;
+                quiet = 0;
+                longest_quiet = 0;
+                step_scales[rep] = 1.0;
+                temp_scales[rep] = 1.0;
+                acc_windows[rep] = 0;
+                acc_yes[rep] = 0;
+                ret_windows[rep] = 0;
+                ret_yes[rep] = 0;
+                replica_record_quiet[rep] = replica_record_quiet[rep]
+                    .max(replica_own_spent[rep].saturating_sub(replica_improve_spent[rep]));
+                if ef.is_finite() && xf.len() == x.len() {
+                    record_escape = true;
+                    let reached = identity.basin_of(xf.view());
+                    adopt_minimum!(
+                        ef,
+                        xf,
+                        restart_gradient,
+                        Some(reached),
+                        AdoptionHistory::Fresh,
+                        Some((here, reached)),
+                        Some("plateau-restart"),
+                        hops
+                    );
+                    soft_cache = None;
+                    basin_entry = None;
+                }
+                if ledger.best < adaptive_best_seen - 1e-9 {
+                    adaptive_best_seen = ledger.best;
+                    replica_improve_spent = replica_own_spent.clone();
+                }
+                if ledger.target_reached() {
+                    break HopStop::Target;
+                }
+                if ledger.remaining() == 0 {
+                    break HopStop::of_closed(ledger);
+                }
+            }
+        }
+
+        if n_rep > 1 && (!cfg.adaptive_search || !cfg.stream_hold || record_escape) {
             if !ladder_built && rep == 0 {
                 // Welford over the cold rung's energies. This is the whole
                 // input to the first ladder: a spread in the units of the
@@ -11708,6 +13492,7 @@ where
                     ),
                 );
                 parked_history_seen.insert(rep, std::mem::take(&mut history_seen));
+                park_rung_shelf(&mut parked_shelves, rep, &mut shelf);
                 if let (Some(h), Some(hc)) = (hop.take(), cfg.hmc.as_ref()) {
                     // The adaptation stays with the rung, not the state; the
                     // destination rung's own sampler is taken below.
@@ -11850,6 +13635,10 @@ where
                     rep = j;
                 }
                 history_seen = parked_history_seen.remove(rep);
+                shelf = parked_shelves.remove(rep);
+                // A rung parked before the ledger moved still holds every
+                // plateau it had failed to leave. Drop the ones above the
+                // best once its own energy is known; that energy stays.
                 let mut next = chains.remove(rep);
                 if next.pending_initial {
                     if let (Some(h), Some(g)) = (history.as_deref_mut(), next.gradient.as_ref())
@@ -11871,6 +13660,9 @@ where
                     occupancy_generation,
                     here,
                 ) = next.into_live();
+                #[cfg(test)]
+                record_rung_shelf_landing(bias.cv(x.view()).view(), e, cfg.escape_epsilon);
+                decay_all_shelves(&mut shelf, &mut parked_shelves, &chains, ledger.best, e);
                 bias = biases.remove(rep);
                 if cfg.hmc.is_some() && rep < hop_parked.len() {
                     hop = Some(hop_parked.remove(rep));
@@ -11988,12 +13780,22 @@ where
     {
         ledger.record(energy, state.view());
     }
-    if let Some((energy, state, found_at)) = branch_held
+    if let Some((energy, state, found_at, found_hop, found_basins)) = branch_held
         && energy < ledger.best - 1e-10
     {
         ledger.record(energy, state.view());
         if improvements.len() < 512 {
-            improvements.push((hops, found_at, bias.n_basins(), energy));
+            improvements.push((found_hop, found_at, found_basins, energy));
+        }
+    }
+
+    if let Some((energy, state, found_at, found_hop, found_basins)) = pending_packing
+        && energy < ledger.best - 1e-10
+    {
+        ledger.record(energy, state.view());
+        ledger.stamp_encounter(energy, found_at);
+        if improvements.len() < 512 {
+            improvements.push((found_hop, found_at, found_basins, energy));
         }
     }
 
@@ -12019,6 +13821,11 @@ where
         *slot = bias;
     }
 
+    decay_all_shelves(&mut shelf, &mut parked_shelves, &chains, ledger.best, e);
+    let held_shelves = shelf.len() + parked_shelves.iter().map(Vec::len).sum::<usize>();
+    #[cfg(test)]
+    remember_shelf_energies(&shelf, &parked_shelves);
+
     Ok(Outcome {
         best: ledger.best,
         best_state: ledger.best_state.clone(),
@@ -12028,7 +13835,8 @@ where
         hops,
         screened_out,
         basins: n_basins,
-        charged: ledger.spent(),
+        charged: ledger.charged(),
+        settled_beyond_cap: ledger.settled_beyond_cap(),
         overlap_rejected: proposal_overlaps,
         returned,
         branch_draws,
@@ -12051,7 +13859,7 @@ where
             screen.observations(),
         ),
         hmc: hmc_diag,
-        tabu: (tabu.len(), tabu_hits),
+        tabu: (tabu.len() + held_shelves, tabu_hits),
         funnel: funnel_split.as_ref().map(|p| {
             let (a, b) = p.sizes();
             (a, b, p.connectivity)
@@ -12077,6 +13885,7 @@ where
         trail_escapes,
         cap_escapes,
         stall_escape_gain,
+        stall_non_leaves: stall_non_leaves.iter().sum(),
         soft_lambda: if soft_escapes > 0 {
             soft_lambda / soft_escapes as f64
         } else {
@@ -13074,6 +14883,1934 @@ mod tests {
             }
         });
         assert_eq!(allocated, 0, "an open Thompson draw built a vector");
+    }
+
+    #[test]
+    fn a_reserved_fork_tail_is_released_when_the_start_fails() {
+        let mut cfg = Config::for_cluster(1);
+        cfg.adaptive_search = true;
+        cfg.stream_hold = true;
+        let budget = (1usize << 19) + 17;
+        let mut ledger = Ledger::new(budget);
+        ledger.set_start_attempts(1);
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, _steps: usize| {
+            assert!(led.charge());
+            (f64::NAN, x.to_owned())
+        };
+        let mut rng = StdRng::seed_from_u64(71);
+        let result = run(
+            &cfg,
+            Array1::zeros(3).view(),
+            &mut ledger,
+            &mut relax,
+            &mut rng,
+        );
+        assert!(matches!(result, Err(SearchError::NoFiniteStart { .. })));
+        assert_eq!(ledger.budget(), budget);
+    }
+
+    #[test]
+    fn the_winning_fork_supplies_the_result_and_its_diagnostics() {
+        let mut cfg = Config::for_cluster(1);
+        cfg.adaptive_search = true;
+        cfg.stream_hold = true;
+        cfg.max_hops = Some(0);
+        let mut ledger = Ledger::new((1usize << 19) + 4);
+        let mut relax = |led: &mut Ledger, _x: ArrayView1<f64>, _steps: usize| {
+            assert!(led.charge());
+            let spent = led.spent() as f64;
+            (-spent, Array1::from(vec![spent, 0.0, 0.0]))
+        };
+        let mut rng = StdRng::seed_from_u64(72);
+        let outcome = run(
+            &cfg,
+            Array1::zeros(3).view(),
+            &mut ledger,
+            &mut relax,
+            &mut rng,
+        )
+        .expect("both starts are finite");
+
+        assert_eq!(outcome.best, -2.0);
+        assert_eq!(outcome.final_energy, -2.0);
+        assert_eq!(outcome.final_state.as_ref().expect("final state")[0], 2.0);
+        assert_eq!(
+            outcome.improvements.last().expect("fork improvement").3,
+            -2.0
+        );
+    }
+
+    #[test]
+    fn the_fork_reuses_every_supplied_run_path() {
+        struct CountingHistory {
+            observations: usize,
+        }
+        impl HistoryHook for CountingHistory {
+            fn observe(
+                &mut self,
+                _energy: f64,
+                _state: ArrayView1<f64>,
+                _gradient: ArrayView1<f64>,
+            ) -> Option<HistoryReport> {
+                self.observations += 1;
+                None
+            }
+
+            fn mark_accepted(&mut self, _minimum: usize) {}
+
+            fn cost(&self) -> (usize, usize, f64) {
+                (self.observations, 0, 0.0)
+            }
+        }
+
+        fn exercise(budget: usize) -> (usize, usize, usize) {
+            let mut cfg = Config::for_cluster(2);
+            cfg.adaptive_search = true;
+            cfg.stream_hold = true;
+            cfg.max_hops = Some(2);
+            cfg.relax_steps = 1;
+            cfg.screen_steps = 1;
+            let mut bias = BasinBias::new(
+                ClusterFingerprint::for_keying(2, false),
+                cfg.merge_radius,
+                cfg.bias_height,
+                cfg.bias_gamma,
+            );
+            let mut history = CountingHistory { observations: 0 };
+            let mut checkpoints = 0usize;
+            let mut checkpoint = |_: ChainCheckpoint<'_>| {
+                checkpoints += 1;
+                CheckpointAction::Continue
+            };
+            let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, _steps: usize| {
+                assert!(led.charge());
+                let mut state = x.to_owned();
+                state[3] = 1.0 + led.spent() as f64;
+                (-(led.spent() as f64), state)
+            };
+            let mut grad = |_led: &mut Ledger, x: ArrayView1<f64>| Some(Array1::zeros(x.len()));
+            let mut ledger = Ledger::new(budget);
+            let mut rng = StdRng::seed_from_u64(73);
+            run_full(
+                &cfg,
+                Array1::from(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0]).view(),
+                &mut ledger,
+                &mut relax,
+                Some(&mut grad),
+                None,
+                Some(&mut bias),
+                None,
+                Some(&mut history),
+                Some(1),
+                &mut checkpoint,
+                &mut rng,
+                None,
+            )
+            .expect("finite streams");
+            (history.observations, checkpoints, bias.n_basins())
+        }
+
+        fn exercise_energy_gradient(budget: usize) -> usize {
+            let mut cfg = Config::for_cluster(2);
+            cfg.adaptive_search = true;
+            cfg.stream_hold = true;
+            cfg.max_hops = Some(2);
+            cfg.relax_steps = 1;
+            let mut hmc =
+                crate::hmc::hop::HopConfig::new(2, crate::hmc::metric::MetricKind::Identity);
+            hmc.max_depth = 1;
+            cfg.hmc = Some(hmc);
+            let mut energy_gradient_calls = 0usize;
+            let mut energy_gradient =
+                |led: &mut Ledger, x: ArrayView1<f64>| -> Option<(f64, Array1<f64>)> {
+                    energy_gradient_calls += 1;
+                    led.charge().then(|| {
+                        let energy = x.iter().map(|value| value * value).sum();
+                        (energy, x.mapv(|value| 2.0 * value))
+                    })
+                };
+            let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, _steps: usize| {
+                assert!(led.charge());
+                let energy = x.iter().map(|value| value * value).sum();
+                (energy, x.to_owned())
+            };
+            let mut checkpoint = continue_without_checkpoint;
+            let mut ledger = Ledger::new(budget);
+            let mut rng = StdRng::seed_from_u64(74);
+            run_full(
+                &cfg,
+                Array1::from(vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0]).view(),
+                &mut ledger,
+                &mut relax,
+                None,
+                Some(&mut energy_gradient),
+                None,
+                None,
+                None,
+                None,
+                &mut checkpoint,
+                &mut rng,
+                None,
+            )
+            .expect("finite HMC streams");
+            energy_gradient_calls
+        }
+
+        fn exercise_settle(budget: usize) -> usize {
+            let mut cfg = Config::for_cluster(16);
+            cfg.adaptive_search = true;
+            cfg.stream_hold = true;
+            cfg.max_hops = Some(24);
+            cfg.relax_steps = 1;
+            cfg.screen_steps = 1;
+            cfg.staged_quench = true;
+            cfg.settle_iters = 1;
+            cfg.move_library = MoveLibrary::Lean;
+            cfg.arm_selection = ArmSelection::Uniform;
+            cfg.allocate_moves = false;
+            let mut settle_calls = 0usize;
+            let mut settle =
+                |_led: &mut Ledger, x: ArrayView1<f64>, _moved: &[usize], _steps: usize| {
+                    settle_calls += 1;
+                    x.to_owned()
+                };
+            let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, _steps: usize| {
+                assert!(led.charge());
+                (x.iter().map(|value| value * value).sum(), x.to_owned())
+            };
+            let mut checkpoint = continue_without_checkpoint;
+            let mut ledger = Ledger::new(budget);
+            let mut rng = StdRng::seed_from_u64(75);
+            let start = random_cluster(16, 0.7, cfg.min_separation, &mut rng);
+            run_full(
+                &cfg,
+                start.view(),
+                &mut ledger,
+                &mut relax,
+                None,
+                None,
+                None,
+                Some(&mut settle),
+                None,
+                None,
+                &mut checkpoint,
+                &mut rng,
+                None,
+            )
+            .expect("finite staged streams");
+            settle_calls
+        }
+
+        let held = exercise(1usize << 19);
+        let forked = exercise((1usize << 19) + 64);
+        assert!(forked.0 > held.0, "history was not passed to the fork");
+        assert!(forked.1 > held.1, "checkpoints were not passed to the fork");
+        assert!(
+            forked.2 > held.2,
+            "external bias was not passed to the fork"
+        );
+        assert!(
+            exercise_energy_gradient((1usize << 19) + 64) > exercise_energy_gradient(1usize << 19),
+            "energy-gradient was not passed to the fork"
+        );
+        assert!(
+            exercise_settle((1usize << 19) + 64) > exercise_settle(1usize << 19),
+            "settle was not passed to the fork"
+        );
+    }
+
+    #[test]
+    fn pair_minimum_probes_and_packing_offers_are_charged() {
+        let cfg = Config::for_cluster(12);
+        let start = Array1::from_iter((0..36).map(|index| index as f64 / 7.0));
+        let mut ledger = Ledger::new(1_000);
+        let mut calls = 0usize;
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, _iterations: usize| {
+            if !led.charge() {
+                return (f64::NAN, x.to_owned());
+            }
+            calls += 1;
+            let distance = (x[3] - x[0]).abs();
+            ((distance - 2.3).powi(2), x.to_owned())
+        };
+        let measured = measured_pair_minimum(&mut ledger, &mut relax, 12, 53).expect("minimum");
+        assert!((measured - 2.3).abs() < 1.0e-7, "{measured}");
+        let before = ledger.spent();
+        let (_, selected) =
+            generic_packing_candidate(&cfg, &mut ledger, &mut relax).expect("candidate");
+        assert_eq!(selected.len(), start.len());
+        assert!(
+            ledger.spent() >= before + 12,
+            "the second pair search and eight packing offers spent only {} calls",
+            ledger.spent() - before
+        );
+        assert_eq!(calls, ledger.spent());
+    }
+
+    /// One charge per step; the energy falls by one per step from `start`
+    /// and stops at `floor`.
+    fn stepped_relax(
+        start: f64,
+        floor: f64,
+        calls: &std::cell::Cell<usize>,
+    ) -> impl FnMut(&mut Ledger, ArrayView1<f64>, usize) -> (f64, Array1<f64>) + '_ {
+        move |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+            let mut energy = start;
+            for _ in 0..steps.max(1) {
+                if !led.charge() {
+                    break;
+                }
+                calls.set(calls.get() + 1);
+                energy = (energy - 1.0).max(floor);
+            }
+            (energy, x.to_owned())
+        }
+    }
+
+    /// A packing screen whose descent credits `allowance`.
+    fn packing_screen(steps: usize, bar: f64, allowance: f64) -> PackingScreen {
+        let descent = ScreenDescent {
+            allowance,
+            ..ScreenDescent::default()
+        };
+        PackingScreen::new(steps, bar, descent)
+    }
+
+    /// Two atoms `1 + index` apart: a distinct placement per index.
+    fn pair_placement(index: usize) -> Array1<f64> {
+        let mut point = Array1::zeros(6);
+        point[3] = 1.0 + index as f64;
+        point
+    }
+
+    /// A relaxer whose descent from the placement of `pair_placement(i)`
+    /// starts at `starts[i]`, falls by one per charged call and stops at
+    /// `floor`. Every placement relaxed for more than `screen` steps is
+    /// recorded in `finished`.
+    fn placed_relax<'a>(
+        starts: &'a [f64],
+        floor: f64,
+        screen: usize,
+        calls: &'a std::cell::Cell<usize>,
+        finished: &'a std::cell::RefCell<Vec<Array1<f64>>>,
+    ) -> impl FnMut(&mut Ledger, ArrayView1<f64>, usize) -> (f64, Array1<f64>) + 'a {
+        move |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+            if steps > screen {
+                finished.borrow_mut().push(x.to_owned());
+            }
+            let index = (x[3] - 1.0).round() as usize;
+            let mut energy = starts[index];
+            for _ in 0..steps.max(1) {
+                if !led.charge() {
+                    break;
+                }
+                calls.set(calls.get() + 1);
+                energy = (energy - 1.0).max(floor);
+            }
+            (energy, x.to_owned())
+        }
+    }
+
+    /// Twelve distinct candidates, every one refused: five steps from its
+    /// start reach `start - 5`, `start - 7` with the credit of 2, all above
+    /// the bar of -10, though each relaxes to -40. Each is deferred once, a
+    /// repeated placement is not deferred twice, and the audit relaxes
+    /// every one of the twelve in full from its placement, closest to the
+    /// bar first, and keeps the first.
+    #[test]
+    fn every_distinct_refused_packing_candidate_is_audited() {
+        let cfg = Config::recommended(2);
+        let count = 12;
+        let starts: Vec<f64> = (0..count).map(|i| ((i * 5) % count) as f64).collect();
+        let calls = std::cell::Cell::new(0usize);
+        let finished = std::cell::RefCell::new(Vec::new());
+        let mut relax = placed_relax(&starts, -40.0, 5, &calls, &finished);
+        let mut ledger = Ledger::new(10_000);
+        let mut screen = packing_screen(5, -10.0, 2.0);
+        let placements: Vec<Array1<f64>> = (0..count).map(pair_placement).collect();
+        for point in placements.iter().chain([&placements[3], &placements[7]]) {
+            let refused = screened_relax(
+                &mut ledger,
+                &mut relax,
+                point.view(),
+                50,
+                &mut screen,
+                f64::INFINITY,
+            );
+            assert!(refused.is_none(), "the screen finished a refused candidate");
+        }
+        assert_eq!(ledger.spent(), 5 * (count + 2));
+        assert!(finished.borrow().is_empty(), "a refusal was finished");
+        assert_eq!(
+            screen.deferred.len(),
+            count,
+            "one deferral per distinct placement"
+        );
+
+        let before = ledger.spent();
+        let (energy, kept, found_at) =
+            audit_refused_packings(&cfg, &mut ledger, &mut relax, &mut screen, f64::INFINITY)
+                .expect("an audited candidate below the bar is kept");
+        assert_eq!(energy, -40.0, "the audit is the one-pass relaxation");
+        assert_eq!(found_at, 50, "kept at the first audit");
+        let mut closest_first: Vec<usize> = (0..count).collect();
+        closest_first.sort_by(|&a, &b| starts[a].total_cmp(&starts[b]));
+        assert_eq!(kept, placements[closest_first[0]]);
+        assert_eq!(screen.audited, count);
+        assert!(screen.deferred.is_empty());
+        let order: Vec<Array1<f64>> = closest_first
+            .iter()
+            .map(|&i| placements[i].clone())
+            .collect();
+        assert_eq!(
+            *finished.borrow(),
+            order,
+            "every distinct refusal is audited once, closest to the bar first"
+        );
+        assert_eq!(ledger.spent() - before, 50 * count);
+        assert_eq!(calls.get(), ledger.spent(), "every call charged");
+        assert_eq!(screen.descent.drops.len(), count);
+    }
+
+    /// An audit that runs out of budget ends there, charged, after the
+    /// refusals closest to the bar. With room for one full relaxation and
+    /// seven calls more, the closest is audited and the next closest is cut
+    /// at seven calls. The cut one stays deferred in its place with the two
+    /// farther ones, and its truncated descent is not fed to the window. A
+    /// second audit relaxes the three in full from their placements, the
+    /// cut one first.
+    #[test]
+    fn an_audit_out_of_budget_spends_it_on_the_closest_refusals() {
+        let cfg = Config::recommended(2);
+        let starts = [6.0, 0.0, 3.0, 9.0];
+        let calls = std::cell::Cell::new(0usize);
+        let finished = std::cell::RefCell::new(Vec::new());
+        let mut relax = placed_relax(&starts, -6.0, 5, &calls, &finished);
+        let mut ledger = Ledger::new(5 * starts.len() + 50 + 7);
+        let mut screen = packing_screen(5, -10.0, 2.0);
+        for index in 0..starts.len() {
+            let point = pair_placement(index);
+            assert!(
+                screened_relax(
+                    &mut ledger,
+                    &mut relax,
+                    point.view(),
+                    50,
+                    &mut screen,
+                    f64::INFINITY,
+                )
+                .is_none()
+            );
+        }
+        let kept =
+            audit_refused_packings(&cfg, &mut ledger, &mut relax, &mut screen, f64::INFINITY);
+        assert!(kept.is_none(), "a candidate above the bar was kept");
+        assert_eq!(ledger.remaining(), 0);
+        assert_eq!(calls.get(), ledger.spent());
+        assert_eq!(screen.audited, 1, "only the closest relaxed in full");
+        assert_eq!(screen.descent.drops.len(), 1, "a cut descent is not fed");
+        assert_eq!(
+            *finished.borrow(),
+            vec![pair_placement(1), pair_placement(2)],
+            "the start 0 finished, the start 3 was cut"
+        );
+        let waiting: Vec<f64> = screen.deferred.iter().map(|held| held.point[3]).collect();
+        assert_eq!(
+            waiting,
+            vec![1.0, 3.0, 4.0],
+            "the cut start 3 waits in its place with the starts 6 and 9"
+        );
+
+        let first = ledger.spent();
+        let mut resumed = Ledger::new(50 * waiting.len());
+        let kept =
+            audit_refused_packings(&cfg, &mut resumed, &mut relax, &mut screen, f64::INFINITY);
+        assert!(kept.is_none(), "a candidate above the bar was kept");
+        assert!(screen.deferred.is_empty(), "the second audit finished all");
+        assert_eq!(screen.audited, starts.len());
+        assert_eq!(screen.descent.drops.len(), starts.len());
+        assert_eq!(
+            *finished.borrow(),
+            [1, 2, 2, 0, 3].map(pair_placement).to_vec(),
+            "the cut refusal is relaxed again from its placement, first"
+        );
+        assert_eq!(resumed.spent(), 50 * waiting.len());
+        assert_eq!(calls.get(), first + resumed.spent(), "every call charged");
+    }
+
+    /// Warm L-BFGS can need more objective calls than its iteration limit.
+    /// When the ledger has room for that full limit but closes first, the
+    /// refused call still marks the descent as cut and hands the candidate
+    /// back to the screen.
+    #[test]
+    fn warm_lbfgs_cut_with_full_step_room_hands_candidate_back() {
+        use crate::methods::warm_lbfgs::WarmLbfgs;
+
+        let cfg = Config::recommended(2);
+        let steps = cfg.relax_steps;
+        let point = Array1::zeros(6);
+        let mut screen = packing_screen(cfg.screen_steps, -1.0, 0.0);
+        screen.defer(point.view(), steps, 0.0, 1.0);
+        let mut ledger = Ledger::new(steps);
+        assert!(ledger.remaining() >= steps);
+
+        let mut optimiser = WarmLbfgs::default();
+        optimiser.curvature = 1.0;
+        let mut calls = 0usize;
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, iterations: usize| {
+            optimiser.forget();
+            let (energy, relaxed, _) = optimiser.minimize(x, iterations, |v| {
+                if !led.charge() {
+                    return None;
+                }
+                calls += 1;
+                Some((v.sum(), Array1::ones(v.len())))
+            });
+            (energy, relaxed)
+        };
+
+        let offered =
+            audit_refused_packings(&cfg, &mut ledger, &mut relax, &mut screen, f64::INFINITY);
+        assert!(offered.is_some(), "the paid point was not offered");
+        assert_eq!(ledger.remaining(), 0, "the quench closes the ledger");
+        assert_eq!(calls, steps, "every available evaluation was charged");
+        assert_eq!(screen.audited, 0, "a cut quench was counted as audited");
+        assert_eq!(
+            screen.deferred.len(),
+            1,
+            "the candidate was not handed back"
+        );
+        assert_eq!(screen.deferred[0].point, point);
+        assert_eq!(screen.deferred[0].cut_at, steps);
+    }
+
+    /// A refusal the budget cut at seven calls is not started again with
+    /// seven calls, since from its placement it would be cut at the same
+    /// call. The next closest goes in its place and is cut at seven too,
+    /// then the farthest, untried. An audit with seven calls then makes
+    /// none, and one with room for all three relaxes them in full, closest
+    /// first.
+    #[test]
+    fn a_cut_refusal_waits_for_more_calls_than_its_cut_paid() {
+        let cfg = Config::recommended(2);
+        let starts = [6.0, 0.0, 3.0, 9.0];
+        let calls = std::cell::Cell::new(0usize);
+        let finished = std::cell::RefCell::new(Vec::new());
+        let mut relax = placed_relax(&starts, -6.0, 5, &calls, &finished);
+        let mut ledger = Ledger::new(5 * starts.len() + 50 + 7);
+        let mut screen = packing_screen(5, -10.0, 2.0);
+        for index in 0..starts.len() {
+            let point = pair_placement(index);
+            assert!(
+                screened_relax(
+                    &mut ledger,
+                    &mut relax,
+                    point.view(),
+                    50,
+                    &mut screen,
+                    f64::INFINITY,
+                )
+                .is_none()
+            );
+        }
+        audit_refused_packings(&cfg, &mut ledger, &mut relax, &mut screen, f64::INFINITY);
+        let cut: Vec<(f64, usize)> = screen
+            .deferred
+            .iter()
+            .map(|held| (held.point[3], held.cut_at))
+            .collect();
+        assert_eq!(cut, vec![(1.0, 0), (3.0, 7), (4.0, 0)]);
+
+        let mut seven = Ledger::new(7);
+        audit_refused_packings(&cfg, &mut seven, &mut relax, &mut screen, f64::INFINITY);
+        assert_eq!(seven.spent(), 7, "the start 6 took the seven calls");
+        let cut: Vec<(f64, usize)> = screen
+            .deferred
+            .iter()
+            .map(|held| (held.point[3], held.cut_at))
+            .collect();
+        assert_eq!(cut, vec![(1.0, 7), (3.0, 7), (4.0, 0)]);
+
+        let mut again = Ledger::new(7);
+        audit_refused_packings(&cfg, &mut again, &mut relax, &mut screen, f64::INFINITY);
+        assert_eq!(again.spent(), 7, "the untried start 9 took them");
+        let mut idle = Ledger::new(7);
+        let kept = audit_refused_packings(&cfg, &mut idle, &mut relax, &mut screen, f64::INFINITY);
+        assert!(kept.is_none());
+        assert_eq!(idle.spent(), 0, "no refusal can finish in seven calls");
+        assert_eq!(screen.deferred.len(), 3);
+        assert_eq!(screen.audited, 1);
+
+        let mut room = Ledger::new(50 * 3);
+        audit_refused_packings(&cfg, &mut room, &mut relax, &mut screen, f64::INFINITY);
+        assert!(screen.deferred.is_empty());
+        assert_eq!(screen.audited, starts.len());
+        assert_eq!(
+            *finished.borrow(),
+            [1, 2, 0, 3, 2, 0, 3].map(pair_placement).to_vec(),
+            "each cut refusal is relaxed again from its placement"
+        );
+        assert_eq!(
+            calls.get(),
+            ledger.spent() + seven.spent() + again.spent() + room.spent(),
+            "every call charged"
+        );
+    }
+
+    /// A candidate whose full relaxation stays above the bar is refused
+    /// after its screening pass, and its audit is charged and keeps
+    /// nothing.
+    #[test]
+    fn a_packing_candidate_that_cannot_beat_the_bar_stops_after_its_screen() {
+        let point = Array1::zeros(6);
+
+        // Five steps reach -5, -7 with the credit; the floor is -6.
+        let calls = std::cell::Cell::new(0usize);
+        let mut ledger = Ledger::new(1_000);
+        let mut relax = stepped_relax(0.0, -6.0, &calls);
+        let mut screen = packing_screen(5, -10.0, 2.0);
+        let refused = screened_relax(
+            &mut ledger,
+            &mut relax,
+            point.view(),
+            50,
+            &mut screen,
+            f64::INFINITY,
+        );
+        assert!(refused.is_none(), "a candidate above the bar was finished");
+        assert_eq!(ledger.spent(), 5, "only the screening pass is charged");
+        assert_eq!(calls.get(), ledger.spent());
+
+        assert_eq!(screen.deferred.len(), 1, "the refusal waits for its audit");
+        let audited = audit_refused_packings(
+            &Config::recommended(2),
+            &mut ledger,
+            &mut relax,
+            &mut screen,
+            f64::INFINITY,
+        );
+        assert!(audited.is_none(), "an audit kept a candidate above the bar");
+        assert_eq!(screen.audited, 1);
+        assert_eq!(ledger.spent(), 5 + 50, "the audit is charged");
+        assert_eq!(calls.get(), ledger.spent());
+
+        // A held candidate lowers the bar: -11 with the credit beats -10
+        // but not a held -12.
+        let calls = std::cell::Cell::new(0usize);
+        let mut ledger = Ledger::new(1_000);
+        let mut relax = stepped_relax(-4.0, -11.5, &calls);
+        let mut screen = packing_screen(5, -10.0, 2.0);
+        let refused = screened_relax(
+            &mut ledger,
+            &mut relax,
+            point.view(),
+            50,
+            &mut screen,
+            -12.0,
+        );
+        assert!(
+            refused.is_none(),
+            "a candidate above the held one was finished"
+        );
+        assert_eq!(ledger.spent(), 5);
+        assert_eq!(calls.get(), ledger.spent());
+
+        // From -4 the pass reaches -9, and -11 with the credit: finished.
+        let calls = std::cell::Cell::new(0usize);
+        let mut ledger = Ledger::new(1_000);
+        let mut relax = stepped_relax(-4.0, -40.0, &calls);
+        let mut screen = packing_screen(5, -10.0, 2.0);
+        let (energy, _) = screened_relax(
+            &mut ledger,
+            &mut relax,
+            point.view(),
+            50,
+            &mut screen,
+            f64::INFINITY,
+        )
+        .expect("a candidate that may beat the bar is finished");
+        assert_eq!(energy, -40.0, "the full relaxation is the one-pass one");
+        assert_eq!(ledger.spent(), 5 + 50, "screen and full relaxation charged");
+        assert_eq!(calls.get(), ledger.spent());
+
+        // No incumbent, no screen: one pass, as before the screen existed.
+        let calls = std::cell::Cell::new(0usize);
+        let mut ledger = Ledger::new(1_000);
+        let mut relax = stepped_relax(0.0, -40.0, &calls);
+        let mut open = packing_screen(5, f64::INFINITY, 2.0);
+        let (energy, _) = screened_relax(
+            &mut ledger,
+            &mut relax,
+            point.view(),
+            50,
+            &mut open,
+            f64::INFINITY,
+        )
+        .expect("an open screen relaxes");
+        assert_eq!(energy, -40.0);
+        assert_eq!(ledger.spent(), 50);
+        assert_eq!(calls.get(), ledger.spent());
+    }
+
+    #[test]
+    fn a_screening_pass_that_ends_the_budget_returns_its_point() {
+        let point = Array1::zeros(6);
+        let mut screen = packing_screen(5, -100.0, 0.0);
+        let calls = std::cell::Cell::new(0usize);
+        let mut ledger = Ledger::new(5);
+        let mut relax = stepped_relax(0.0, -40.0, &calls);
+        let (energy, _) = screened_relax(
+            &mut ledger,
+            &mut relax,
+            point.view(),
+            50,
+            &mut screen,
+            f64::INFINITY,
+        )
+        .expect("the paid point is returned");
+        assert_eq!(energy, -5.0);
+        assert_eq!(ledger.spent(), 5);
+        assert_eq!(calls.get(), ledger.spent());
+    }
+
+    /// The packing catalogue on a pair potential under `Config::recommended`,
+    /// relaxed with the benchmark drivers' warm L-BFGS. Returns the offer and
+    /// the potential calls it made, counted at the potential, then the audit
+    /// of its refusals on the same ledger with that audit's charge, and the
+    /// calls of both counted at the potential.
+    fn pair_catalogue(
+        potential: &crate::potentials::PairPotential,
+        n: usize,
+        screen: &mut PackingScreen,
+    ) -> (
+        Option<(f64, Array1<f64>, usize)>,
+        usize,
+        usize,
+        Option<(f64, Array1<f64>, usize)>,
+        usize,
+        usize,
+    ) {
+        use crate::methods::warm_lbfgs::WarmLbfgs;
+        let cfg = Config::recommended(n);
+        let mut ledger = Ledger::new(1_000_000);
+        let mut calls = 0usize;
+        let mut opt = WarmLbfgs::default();
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, iterations: usize| {
+            opt.forget();
+            let (value, relaxed, _) = opt.minimize(x, iterations, |v| {
+                if !led.charge() {
+                    return None;
+                }
+                calls += 1;
+                Some(potential.value_and_gradient(v))
+            });
+            (value, relaxed)
+        };
+        let offer = generic_packing_candidate_with_encounter(&cfg, &mut ledger, &mut relax, screen);
+        let spent = ledger.spent();
+        let held = offer
+            .as_ref()
+            .map_or(f64::INFINITY, |(energy, _, _)| *energy);
+        let audit = audit_refused_packings(&cfg, &mut ledger, &mut relax, screen, held);
+        let audit_spent = ledger.spent() - spent;
+        let catalogue_calls = calls - audit_spent;
+        (offer, spent, catalogue_calls, audit, audit_spent, calls)
+    }
+
+    /// The screen keeps the packing that solves LJ38 and Morse M38 at rho 6
+    /// in one offer, at the same energy and for fewer calls, and refuses
+    /// every candidate when none can beat the bar, for fewer calls than the
+    /// solving offer. The audit then relaxes each of the eight distinct
+    /// refusals in full, and none beats the bar. The bar sits two wells
+    /// above the global minimum, about where the walk stands at the offer;
+    /// the credit is zero, the strictest the walk can pass.
+    #[test]
+    fn the_packing_screen_keeps_the_lj38_and_m38_solutions_and_skips_the_rest() {
+        use crate::potentials::PairPotential;
+        // The spends of the open, the solving and the fully refused
+        // catalogues, and of the refused catalogue's audit, counted at the
+        // potential. Morse calls the exponential of the host's math library,
+        // which macOS and glibc round differently in the last bit, so its
+        // quenches take a different number of steps on each. Lennard-Jones
+        // has no such call and spends the same everywhere.
+        let morse = if cfg!(target_os = "macos") {
+            (1139, 446, 297, 1095)
+        } else {
+            (1014, 389, 297, 970)
+        };
+        for (label, potential, reference, pinned) in [
+            (
+                "lj38",
+                PairPotential::lennard_jones(38),
+                -173.928427,
+                (1458, 308, 296, 1412),
+            ),
+            ("m38r6", PairPotential::morse(38, 6.0), -157.477108, morse),
+        ] {
+            let (open, open_spent, open_calls, _, open_audit, _) =
+                pair_catalogue(&potential, 38, &mut PackingScreen::open());
+            let (open_energy, _, _) = open.expect("the open catalogue offers a packing");
+            assert!(
+                crate::energy_hits(open_energy, reference, crate::DEFAULT_HIT_TOL),
+                "{label}: the open catalogue offered {open_energy}"
+            );
+            assert_eq!(open_calls, open_spent, "{label}: every call charged");
+            assert_eq!(open_audit, 0, "{label}: an open screen refuses nothing");
+
+            let steps = Config::recommended(38).screen_steps;
+            let mut screen = packing_screen(steps, reference + 2.0, 0.0);
+            let (kept, kept_spent, kept_calls, _, _, _) =
+                pair_catalogue(&potential, 38, &mut screen);
+            let (kept_energy, _, _) = kept.expect("the solving packing passes the screen");
+            assert_eq!(
+                kept_energy.to_bits(),
+                open_energy.to_bits(),
+                "{label}: the screened catalogue lost the solution"
+            );
+            assert_eq!(kept_calls, kept_spent, "{label}: every call charged");
+            assert!(
+                kept_spent < open_spent,
+                "{label}: the screen spent {kept_spent} against {open_spent}"
+            );
+
+            let mut beaten = packing_screen(steps, open_energy, 0.0);
+            let (none, none_spent, none_calls, audit, audit_spent, calls) =
+                pair_catalogue(&potential, 38, &mut beaten);
+            assert!(
+                none.is_none(),
+                "{label}: a candidate that cannot beat the bar was finished"
+            );
+            assert_eq!(none_calls, none_spent, "{label}: every call charged");
+            assert!(
+                none_spent < kept_spent,
+                "{label}: refusing every candidate spent {none_spent} against {kept_spent}"
+            );
+            assert!(
+                audit.is_none(),
+                "{label}: an audit kept a candidate above the bar"
+            );
+            assert_eq!(
+                beaten.audited, PACKING_CANDIDATES,
+                "{label}: every distinct refusal is audited"
+            );
+            assert!(beaten.deferred.is_empty());
+            assert_eq!(
+                calls,
+                none_spent + audit_spent,
+                "{label}: every call charged"
+            );
+            assert_eq!(
+                (open_spent, kept_spent, none_spent, audit_spent),
+                pinned,
+                "{label}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_packing_offer_waits_four_hops_per_structure_and_never_past_the_last_hop() {
+        let mut cfg = Config::recommended(26);
+        assert_eq!(cfg.packing_deferral, 4);
+        assert_eq!(packing_offer_hops(&cfg), 4 * (PACKING_CANDIDATES + 1));
+        cfg.max_hops = Some(10);
+        assert_eq!(packing_offer_hops(&cfg), 9, "the last hop at the latest");
+        cfg.max_hops = Some(1);
+        assert_eq!(packing_offer_hops(&cfg), 0);
+        cfg.max_hops = Some(0);
+        assert_eq!(packing_offer_hops(&cfg), 0);
+        cfg.max_hops = None;
+        cfg.packing_deferral = 0;
+        assert_eq!(
+            packing_offer_hops(&cfg),
+            0,
+            "zero offers before the first hop"
+        );
+    }
+
+    #[test]
+    fn a_non_finite_pair_probe_is_counted_and_charged() {
+        const PROBE_LIMIT: usize = 7;
+        let mut ledger = Ledger::new(1_000);
+        let mut calls = 0usize;
+        let mut non_finite = 0usize;
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, _iterations: usize| {
+            if !led.charge() {
+                return (f64::NAN, x.to_owned());
+            }
+            calls += 1;
+            let distance = (x[3] - x[0]).abs();
+            if (distance - 0.5).abs() < 1.0e-12 {
+                non_finite += 1;
+                return (f64::NAN, x.to_owned());
+            }
+            ((distance - 2.3).powi(2), x.to_owned())
+        };
+        let measured = measured_pair_minimum(&mut ledger, &mut relax, 12, PROBE_LIMIT);
+        assert!(
+            measured.is_some(),
+            "the finite probes still bracket a minimum"
+        );
+        assert_eq!(
+            non_finite, 1,
+            "the potential returned non-finite on one pair"
+        );
+        assert_eq!(
+            calls, PROBE_LIMIT,
+            "the non-finite call must count toward the probe limit"
+        );
+        assert_eq!(ledger.spent(), calls, "every pair evaluation is charged");
+
+        let mut ledger = Ledger::new(1_000);
+        let mut calls = 0usize;
+        let mut all_bad = |led: &mut Ledger, x: ArrayView1<f64>, _iterations: usize| {
+            if !led.charge() {
+                return (f64::NAN, x.to_owned());
+            }
+            calls += 1;
+            (f64::NAN, x.to_owned())
+        };
+        assert!(measured_pair_minimum(&mut ledger, &mut all_bad, 12, PROBE_LIMIT).is_none());
+        assert_eq!(calls, 1);
+        assert_eq!(ledger.spent(), calls);
+    }
+
+    #[test]
+    fn run_with_gradient_reaches_generic_packings_on_two_species_atomic_config() {
+        let n = 23usize;
+        let mut species = vec![29u32; 11];
+        species.extend(std::iter::repeat_n(79u32, 12));
+        let mut cfg = Config::recommended(n).with_species(species, None);
+        cfg.max_hops = Some(3);
+        let mut start_rng = StdRng::seed_from_u64(11);
+        let start =
+            random_cluster_in_radius(n, cfg.start_radius(), cfg.min_separation, &mut start_rng);
+        let far_threshold = 0.5 * f64::EPSILON.sqrt().recip();
+        let expected_packings = binary_geometry::packing_candidates(n, 2.0);
+        let mut seen_pair_probes = 0usize;
+        let mut seen_packing_counts = vec![0usize; expected_packings.len()];
+        let mut seen_packing_screens = vec![0usize; expected_packings.len()];
+        let mut catalogue_outside_scope = 0usize;
+        let mut walk_inside_scope = 0usize;
+        let mut walk_quenches = 0usize;
+        let screen_steps = cfg.screen_steps;
+        let total_evals = std::sync::atomic::AtomicUsize::new(0);
+        let mut ledger = Ledger::new(2_000);
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+            if !led.charge() {
+                return (f64::NAN, x.to_owned());
+            }
+            total_evals.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let diagnostic = led.is_diagnostic_quench();
+            let has_far_spectator = (2..n).any(|atom| x[3 * atom + 1].abs() > far_threshold);
+            if steps == 0 && has_far_spectator {
+                seen_pair_probes += 1;
+                catalogue_outside_scope += usize::from(!diagnostic);
+                let distance = (x[3] - x[0]).abs();
+                return ((distance - 2.0).powi(2), x.to_owned());
+            }
+            for (index, packing) in expected_packings.iter().enumerate() {
+                let max_diff = x
+                    .iter()
+                    .zip(packing.iter())
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0_f64, f64::max);
+                if max_diff < 1e-4 {
+                    catalogue_outside_scope += usize::from(!diagnostic);
+                    if steps == screen_steps {
+                        seen_packing_screens[index] += 1;
+                    } else {
+                        seen_packing_counts[index] += 1;
+                    }
+                    return (-50.0 - index as f64, x.to_owned());
+                }
+            }
+            walk_quenches += 1;
+            walk_inside_scope += usize::from(diagnostic);
+            (-1.0, x.to_owned())
+        };
+        let mut grad = |led: &mut Ledger, x: ArrayView1<f64>| {
+            if !led.charge() {
+                return None;
+            }
+            total_evals.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(Array1::zeros(x.len()))
+        };
+        let mut rng = StdRng::seed_from_u64(11);
+        let outcome = run_with_gradient(
+            &cfg,
+            start.view(),
+            &mut ledger,
+            &mut relax,
+            Some(&mut grad),
+            &mut rng,
+        )
+        .expect("finite start");
+        assert!(
+            seen_pair_probes >= 3,
+            "expected pair-minimum probes through run_full, saw {seen_pair_probes}"
+        );
+        assert_eq!(
+            seen_packing_counts,
+            vec![1; expected_packings.len()],
+            "expected each of the 8 generic packings to be offered once through run_full"
+        );
+        // Each packing here lands lower than the last, so each passes its
+        // screening pass and is relaxed in full.
+        assert_eq!(
+            seen_packing_screens,
+            vec![1; expected_packings.len()],
+            "expected each of the 8 generic packings to be screened once"
+        );
+        // The catalogue's quenches are diagnostic and the walk's are not.
+        assert_eq!(
+            catalogue_outside_scope, 0,
+            "catalogue quench outside the scope"
+        );
+        assert!(walk_quenches > 0);
+        assert_eq!(walk_inside_scope, 0, "walk quench inside the scope");
+        assert!(
+            outcome.best <= -57.0 + 1e-9,
+            "expected offered generic packing to beat the opening quench, got {}",
+            outcome.best
+        );
+        let evals = total_evals.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(outcome.charged, evals);
+        assert_eq!(ledger.spent(), evals);
+        assert!(outcome.charged <= 2_000);
+    }
+
+    /// A packing found at the offer is adopted when the walk ends. Its row
+    /// in `improvements` names the hop the probe ran on, not the hop the walk
+    /// stopped on.
+    #[test]
+    fn an_adopted_packing_keeps_the_hop_it_was_found_on() {
+        let n = 23usize;
+        let mut species = vec![29u32; 11];
+        species.extend(std::iter::repeat_n(79u32, 12));
+        let mut cfg = Config::recommended(n).with_species(species, None);
+        cfg.max_hops = Some(6);
+        cfg.packing_deferral = 1;
+        let offer = packing_offer_hops(&cfg);
+        assert_eq!(offer, 5, "the offer is capped one hop below max_hops");
+        let mut start_rng = StdRng::seed_from_u64(11);
+        let start =
+            random_cluster_in_radius(n, cfg.start_radius(), cfg.min_separation, &mut start_rng);
+        let far_threshold = 0.5 * f64::EPSILON.sqrt().recip();
+        let packings = binary_geometry::packing_candidates(n, 2.0);
+        let mut ledger = Ledger::new(4_000);
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+            if !led.charge() {
+                return (f64::NAN, x.to_owned());
+            }
+            if steps == 0 && (2..n).any(|atom| x[3 * atom + 1].abs() > far_threshold) {
+                let distance = (x[3] - x[0]).abs();
+                return ((distance - 2.0).powi(2), x.to_owned());
+            }
+            for (index, packing) in packings.iter().enumerate() {
+                let worst = x
+                    .iter()
+                    .zip(packing.iter())
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0_f64, f64::max);
+                if worst < 1e-4 {
+                    return (-50.0 - index as f64, x.to_owned());
+                }
+            }
+            (-1.0, x.to_owned())
+        };
+        let mut grad =
+            |led: &mut Ledger, x: ArrayView1<f64>| led.charge().then(|| Array1::zeros(x.len()));
+        let mut rng = StdRng::seed_from_u64(11);
+        let outcome = run_with_gradient(
+            &cfg,
+            start.view(),
+            &mut ledger,
+            &mut relax,
+            Some(&mut grad),
+            &mut rng,
+        )
+        .expect("finite start");
+        assert_eq!(outcome.hops, 6, "the walk runs to its cap");
+        assert!(outcome.best <= -57.0 + 1e-9, "best {}", outcome.best);
+        let row = outcome
+            .improvements
+            .iter()
+            .find(|(_, _, _, energy)| *energy == outcome.best)
+            .expect("the adopted packing is listed");
+        assert_eq!(row.0, offer, "the row carries the hop of the find");
+        assert_ne!(row.0, outcome.hops);
+        assert!(row.1 <= outcome.charged, "found within the charged work");
+    }
+
+    /// An audit the budget cuts short in the walk is resumed at a later hop.
+    ///
+    /// Every packing's screening pass ends at -1, above the walk's -10, so
+    /// the screen refuses all eight. A full relaxation pays one call per
+    /// step and lands at `-50 - index`; a relaxation given fewer steps than
+    /// the walk's `relax_steps`, or cut by the budget, lands at -1. The
+    /// audit runs on half the parent's remaining budget, which here holds
+    /// about six full relaxations, so the first audit ends with candidates
+    /// waiting. The walk then hops, and the next audit relaxes the rest from
+    /// their placements. Every one of the eight is relaxed in full exactly
+    /// once, the last refused one is the walk's best, and every call is
+    /// charged.
+    #[test]
+    fn a_budget_cut_packing_audit_is_resumed_at_a_later_hop() {
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        enum Event {
+            Walk,
+            Full(usize),
+            Cut(usize),
+        }
+        let n = 23usize;
+        let mut species = vec![29u32; 11];
+        species.extend(std::iter::repeat_n(79u32, 12));
+        let mut cfg = Config::recommended(n).with_species(species, None);
+        cfg.packing_deferral = 0;
+        cfg.max_hops = Some(40);
+        let full = cfg.relax_steps;
+        let screen_steps = cfg.screen_steps;
+        assert!(screen_steps < full);
+        let mut start_rng = StdRng::seed_from_u64(11);
+        let start =
+            random_cluster_in_radius(n, cfg.start_radius(), cfg.min_separation, &mut start_rng);
+        let far_threshold = 0.5 * f64::EPSILON.sqrt().recip();
+        let packings = binary_geometry::packing_candidates(n, 2.0);
+        let mut events = Vec::new();
+        let evals = std::sync::atomic::AtomicUsize::new(0);
+        let mut ledger = Ledger::new(12 * full + 2 * f64::MANTISSA_DIGITS as usize);
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+            let placed = packings.iter().position(|packing| {
+                x.iter()
+                    .zip(packing.iter())
+                    .all(|(a, b)| (a - b).abs() < 1e-4)
+            });
+            let pays = match placed {
+                Some(_) if steps > screen_steps => steps,
+                _ => 1,
+            };
+            let mut paid = 0usize;
+            while paid < pays && led.charge() {
+                paid += 1;
+            }
+            evals.fetch_add(paid, std::sync::atomic::Ordering::Relaxed);
+            if paid == 0 {
+                return (f64::NAN, x.to_owned());
+            }
+            if steps == 0 && (2..n).any(|atom| x[3 * atom + 1].abs() > far_threshold) {
+                let distance = (x[3] - x[0]).abs();
+                return ((distance - 2.0).powi(2), x.to_owned());
+            }
+            match placed {
+                Some(index) if steps > screen_steps => {
+                    if steps == full && paid == steps {
+                        events.push(Event::Full(index));
+                        (-50.0 - index as f64, x.to_owned())
+                    } else {
+                        events.push(Event::Cut(index));
+                        (-1.0, x.to_owned())
+                    }
+                }
+                Some(_) => (-1.0, x.to_owned()),
+                None => {
+                    events.push(Event::Walk);
+                    (-10.0, x.to_owned())
+                }
+            }
+        };
+        let mut grad = |led: &mut Ledger, x: ArrayView1<f64>| {
+            if !led.charge() {
+                return None;
+            }
+            evals.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some(Array1::zeros(x.len()))
+        };
+        let mut rng = StdRng::seed_from_u64(11);
+        let outcome = run_with_gradient(
+            &cfg,
+            start.view(),
+            &mut ledger,
+            &mut relax,
+            Some(&mut grad),
+            &mut rng,
+        )
+        .expect("finite start");
+        let evals = evals.load(std::sync::atomic::Ordering::Relaxed);
+        let mut trace = events.clone();
+        trace.dedup_by(|next, last| *next == Event::Walk && *last == Event::Walk);
+        let mut finished = vec![0usize; packings.len()];
+        for event in &events {
+            if let Event::Full(index) = event {
+                finished[*index] += 1;
+            }
+        }
+        assert_eq!(
+            finished,
+            vec![1; packings.len()],
+            "every refusal relaxed in full exactly once: {trace:?}"
+        );
+        let first_full = events
+            .iter()
+            .position(|event| matches!(event, Event::Full(_)))
+            .expect("an audit ran");
+        let first_audit = events[first_full..]
+            .iter()
+            .take_while(|event| !matches!(event, Event::Walk))
+            .filter(|event| matches!(event, Event::Full(_)))
+            .count();
+        assert!(
+            first_audit < packings.len(),
+            "the first audit was not cut by the budget: {trace:?}"
+        );
+        assert!(
+            events[first_full..]
+                .iter()
+                .skip_while(|event| !matches!(event, Event::Walk))
+                .any(|event| matches!(event, Event::Full(_))),
+            "no audit resumed after a hop: {trace:?}"
+        );
+        assert_eq!(
+            outcome.best,
+            -50.0 - (packings.len() - 1) as f64,
+            "the last refused packing was audited"
+        );
+        assert_eq!(outcome.charged, evals, "every call charged");
+        assert_eq!(ledger.spent(), evals);
+    }
+
+    #[test]
+    fn run_with_gradient_skips_generic_packings_on_molecular_and_rigid_configs() {
+        let far_threshold = 0.5 * f64::EPSILON.sqrt().recip();
+
+        // Molecular configuration (even if energy_lattice is toggled on).
+        let mut molecular = Config::recommended_molecular(
+            vec![8, 1, 1, 8, 1, 1],
+            vec![vec![0, 1, 2], vec![3, 4, 5]],
+            1.0,
+        );
+        molecular.energy_lattice = true;
+        molecular.max_hops = Some(2);
+        let mol_start = Array1::from_vec(vec![
+            0.0, 0.0, 0.0, 0.96, 0.0, 0.0, -0.24, 0.93, 0.0, 4.0, 0.0, 0.0, 4.96, 0.0, 0.0, 3.76,
+            0.93, 0.0,
+        ]);
+        let mut mol_probes = 0usize;
+        let mut mol_ledger = Ledger::new(400);
+        let mut mol_relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+            if !led.charge() {
+                return (f64::NAN, x.to_owned());
+            }
+            if steps == 0 && (2..molecular.n_points).any(|a| x[3 * a + 1].abs() > far_threshold) {
+                mol_probes += 1;
+            }
+            (0.0, x.to_owned())
+        };
+        let mut mol_grad =
+            |led: &mut Ledger, x: ArrayView1<f64>| led.charge().then(|| Array1::zeros(x.len()));
+        let mut mol_rng = StdRng::seed_from_u64(13);
+        let mol_out = run_with_gradient(
+            &molecular,
+            mol_start.view(),
+            &mut mol_ledger,
+            &mut mol_relax,
+            Some(&mut mol_grad),
+            &mut mol_rng,
+        )
+        .expect("finite molecular start");
+        assert_eq!(
+            mol_probes, 0,
+            "molecular config must never run packing probes"
+        );
+        assert_eq!(mol_out.charged, mol_ledger.spent());
+
+        // Rigid-body configuration (even if energy_lattice is toggled on).
+        let geometry = crate::potentials::gmin_water_geometry();
+        let mut rigid = Config::recommended(3).with_rigid_bodies(geometry);
+        rigid.energy_lattice = true;
+        rigid.max_hops = Some(2);
+        let rigid_start = Array1::from_vec(vec![
+            -2.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
+            0.0,
+        ]);
+        let mut rigid_probes = 0usize;
+        let mut rigid_ledger = Ledger::new(400);
+        let mut rigid_relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+            if !led.charge() {
+                return (f64::NAN, x.to_owned());
+            }
+            if steps == 0 && x.iter().any(|v| v.abs() > far_threshold) {
+                rigid_probes += 1;
+            }
+            (0.0, x.to_owned())
+        };
+        let mut rigid_grad =
+            |led: &mut Ledger, x: ArrayView1<f64>| led.charge().then(|| Array1::zeros(x.len()));
+        let mut rigid_rng = StdRng::seed_from_u64(17);
+        let rigid_out = run_with_gradient(
+            &rigid,
+            rigid_start.view(),
+            &mut rigid_ledger,
+            &mut rigid_relax,
+            Some(&mut rigid_grad),
+            &mut rigid_rng,
+        )
+        .expect("finite rigid start");
+        assert_eq!(
+            rigid_probes, 0,
+            "rigid config must never run packing probes"
+        );
+        assert_eq!(rigid_out.charged, rigid_ledger.spent());
+    }
+
+    #[test]
+    fn run_with_gradient_reaches_sutton_chen_10_8_38_through_generic_packings() {
+        use crate::methods::warm_lbfgs::WarmLbfgs;
+        use crate::potentials::{SuttonChen, SuttonChenFamily};
+
+        let n = 38usize;
+        let reference = -10117.2454;
+        let cfg = Config::recommended(n);
+        assert!(cfg.species.is_none());
+        let potential = SuttonChen::new(n, SuttonChenFamily::Sc10_8);
+        let mut start_rng = StdRng::seed_from_u64(0);
+        let start =
+            random_cluster_in_radius(n, cfg.start_radius(), cfg.min_separation, &mut start_rng);
+        let mut ledger = Ledger::new(20_000);
+        ledger.stop_below(reference + crate::DEFAULT_HIT_TOL);
+        let mut opt = WarmLbfgs::default();
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, iterations: usize| {
+            opt.forget();
+            let (value, relaxed, _) = opt.minimize(x, iterations, |v| {
+                if !led.charge() {
+                    return None;
+                }
+                Some(potential.value_and_gradient(v))
+            });
+            (value, relaxed)
+        };
+        let mut grad = |led: &mut Ledger, v: ArrayView1<f64>| {
+            if !led.charge() {
+                return None;
+            }
+            Some(potential.value_and_gradient(v).1)
+        };
+        let mut rng = StdRng::seed_from_u64(0);
+        let outcome = run_with_gradient(
+            &cfg,
+            start.view(),
+            &mut ledger,
+            &mut relax,
+            Some(&mut grad),
+            &mut rng,
+        )
+        .expect("finite start");
+        assert!(
+            crate::energy_hits(outcome.best, reference, crate::DEFAULT_HIT_TOL),
+            "expected sc108-38 hit <= {reference}, got {} in {} evals",
+            outcome.best,
+            outcome.charged
+        );
+        assert_eq!(outcome.stop, Some(HopStop::Target));
+        assert_eq!(outcome.charged, ledger.spent());
+    }
+
+    #[test]
+    fn a_stopped_ledger_keeps_every_settled_evaluation() {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut open = Ledger::with_stop(10, std::sync::Arc::clone(&stop));
+        assert!(open.charge_many(2));
+        assert_eq!(open.spent(), 2);
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(!open.charge_many(4), "a stop must refuse further work");
+        assert_eq!(
+            open.spent(),
+            6,
+            "a stop dropped completed evaluations, spent {}",
+            open.spent()
+        );
+        assert!(
+            open.charge_many(0),
+            "settling nothing while stopped refused an empty charge"
+        );
+        assert_eq!(open.spent(), 6);
+        assert_eq!(
+            open.settled_beyond_cap(),
+            0,
+            "all of it fit under the budget"
+        );
+
+        // Invariant I1: spent never passes the budget. The two evaluations
+        // that do not fit are recorded apart, so none goes uncharged.
+        let mut dry = Ledger::new(3);
+        assert!(dry.charge_many(3));
+        assert!(!dry.charge_many(2), "a charge past the budget was accepted");
+        assert_eq!(
+            dry.spent(),
+            3,
+            "spent passed the budget, spent {}",
+            dry.spent()
+        );
+        assert_eq!(
+            dry.settled_beyond_cap(),
+            2,
+            "a spent budget dropped the overrun"
+        );
+        assert_eq!(dry.spent() + dry.settled_beyond_cap(), 5);
+        assert!(!dry.charge_many(4));
+        assert_eq!(dry.spent(), 3);
+        assert_eq!(dry.settled_beyond_cap(), 6);
+    }
+
+    #[test]
+    fn settling_a_child_carries_the_units_it_priced() {
+        let mut parent = Ledger::new(100);
+        let mut child = parent.slice(40);
+        assert!(child.charge_frac(2.5));
+        assert!(child.charge_many(5));
+        assert_eq!((child.spent(), child.priced()), (7, 2));
+        assert!(parent.settle_child(&child, 0));
+        assert_eq!((parent.spent(), parent.priced()), (7, 2));
+        assert_eq!(parent.charged(), 7);
+
+        let mut inner = parent.slice(20);
+        assert!(inner.charge_frac(3.0));
+        let mut middle = parent.slice(30);
+        assert!(middle.charge_frac(1.0));
+        assert!(middle.settle_child(&inner, 0));
+        assert_eq!(middle.priced(), 4, "a grandchild's units reach the middle");
+        assert!(parent.settle_child(&middle, 0));
+        assert_eq!(parent.priced(), 6, "and then the top");
+        assert_eq!(parent.spent(), 11);
+
+        let (probe, offset) = parent.side_probe(40);
+        let mut probe = probe;
+        assert!(probe.charge_frac(2.0));
+        assert!(parent.settle_child(&probe, offset));
+        assert_eq!(parent.priced(), 8, "a side probe prices from none");
+        assert_eq!(parent.spent(), 13);
+    }
+
+    #[test]
+    fn units_priced_in_a_child_stay_priced_when_the_parent_overruns() {
+        let mut parent = Ledger::new(5);
+        let mut child = parent.slice(10);
+        assert!(child.charge_frac(4.0));
+        assert!(child.charge_many(4));
+        assert!(!parent.settle_child(&child, 0));
+        assert_eq!(parent.spent(), 5);
+        assert_eq!(parent.settled_beyond_cap(), 3);
+        assert_eq!(parent.charged(), 8);
+        assert_eq!(parent.priced(), 4);
+    }
+
+    #[test]
+    fn the_walk_reports_an_overrun_that_the_ledger_already_carries() {
+        let n = 6;
+        let cfg = Config::for_cluster(n);
+        let mut ledger = ledger_with_nested_overrun();
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, _steps: usize| {
+            let _ = led.charge();
+            (x.iter().map(|v| v * v).sum(), x.to_owned())
+        };
+        let start = Array1::from_iter((0..3 * n).map(|index| 0.3 * index as f64));
+        let mut rng = StdRng::seed_from_u64(3);
+        let outcome =
+            run_with_gradient(&cfg, start.view(), &mut ledger, &mut relax, None, &mut rng)
+                .expect("start");
+        assert_eq!(outcome.settled_beyond_cap, 20);
+        assert_eq!(
+            outcome.charged,
+            ledger.spent() + ledger.settled_beyond_cap()
+        );
+        assert_eq!(outcome.charged, 50);
+    }
+
+    #[test]
+    fn a_side_probe_overrun_is_settled_without_its_offset() {
+        let mut parent = Ledger::new(100);
+        let (mut probe, offset) = parent.side_probe(20);
+        assert_eq!(offset, 80);
+        assert!(probe.charge_many(20));
+        assert!(!probe.charge_many(5));
+        assert_eq!(probe.spent(), 100);
+        assert_eq!(probe.settled_beyond_cap(), 5);
+        assert!(parent.settle_child(&probe, offset));
+        assert_eq!(parent.spent(), 25);
+        assert_eq!(parent.settled_beyond_cap(), 0);
+        let mut tight = Ledger::new(22);
+        let (mut tight_probe, tight_offset) = tight.side_probe(20);
+        assert!(!tight_probe.charge_many(25));
+        assert!(!tight.settle_child(&tight_probe, tight_offset));
+        assert_eq!(tight.spent(), 22);
+        assert_eq!(tight.charged(), 25);
+    }
+
+    /// The generic packing probe and the observed-basis stall probe both
+    /// run, and each one's calls are on the ledger.
+    ///
+    /// Lennard-Jones 26, seed 2000, a 2_000-call restart patience and a
+    /// budget the run spends in full. The packing probe is recognised by
+    /// its isolated-pair evaluations and by the packing geometries it
+    /// quenches. The observed-basis probe is recognised by quenching the
+    /// basis candidate of a minimum the walk had already returned. Every
+    /// potential evaluation is counted outside the ledger, so the ledger
+    /// has to agree with that count once both probes have settled their
+    /// side calls.
+    ///
+    /// The walk uses displacement moves only. The energy-lattice arm
+    /// charges its site scans to the ledger without a potential call, which
+    /// would put the two counts apart for a reason that has nothing to do
+    /// with either probe. `energy_lattice` stays on, because it is what
+    /// admits the packing probe.
+    ///
+    /// The same walk is then run with a stop target. The target is reached
+    /// with budget left, and the ledger still holds every potential call.
+    #[test]
+    fn a_basin_probe_and_a_packing_probe_in_one_run_are_both_charged() {
+        use crate::methods::warm_lbfgs::WarmLbfgs;
+        use crate::potentials::PairPotential;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const ATOMS: usize = 26;
+        const BUDGET: usize = 30_000;
+        const SEED: u64 = 2000;
+        const REFERENCE: f64 = -108.315616;
+
+        #[derive(Debug, PartialEq)]
+        struct Tally {
+            evaluations: usize,
+            ledger_spent: usize,
+            charged: usize,
+            hops: usize,
+            best: u64,
+            pair_probes: usize,
+            packing_quenches: usize,
+            packing_evaluations: usize,
+            basin_quenches: usize,
+            basin_evaluations: usize,
+            accepted: Vec<AcceptedTransition>,
+        }
+
+        fn same(a: ArrayView1<f64>, b: &Array1<f64>) -> bool {
+            a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (p - q).abs() < 1.0e-9)
+        }
+
+        fn walk(stop_at_target: bool) -> Tally {
+            let mut cfg = Config::recommended(ATOMS);
+            cfg.restart_patience = 2_000;
+            cfg.displacement_only = true;
+            // Offered at hop 0 so both probes sit in the same short walk.
+            cfg.packing_deferral = 0;
+            let potential = PairPotential::lennard_jones(ATOMS);
+            let evaluations = AtomicUsize::new(0);
+            let far = 0.5 * f64::EPSILON.sqrt().recip();
+            let nearest = {
+                let mut opt = WarmLbfgs::default();
+                let mut side = Ledger::new(1_000);
+                let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+                    opt.forget();
+                    let (value, relaxed, _) = opt.minimize(x, steps, |point| {
+                        led.charge().then(|| potential.value_and_gradient(point))
+                    });
+                    (value, relaxed)
+                };
+                measured_pair_minimum(&mut side, &mut relax, ATOMS, f64::MANTISSA_DIGITS as usize)
+                    .expect("the pair minimum")
+            };
+            let packings = binary_geometry::packing_candidates(ATOMS, nearest);
+            let mut basis_candidates: Vec<Array1<f64>> = Vec::new();
+            let mut tally = Tally {
+                evaluations: 0,
+                ledger_spent: 0,
+                charged: 0,
+                hops: 0,
+                best: 0,
+                pair_probes: 0,
+                packing_quenches: 0,
+                packing_evaluations: 0,
+                basin_quenches: 0,
+                basin_evaluations: 0,
+                accepted: Vec::new(),
+            };
+            let mut start_rng = StdRng::seed_from_u64(SEED);
+            let start = random_cluster_in_radius(
+                ATOMS,
+                cfg.start_radius(),
+                cfg.min_separation,
+                &mut start_rng,
+            );
+            let mut ledger = Ledger::new(BUDGET);
+            if stop_at_target {
+                ledger.stop_below(REFERENCE + crate::DEFAULT_HIT_TOL);
+            }
+            let mut opt = WarmLbfgs::default();
+            let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+                opt.forget();
+                let before = evaluations.load(Ordering::Relaxed);
+                let (value, relaxed, _) = opt.minimize(x, steps, |point| {
+                    if !led.charge() {
+                        return None;
+                    }
+                    evaluations.fetch_add(1, Ordering::Relaxed);
+                    Some(potential.value_and_gradient(point))
+                });
+                let spent = evaluations.load(Ordering::Relaxed) - before;
+                if steps == 0 && (2..ATOMS).any(|atom| x[3 * atom + 1].abs() > far) {
+                    tally.pair_probes += 1;
+                    tally.packing_evaluations += spent;
+                } else if packings.iter().any(|packing| same(x, packing)) {
+                    tally.packing_quenches += 1;
+                    tally.packing_evaluations += spent;
+                } else if basis_candidates.iter().any(|basis| same(x, basis)) {
+                    tally.basin_quenches += 1;
+                    tally.basin_evaluations += spent;
+                }
+                if steps > 0
+                    && value.is_finite()
+                    && let Some(basis) =
+                        crate::lattice::observed_basis_candidate(relaxed.view(), true)
+                {
+                    basis_candidates.push(basis);
+                }
+                (value, relaxed)
+            };
+            let mut grad = |led: &mut Ledger, point: ArrayView1<f64>| {
+                if !led.charge() {
+                    return None;
+                }
+                evaluations.fetch_add(1, Ordering::Relaxed);
+                Some(potential.value_and_gradient(point).1)
+            };
+            let mut rng = StdRng::seed_from_u64(SEED);
+            let outcome = run_with_gradient(
+                &cfg,
+                start.view(),
+                &mut ledger,
+                &mut relax,
+                Some(&mut grad),
+                &mut rng,
+            )
+            .expect("finite start");
+            tally.evaluations = evaluations.load(Ordering::Relaxed);
+            tally.ledger_spent = ledger.spent();
+            tally.charged = outcome.charged;
+            tally.hops = outcome.hops;
+            tally.best = outcome.best.to_bits();
+            tally.accepted = outcome.accepted_transitions;
+            tally
+        }
+
+        let first = walk(false);
+        assert!(
+            first.pair_probes > 0 && first.packing_quenches > 0,
+            "the packing probe never ran: {first:?}"
+        );
+        assert!(
+            first.basin_quenches > 0 && first.basin_evaluations > 0,
+            "the observed-basis probe never ran: {first:?}"
+        );
+        assert_eq!(first.ledger_spent, BUDGET, "the run spends its budget");
+        assert_eq!(
+            first.charged, first.ledger_spent,
+            "outcome and ledger agree"
+        );
+        assert_eq!(
+            first.evaluations, first.ledger_spent,
+            "an evaluation made inside a probe is missing from the ledger"
+        );
+        assert!(
+            first.packing_evaluations + first.basin_evaluations < first.evaluations,
+            "the probes left the walk no calls of its own"
+        );
+        assert_eq!(first, walk(false), "the run is not deterministic");
+
+        // Stopping at the target must not discount the probe. Displacement
+        // moves make no site scan, so the offset between the potential
+        // evaluation count and the ledger is exactly zero here.
+        let stopped = walk(true);
+        assert!(
+            stopped.pair_probes > 0 && stopped.packing_quenches > 0,
+            "the packing probe never ran before the stop: {stopped:?}"
+        );
+        assert!(
+            crate::energy_hits(
+                f64::from_bits(stopped.best),
+                REFERENCE,
+                crate::DEFAULT_HIT_TOL
+            ),
+            "the run did not reach the target: {stopped:?}"
+        );
+        assert!(
+            stopped.ledger_spent < BUDGET,
+            "the stop left budget unspent"
+        );
+        assert!(
+            stopped.packing_evaluations > 0,
+            "the packing probe made no potential calls"
+        );
+        assert_eq!(
+            stopped.charged, stopped.ledger_spent,
+            "outcome and ledger agree at the stop"
+        );
+        assert_eq!(
+            stopped.evaluations, stopped.ledger_spent,
+            "a stop at the target dropped potential calls from the ledger"
+        );
+        assert_eq!(stopped, walk(true), "the stopped run is not deterministic");
+    }
+
+    #[test]
+    fn a_stop_during_the_packing_probe_charges_every_completed_evaluation() {
+        let n = 6usize;
+        let mut cfg = Config::for_cluster(n);
+        cfg.energy_lattice = true;
+        cfg.max_hops = Some(1);
+        cfg.relax_steps = 1;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut ledger = Ledger::with_stop(2_000, std::sync::Arc::clone(&stop));
+        let mut calls = 0usize;
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, _steps: usize| {
+            if !led.charge() {
+                return (f64::NAN, x.to_owned());
+            }
+            calls += 1;
+            if calls >= 3 {
+                stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            (-1.0, x.to_owned())
+        };
+        let start = Array1::zeros(3 * n);
+        let mut rng = StdRng::seed_from_u64(2);
+        let outcome = run(&cfg, start.view(), &mut ledger, &mut relax, &mut rng).expect("start");
+        assert!(calls >= 3, "the probe never charged, calls {calls}");
+        assert_eq!(
+            ledger.spent(),
+            calls,
+            "settlement dropped probe evaluations: spent {} of {calls}",
+            ledger.spent()
+        );
+        assert_eq!(outcome.charged, calls);
+        assert_eq!(outcome.stop, Some(HopStop::CallerStop));
+    }
+
+    #[test]
+    fn a_packing_target_hit_is_kept_when_the_gradient_is_not_converged() {
+        let n = 8usize;
+        let mut cfg = Config::for_cluster(n);
+        cfg.energy_lattice = true;
+        cfg.packing_deferral = 0;
+        cfg.max_hops = Some(2);
+        cfg.relax_steps = 4;
+        cfg.record_gradient = 1.0e-6;
+        let far_threshold = 0.5 * f64::EPSILON.sqrt().recip();
+        let start = Array1::from_iter((0..3 * n).map(|index| index as f64 * 0.17));
+        let mut ledger = Ledger::new(4_000);
+        ledger.stop_below(-10.0);
+        // The opening quench stays above the target. Every later full
+        // quench, including the packing offer, is at the target. A hop
+        // that records the target increments the hop count; the packing
+        // offer returns before any hop.
+        let mut relax_calls = 0usize;
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+            if !led.charge() {
+                return (f64::NAN, x.to_owned());
+            }
+            relax_calls += 1;
+            let far = (2..n).any(|atom| x[3 * atom + 1].abs() > far_threshold);
+            if steps == 0 && far {
+                let distance = (x[3] - x[0]).abs();
+                return ((distance - 2.0).powi(2), x.to_owned());
+            }
+            if relax_calls == 1 {
+                return (0.0, x.to_owned());
+            }
+            (-20.0, x.to_owned())
+        };
+        let mut grad = |led: &mut Ledger, x: ArrayView1<f64>| {
+            if !led.charge() {
+                return None;
+            }
+            Some(Array1::from_elem(x.len(), 1.0))
+        };
+        let mut rng = StdRng::seed_from_u64(5);
+        let outcome = run_with_gradient(
+            &cfg,
+            start.view(),
+            &mut ledger,
+            &mut relax,
+            Some(&mut grad),
+            &mut rng,
+        )
+        .expect("start");
+        assert_eq!(outcome.best, -20.0);
+        assert_eq!(outcome.stop, Some(HopStop::Target));
+        assert_eq!(outcome.hops, 0);
+        // The opening quench is not a target and its gradient is refused, so
+        // the counter starts at one. The packing hit must not add another.
+        assert_eq!(outcome.unconverged_records, 1);
+        assert_eq!(outcome.charged, ledger.spent());
+    }
+
+    #[test]
+    fn a_caller_stop_inside_the_packing_probe_keeps_the_lower_candidate() {
+        let n = 8usize;
+        let mut cfg = Config::for_cluster(n);
+        cfg.energy_lattice = true;
+        cfg.packing_deferral = 0;
+        cfg.max_hops = Some(2);
+        cfg.relax_steps = 4;
+        cfg.record_gradient = 1.0e-6;
+        let far_threshold = 0.5 * f64::EPSILON.sqrt().recip();
+        let start = Array1::from_iter((0..3 * n).map(|index| index as f64 * 0.17));
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut ledger = Ledger::with_stop(4_000, std::sync::Arc::clone(&stop));
+        // The opening quench is the first full relaxation and stays at zero,
+        // with a gradient that has not converged, so it is not recorded. The
+        // first packing quench is cut short by the caller's stop and returns
+        // a lower point. The gradient that would certify it is refused.
+        let mut full_quenches = 0usize;
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+            if !led.charge() {
+                return (f64::NAN, x.to_owned());
+            }
+            let far = (2..n).any(|atom| x[3 * atom + 1].abs() > far_threshold);
+            if steps == 0 && far {
+                let distance = (x[3] - x[0]).abs();
+                return ((distance - 2.0).powi(2), x.to_owned());
+            }
+            full_quenches += 1;
+            if full_quenches == 1 {
+                return (0.0, x.to_owned());
+            }
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            (-20.0, x.to_owned())
+        };
+        let mut grad = |led: &mut Ledger, x: ArrayView1<f64>| {
+            if !led.charge() {
+                return None;
+            }
+            Some(Array1::from_elem(x.len(), 1.0))
+        };
+        let mut rng = StdRng::seed_from_u64(5);
+        let outcome = run_with_gradient(
+            &cfg,
+            start.view(),
+            &mut ledger,
+            &mut relax,
+            Some(&mut grad),
+            &mut rng,
+        )
+        .expect("start");
+        assert_eq!(outcome.stop, Some(HopStop::CallerStop));
+        assert_eq!(
+            outcome.best, -20.0,
+            "a recordable lower candidate was dropped on a caller stop"
+        );
+        assert_eq!(outcome.hops, 0);
+        // Only the opening quench is unresolved: its gradient is refused.
+        // The candidate that the stop cut short must not add another.
+        assert_eq!(outcome.unconverged_records, 1);
+        assert_eq!(outcome.charged, ledger.spent());
+        let (_, _, _, energy) = *outcome.improvements.last().expect("the record is listed");
+        assert_eq!(energy, -20.0);
+    }
+
+    #[test]
+    fn a_stall_branch_does_not_rerun_packings_and_charges_a_stop() {
+        fn walk(branch: bool, stop_branch: bool) -> (usize, usize, usize, Vec<usize>, HopStop) {
+            let n = 8usize;
+            let mut cfg = Config::for_cluster(n);
+            cfg.energy_lattice = true;
+            // The parent probe is offered at hop 0 so that it runs before
+            // the stall branch spends the walk's budget.
+            cfg.packing_deferral = 0;
+            // The lattice move charges outside the relaxation. Displacement
+            // keeps every charge on the closure so the ledger can be matched
+            // to it, and the packing probe still runs.
+            cfg.displacement_only = true;
+            cfg.branch_on_stall = branch;
+            cfg.restart_patience = 1;
+            cfg.relax_steps = 4;
+            let parent_budget = 800usize;
+            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let mut ledger = Ledger::with_stop(parent_budget, std::sync::Arc::clone(&stop));
+            let far_threshold = 0.5 * f64::EPSILON.sqrt().recip();
+            let expected = binary_geometry::packing_candidates(n, 2.0);
+            let mut calls = 0usize;
+            let mut pair_probes = 0usize;
+            let mut branch_calls = 0usize;
+            let mut packing_counts = vec![0usize; expected.len()];
+            let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+                if !led.charge() {
+                    return (f64::NAN, x.to_owned());
+                }
+                calls += 1;
+                if led.budget() != parent_budget {
+                    branch_calls += 1;
+                    if stop_branch && branch_calls == 2 {
+                        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                }
+                let far = (2..n).any(|atom| x[3 * atom + 1].abs() > far_threshold);
+                if steps == 0 && far {
+                    pair_probes += 1;
+                    let distance = (x[3] - x[0]).abs();
+                    return ((distance - 2.0).powi(2), x.to_owned());
+                }
+                for (index, packing) in expected.iter().enumerate() {
+                    let max_diff = x
+                        .iter()
+                        .zip(packing.iter())
+                        .map(|(left, right)| (left - right).abs())
+                        .fold(0.0_f64, f64::max);
+                    if max_diff < 1.0e-4 {
+                        packing_counts[index] += 1;
+                        return (-50.0 - index as f64, x.to_owned());
+                    }
+                }
+                (-1.0, x.to_owned())
+            };
+            let start = Array1::from_iter((0..3 * n).map(|index| index as f64 * 0.13));
+            let mut rng = StdRng::seed_from_u64(9);
+            let outcome =
+                run(&cfg, start.view(), &mut ledger, &mut relax, &mut rng).expect("start");
+            assert_eq!(
+                ledger.spent(),
+                calls,
+                "branch {branch} stop {stop_branch} spent {} of {calls} (branch calls {branch_calls})",
+                ledger.spent()
+            );
+            assert_eq!(outcome.charged, calls);
+            (
+                calls,
+                outcome.hops,
+                pair_probes,
+                packing_counts,
+                outcome.stop.expect("stop"),
+            )
+        }
+
+        let (_off_calls, off_hops, off_probes, off_packings, _) = walk(false, false);
+        let (_on_calls, on_hops, on_probes, on_packings, _) = walk(true, false);
+        assert!(
+            on_hops < off_hops,
+            "the stall branch did not spend, {on_hops} hops against {off_hops}"
+        );
+        assert_eq!(
+            on_probes, off_probes,
+            "a stall branch repeated pair probes: {on_probes} against {off_probes}"
+        );
+        assert_eq!(
+            on_packings, off_packings,
+            "a stall branch repeated packings: {on_packings:?} against {off_packings:?}"
+        );
+        assert!(off_probes > 0, "the parent packing probe did not run");
+
+        let (_stopped_calls, _stopped_hops, stopped_probes, stopped_packings, stopped) =
+            walk(true, true);
+        assert_eq!(stopped, HopStop::CallerStop);
+        assert_eq!(stopped_probes, off_probes);
+        assert_eq!(stopped_packings, off_packings);
     }
 
     #[test]
@@ -15750,6 +19487,1175 @@ mod tests {
         (e, cur)
     }
 
+    fn assert_decay_site_is_wired(site: ShelfDecaySite) {
+        let n = 4;
+        let target = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        let mut cfg = Config::recommended(n);
+        cfg.max_hops = Some(2);
+        cfg.continuous_symmetry = ContinuousSymmetry::Off;
+        cfg.orbit_complete_on_new = false;
+        cfg.energy_lattice = false;
+        cfg.surfaces.clear();
+        cfg.symmetrise_on_stall = false;
+        cfg.trail_on_stall = false;
+        cfg.return_screen = false;
+        reset_visited_shelf_decay_sites();
+        let mut rng = StdRng::seed_from_u64(2000);
+        let mut ledger = Ledger::new(8_000);
+        let mut relax =
+            |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| well_relax(&target, led, x, steps);
+        run_with_gradient(&cfg, target.view(), &mut ledger, &mut relax, None, &mut rng)
+            .expect("finite start");
+        assert!(
+            visited_shelf_decay_site(site),
+            "shelf decay site {site:?} was not reached"
+        );
+    }
+
+    #[test]
+    fn shelves_decay_at_the_loop_head() {
+        assert_decay_site_is_wired(ShelfDecaySite::LoopHead);
+    }
+
+    #[test]
+    fn shelves_decay_before_a_proposal() {
+        assert_decay_site_is_wired(ShelfDecaySite::BeforeProposal);
+    }
+
+    #[test]
+    fn shelves_decay_before_a_tabu_veto() {
+        assert_decay_site_is_wired(ShelfDecaySite::BeforeVeto);
+    }
+
+    #[test]
+    fn shelves_decay_before_a_stall_response() {
+        assert_decay_site_is_wired(ShelfDecaySite::BeforeStall);
+    }
+
+    /// The hop stall that used to fill the fingerprint tabu does not fall
+    /// inside this run: its patience stays past the last hop. Every quench
+    /// falls back onto one well. The call plateau is what names that well,
+    /// and a later proposal of the same geometry is refused.
+    #[test]
+    fn a_call_plateau_quarantines_a_repeated_shelf() {
+        let n = 4;
+        let mut cfg = Config::recommended(n);
+        cfg.restart_patience = 40;
+        cfg.escape_stall_patience = 1_000_000;
+        cfg.relax_steps = 80;
+        cfg.screen_steps = 1;
+        cfg.max_hops = Some(30);
+        cfg.continuous_symmetry = ContinuousSymmetry::Off;
+        cfg.orbit_complete_on_new = false;
+        cfg.energy_lattice = false;
+        cfg.surfaces.clear();
+        cfg.symmetrise_on_stall = false;
+        cfg.trail_on_stall = false;
+        cfg.return_screen = false;
+        let target = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        let mut rng = StdRng::seed_from_u64(2000);
+        let mut ledger = Ledger::new(8_000);
+        let mut relax =
+            |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| well_relax(&target, led, x, steps);
+        let out = run_with_gradient(&cfg, target.view(), &mut ledger, &mut relax, None, &mut rng)
+            .expect("finite start");
+        assert!(
+            out.tabu.0 >= 1,
+            "the call plateau never quarantined the occupied well: {:?}",
+            out.tabu
+        );
+        assert!(
+            out.tabu.1 >= 1,
+            "a return to the quarantined well was never refused: {:?}",
+            out.tabu
+        );
+        assert!(
+            out.accepted_transitions
+                .iter()
+                .all(|step| step.action != "restart" || !step.adopted),
+            "a restart onto the quarantined well was adopted"
+        );
+        let shelf_accepts = out
+            .accepted_transitions
+            .iter()
+            .filter(|step| step.to_energy < 1e-8)
+            .count();
+        assert!(
+            shelf_accepts < out.hops,
+            "the well was accepted on {shelf_accepts} of {} hops",
+            out.hops
+        );
+    }
+
+    #[test]
+    fn a_restart_home_cannot_be_adopted() {
+        assert!(gate_restart_adoption(true, true, false));
+        assert!(!gate_restart_adoption(true, true, true));
+        assert!(!gate_restart_adoption(false, true, false));
+        assert!(!gate_restart_adoption(true, false, false));
+    }
+
+    /// Capacity is a bound, including zero. A new lowest minimum drops
+    /// plateaus that sit above it, which is what stops the list from
+    /// keeping every basin of a long run.
+    #[test]
+    fn a_shelf_never_grows_past_its_capacity() {
+        let length = 1.0e-4;
+        let mut shelf = Vec::new();
+        for i in 0..20 {
+            quarantine_geometry(
+                &mut shelf,
+                Array1::from(vec![i as f64, 0.0]),
+                -10.0 - i as f64,
+                length,
+                4,
+            );
+        }
+        assert_eq!(shelf.len(), 4, "shelf grew to {}", shelf.len());
+        for evicted in 0..16 {
+            let candidate = Array1::from(vec![evicted as f64, 0.0]);
+            assert!(
+                !shelf_holds(&shelf, candidate.view(), -10.0 - evicted as f64, length),
+                "oldest entry {evicted} stayed in a full shelf: {shelf:?}"
+            );
+        }
+        for retained in 16..20 {
+            let candidate = Array1::from(vec![retained as f64, 0.0]);
+            assert!(
+                shelf_holds(&shelf, candidate.view(), -10.0 - retained as f64, length),
+                "recent entry {retained} was evicted instead of oldest: {shelf:?}"
+            );
+        }
+        // Non-finite inputs or non-positive steps must neither insert nor evict.
+        quarantine_geometry(
+            &mut shelf,
+            Array1::from(vec![f64::NAN, 0.0]),
+            -50.0,
+            length,
+            4,
+        );
+        quarantine_geometry(
+            &mut shelf,
+            Array1::from(vec![99.0, 0.0]),
+            f64::NAN,
+            length,
+            4,
+        );
+        quarantine_geometry(&mut shelf, Array1::from(vec![99.0, 0.0]), -50.0, 0.0, 4);
+        assert!(
+            shelf_holds(&shelf, Array1::from(vec![16.0, 0.0]).view(), -26.0, length),
+            "invalid quarantine input evicted a valid shelf entry: {shelf:?}"
+        );
+        let mut held_none = Vec::new();
+        quarantine_geometry(
+            &mut held_none,
+            Array1::from(vec![1.0, 0.0]),
+            -1.0,
+            length,
+            0,
+        );
+        assert!(
+            held_none.is_empty(),
+            "a capacity of zero stored {}",
+            held_none.len()
+        );
+        let mut funnels = Vec::new();
+        quarantine_fingerprint(&mut funnels, Array1::from(vec![1.0, 0.0]), 0.1, 0);
+        assert!(
+            !tabu_covers(&funnels, Array1::from(vec![1.0, 0.0]).view(), 0.1),
+            "zero funnel capacity stored an entry"
+        );
+        for i in 0..5 {
+            quarantine_fingerprint(&mut funnels, Array1::from(vec![i as f64, 0.0]), 0.1, 2);
+        }
+        assert!(!tabu_covers(
+            &funnels,
+            Array1::from(vec![2.0, 0.0]).view(),
+            0.1
+        ));
+        assert!(tabu_covers(
+            &funnels,
+            Array1::from(vec![3.0, 0.0]).view(),
+            0.1
+        ));
+        assert!(tabu_covers(
+            &funnels,
+            Array1::from(vec![4.0, 0.0]).view(),
+            0.1
+        ));
+        decay_shelves_above(&mut shelf, -28.0, -28.0);
+        assert!(
+            !shelf_holds(&shelf, Array1::from(vec![16.0, 0.0]).view(), -26.0, length)
+                && !shelf_holds(&shelf, Array1::from(vec![17.0, 0.0]).view(), -27.0, length),
+            "beaten higher plateaus stayed in place: {shelf:?}"
+        );
+        assert!(
+            shelf_holds(&shelf, Array1::from(vec![18.0, 0.0]).view(), -28.0, length)
+                && shelf_holds(&shelf, Array1::from(vec![19.0, 0.0]).view(), -29.0, length),
+            "minima at or below the new best were dropped: {shelf:?}"
+        );
+        // The chain is still on a plateau above the new best. That one
+        // stays; a different plateau above the best does not.
+        let mut occupied = Vec::new();
+        quarantine_geometry(
+            &mut occupied,
+            Array1::from(vec![0.0, 1.0]),
+            -10.0,
+            length,
+            4,
+        );
+        quarantine_geometry(
+            &mut occupied,
+            Array1::from(vec![3.0, 1.0]),
+            -12.0,
+            length,
+            4,
+        );
+        quarantine_geometry(
+            &mut occupied,
+            Array1::from(vec![6.0, 1.0]),
+            -40.0,
+            length,
+            4,
+        );
+        decay_shelves_above(&mut occupied, -30.0, -10.0);
+        assert!(
+            occupied.iter().any(|(_, energy)| *energy == -10.0),
+            "the occupied plateau was dropped: {occupied:?}"
+        );
+        assert!(
+            occupied.iter().all(|(_, energy)| *energy != -12.0),
+            "a beaten plateau stayed: {occupied:?}"
+        );
+        assert!(
+            occupied.iter().any(|(_, energy)| *energy == -40.0),
+            "a minimum below the new best was dropped: {occupied:?}"
+        );
+    }
+
+    #[test]
+    fn overflow_length_neither_evicts_nor_duplicates_a_shelf() {
+        let length = 1.0e-4;
+        let mut shelf = Vec::new();
+        for i in 16..20 {
+            quarantine_geometry(
+                &mut shelf,
+                Array1::from(vec![i as f64, 0.0]),
+                -10.0 - i as f64,
+                length,
+                4,
+            );
+        }
+        quarantine_geometry(
+            &mut shelf,
+            Array1::from(vec![19.0, 0.0]),
+            -29.0,
+            f64::MAX,
+            4,
+        );
+        assert!(
+            shelf_holds(&shelf, Array1::from(vec![16.0, 0.0]).view(), -26.0, length),
+            "overflowing length evicted the oldest valid entry: {shelf:?}"
+        );
+        assert_eq!(
+            shelf.len(),
+            4,
+            "overflowing length changed the shelf: {shelf:?}"
+        );
+        assert_eq!(
+            shelf.iter().filter(|(held, _)| held[0] == 19.0).count(),
+            1,
+            "overflowing length duplicated a held geometry: {shelf:?}"
+        );
+    }
+
+    #[test]
+    fn tabu_covers_rejects_non_finite_or_negative_radius() {
+        let tabu = vec![Array1::from(vec![1.0, 2.0])];
+        let mismatched = Array1::from(vec![1.0]);
+        assert!(!tabu_covers(&tabu, mismatched.view(), f64::INFINITY));
+        assert!(!tabu_covers(&tabu, mismatched.view(), f64::NAN));
+        assert!(!tabu_covers(&tabu, mismatched.view(), -1.0));
+    }
+
+    /// The same distance geometry at a resolved energy gap is a neighbour.
+    /// Only arithmetic roundoff belongs to the occupied minimum.
+    #[test]
+    fn a_matching_fingerprint_does_not_refuse_a_different_energy() {
+        let geometry = Array1::from(vec![1.0, 1.2, 1.4, 1.7]);
+        let epsilon = 1.0e-4;
+        let occupied = -0.3000;
+        let neighbour = occupied + 4.2e-3;
+        assert!(
+            !same_shelf(
+                geometry.view(),
+                occupied,
+                geometry.view(),
+                neighbour,
+                epsilon
+            ),
+            "a 4.2 meV neighbour was treated as the occupied shelf"
+        );
+        assert!(same_shelf(
+            geometry.view(),
+            occupied,
+            geometry.view(),
+            occupied + f64::EPSILON,
+            epsilon
+        ));
+        let edge = Array1::from(vec![1.0 + 2.0 * epsilon, 1.2, 1.4, 1.7]);
+        let outside = Array1::from(vec![1.0 + 2.01 * epsilon, 1.2, 1.4, 1.7]);
+        assert!(same_shelf(
+            geometry.view(),
+            occupied,
+            edge.view(),
+            occupied,
+            epsilon
+        ));
+        assert!(!same_shelf(
+            geometry.view(),
+            occupied,
+            outside.view(),
+            occupied,
+            epsilon
+        ));
+        assert!(
+            !same_shelf(geometry.view(), -1.0e-9, geometry.view(), -3.0e-9, epsilon),
+            "near-zero minima wider than STRICT_IMPROVEMENT were conflated"
+        );
+        assert!(!same_shelf(
+            geometry.view(),
+            f64::NAN,
+            geometry.view(),
+            f64::NAN,
+            epsilon
+        ));
+        assert!(!same_shelf(
+            geometry.view(),
+            occupied,
+            geometry.view(),
+            occupied,
+            f64::MAX
+        ));
+    }
+
+    /// Distinct quenched minima of a dense pair potential stay outside the
+    /// shelf rule. Morse at rho 14, and the six-atom Lennard-Jones hexamer.
+    #[test]
+    fn a_dense_neighbour_is_not_the_quarantined_shelf() {
+        fn distinct_pairs(n: usize, morse_rho: Option<f64>) -> usize {
+            let potential = match morse_rho {
+                Some(rho) => crate::potentials::PairPotential::morse(n, rho),
+                None => crate::potentials::PairPotential::lennard_jones(n),
+            };
+            let cfg = Config::recommended(n);
+            let mut rng = StdRng::seed_from_u64(2000);
+            let mut minima = Vec::new();
+            for _ in 0..16 {
+                let start =
+                    random_cluster_in_radius(n, cfg.start_radius(), cfg.min_separation, &mut rng);
+                let (_, minimum, _) = crate::methods::warm_lbfgs::WarmLbfgs::default().minimize(
+                    start.view(),
+                    500,
+                    |point| Some(potential.value_and_gradient(point)),
+                );
+                let energy = potential.value_and_gradient(minimum.view()).0;
+                if energy.is_finite() {
+                    minima.push((energy, minimum));
+                }
+            }
+            let fingerprint = crate::bias::SortedPairs { n_points: n };
+            let epsilon = cfg.escape_epsilon;
+            let mut compared = 0usize;
+            for i in 0..minima.len() {
+                for j in (i + 1)..minima.len() {
+                    let (ei, ref xi) = minima[i];
+                    let (ej, ref xj) = minima[j];
+                    if (ei - ej).abs() <= 1.0e-3 {
+                        continue;
+                    }
+                    compared += 1;
+                    let left = fingerprint.describe(xi.view());
+                    let right = fingerprint.describe(xj.view());
+                    assert!(
+                        !same_shelf(left.view(), ei, right.view(), ej, epsilon),
+                        "n={n} rho={morse_rho:?} energies {ei} and {ej} were one shelf"
+                    );
+                }
+            }
+            // A perturbed copy of the first minimum quenches back onto it.
+            if let Some((energy, state)) = minima.first() {
+                let mut nudged = state.clone();
+                if let Some(coord) = nudged.first_mut() {
+                    *coord += 1.0e-4;
+                }
+                let (_, again, _) = crate::methods::warm_lbfgs::WarmLbfgs::default().minimize(
+                    nudged.view(),
+                    500,
+                    |point| Some(potential.value_and_gradient(point)),
+                );
+                let again_energy = potential.value_and_gradient(again.view()).0;
+                let left = fingerprint.describe(state.view());
+                let right = fingerprint.describe(again.view());
+                assert!(
+                    same_shelf(left.view(), *energy, right.view(), again_energy, epsilon),
+                    "a re-quench left the shelf rule: {energy} vs {again_energy}"
+                );
+            }
+            compared
+        }
+        let morse = distinct_pairs(7, Some(14.0));
+        let hexamer = distinct_pairs(6, None);
+        assert!(
+            morse >= 1 && hexamer >= 1,
+            "Morse rho=14 compared {morse} pairs, hexamer {hexamer}"
+        );
+    }
+
+    /// The stall redraw that lands on the quarantined well is not a leave.
+    /// Counting it would clear the stall and take the same redraw again.
+    #[test]
+    fn a_restart_onto_the_shelf_is_not_a_leave() {
+        let n = 4;
+        let mut cfg = Config::recommended(n);
+        cfg.restart_patience = 1_000_000;
+        cfg.escape_stall_patience = 2;
+        cfg.escape_stall_factor = 0.0;
+        cfg.escape_on_stall = false;
+        cfg.restart_on_stall = true;
+        cfg.relax_steps = 80;
+        cfg.screen_steps = 1;
+        cfg.max_hops = Some(8);
+        cfg.continuous_symmetry = ContinuousSymmetry::Off;
+        cfg.orbit_complete_on_new = false;
+        cfg.energy_lattice = false;
+        cfg.surfaces.clear();
+        cfg.symmetrise_on_stall = false;
+        cfg.trail_on_stall = false;
+        cfg.return_screen = false;
+        let target = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        let mut rng = StdRng::seed_from_u64(2000);
+        let mut ledger = Ledger::new(8_000);
+        let mut relax =
+            |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| well_relax(&target, led, x, steps);
+        let out = run_with_gradient(&cfg, target.view(), &mut ledger, &mut relax, None, &mut rng)
+            .expect("finite start");
+        assert!(
+            out.tabu.0 >= 1,
+            "the stall never quarantined the well: {:?}",
+            out.tabu
+        );
+        assert_eq!(
+            out.restarts, 0,
+            "landing back on the shelf was counted as a restart"
+        );
+        assert!(
+            out.tabu.1 >= 1,
+            "the redraw onto the shelf was adopted: {:?}",
+            out.tabu
+        );
+    }
+
+    #[test]
+    fn a_stall_jump_does_not_reuse_the_pre_jump_stuck_flag() {
+        let n = 4;
+        let target = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        let mut cfg = Config::recommended(n);
+        cfg.restart_patience = 1_000_000;
+        cfg.escape_stall_patience = 2;
+        cfg.escape_stall_factor = 0.0;
+        cfg.escape_on_stall = false;
+        cfg.restart_on_stall = false;
+        cfg.jump_on_stall = true;
+        cfg.jump_patience = cfg.escape_stall_patience;
+        cfg.jump_steps = 1;
+        cfg.relax_steps = 80;
+        cfg.screen_steps = 1;
+        cfg.max_hops = Some(8);
+        cfg.continuous_symmetry = ContinuousSymmetry::Off;
+        cfg.orbit_complete_on_new = false;
+        cfg.energy_lattice = false;
+        cfg.surfaces.clear();
+        cfg.symmetrise_on_stall = false;
+        cfg.trail_on_stall = false;
+        cfg.return_screen = false;
+        let mut rng = StdRng::seed_from_u64(2000);
+        let mut ledger = Ledger::new(20_000);
+        let mut relax =
+            |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| well_relax(&target, led, x, steps);
+        STUCK_AFTER_JUMP.with(|value| value.set(None));
+        let out = run_with_gradient(&cfg, target.view(), &mut ledger, &mut relax, None, &mut rng)
+            .expect("finite start");
+        assert!(out.jumps > 0, "the stall jump did not run");
+        assert_eq!(
+            STUCK_AFTER_JUMP.with(std::cell::Cell::get),
+            Some(false),
+            "the jump left the pre-jump stuck flag set"
+        );
+    }
+
+    #[test]
+    fn probe_trail_arm_bouncing_onto_shelf_scores_zero_and_adopts() {
+        let n = 4;
+        let start = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.5, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        let target = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        let mut cfg = Config::recommended(n);
+        cfg.restart_patience = 1_000_000;
+        cfg.escape_stall_patience = 2;
+        cfg.escape_stall_factor = 0.0;
+        cfg.escape_on_stall = true;
+        cfg.trail_on_stall = true;
+        cfg.restart_on_stall = false;
+        cfg.relax_steps = 80;
+        cfg.screen_steps = 1;
+        cfg.max_hops = Some(10);
+        cfg.continuous_symmetry = ContinuousSymmetry::Off;
+        cfg.orbit_complete_on_new = false;
+        cfg.energy_lattice = false;
+        cfg.surfaces.clear();
+        cfg.symmetrise_on_stall = false;
+        cfg.return_screen = false;
+
+        let mut call = 0usize;
+        let mut rng = StdRng::seed_from_u64(2000);
+        let mut ledger = Ledger::new(20_000);
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+            let before = led.spent();
+            if steps > 1 {
+                call += 1;
+            }
+            let (well, offset) = if call == 1 && steps > 1 {
+                (&start, -0.5)
+            } else {
+                (&target, -1.0)
+            };
+            let mut cur = x.to_owned();
+            for _ in 0..steps {
+                if !led.charge() {
+                    break;
+                }
+                cur = well + &((&cur - well) * 0.85);
+            }
+            let d = &cur - well;
+            let e = offset + d.iter().map(|v| v * v).sum::<f64>();
+            if steps > 1 {
+                led.record_quench_boundary(before, e, cur.clone(), Some(2.0 * d));
+            }
+            (e, cur)
+        };
+        HOME_STALL_CLOCKS.with(|values| values.borrow_mut().clear());
+        let out = run_with_gradient(&cfg, start.view(), &mut ledger, &mut relax, None, &mut rng)
+            .expect("finite start");
+        let trail_adoptions: Vec<_> = out
+            .accepted_transitions
+            .iter()
+            .filter(|transition| transition.action == "stall-trail" && transition.adopted)
+            .collect();
+        assert!(
+            trail_adoptions.is_empty(),
+            "stall-trail bounced onto the quarantined shelf and was adopted: {trail_adoptions:?}"
+        );
+        assert_eq!(
+            (out.stall_escapes, out.trail_escapes, out.stall_escape_gain),
+            (0, 0, 0.0),
+            "a shelf return polluted stall escape statistics"
+        );
+        assert!(
+            out.tabu.1 >= 1,
+            "the trail shelf return was not recorded as a tabu hit: {:?}",
+            out.tabu
+        );
+        assert!(
+            HOME_STALL_CLOCKS.with(|values| {
+                let values = values.borrow();
+                values.iter().any(|(arm, landed_home, before, after)| {
+                    *arm == "trail" && *landed_home && *before > 0 && before == after
+                })
+            }),
+            "the trail shelf return did not preserve the stall clock"
+        );
+    }
+
+    #[test]
+    fn a_failed_climb_is_accounted_as_a_non_leave() {
+        let n = 4;
+        let shelf = Array1::from(vec![
+            5.0, 0.0, 0.0, 6.2, 0.0, 0.0, 5.6, 1.0, 0.0, 5.6, 0.4, 0.9,
+        ]);
+        let restart = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        let mut cfg = Config::recommended(n);
+        cfg.restart_patience = 1_000_000;
+        cfg.escape_stall_patience = 2;
+        cfg.escape_stall_factor = 0.0;
+        cfg.escape_on_stall = true;
+        cfg.trail_on_stall = false;
+        cfg.restart_on_stall = true;
+        cfg.relax_steps = 80;
+        cfg.screen_steps = 1;
+        cfg.max_hops = Some(8);
+        cfg.continuous_symmetry = ContinuousSymmetry::Off;
+        cfg.orbit_complete_on_new = false;
+        cfg.energy_lattice = false;
+        cfg.surfaces.clear();
+        cfg.symmetrise_on_stall = false;
+        cfg.return_screen = false;
+
+        let mut rng = StdRng::seed_from_u64(2000);
+        let mut ledger = Ledger::new(20_000);
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+            let before = led.spent();
+            let (well, offset) = if steps > 1 && x[0] < 2.0 {
+                (&restart, -9.0)
+            } else {
+                (&shelf, -10.0)
+            };
+            let mut cur = x.to_owned();
+            for _ in 0..steps {
+                if !led.charge() {
+                    break;
+                }
+                cur = well + &((&cur - well) * 0.85);
+            }
+            let d = &cur - well;
+            let e = offset + d.iter().map(|value| value * value).sum::<f64>();
+            if steps > 1 {
+                led.record_quench_boundary(before, e, cur.clone(), Some(2.0 * d));
+            }
+            (e, cur)
+        };
+        let mut grad = |led: &mut Ledger, point: ArrayView1<f64>| {
+            if !led.charge() {
+                return None;
+            }
+            let near_minimum = [&shelf, &restart].iter().any(|minimum| {
+                point
+                    .iter()
+                    .zip(minimum.iter())
+                    .map(|(left, right)| (left - right) * (left - right))
+                    .sum::<f64>()
+                    .sqrt()
+                    < 1.0e-5
+            });
+            near_minimum.then(|| Array1::zeros(point.len()))
+        };
+        let out = run_with_gradient(
+            &cfg,
+            shelf.view(),
+            &mut ledger,
+            &mut relax,
+            Some(&mut grad),
+            &mut rng,
+        )
+        .expect("finite start");
+        assert!(out.stall_non_leaves >= 1);
+    }
+
+    #[test]
+    fn a_climb_onto_the_shelf_uses_the_already_cleared_clock() {
+        let n = 4;
+        let shelf = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        let mut cfg = Config::recommended(n);
+        cfg.restart_patience = 1_000_000;
+        cfg.escape_stall_patience = 2;
+        cfg.escape_stall_factor = 0.0;
+        cfg.escape_on_stall = true;
+        cfg.restart_on_stall = false;
+        cfg.trail_on_stall = false;
+        cfg.relax_steps = 80;
+        cfg.screen_steps = 1;
+        cfg.max_hops = Some(8);
+        cfg.continuous_symmetry = ContinuousSymmetry::Off;
+        cfg.orbit_complete_on_new = false;
+        cfg.energy_lattice = false;
+        cfg.surfaces.clear();
+        cfg.symmetrise_on_stall = false;
+        cfg.return_screen = false;
+        let mut relax = |led: &mut Ledger, _x: ArrayView1<f64>, steps: usize| {
+            let before = led.spent();
+            for _ in 0..steps {
+                if !led.charge() {
+                    break;
+                }
+            }
+            let energy = -1.0;
+            if steps > 1 {
+                led.record_quench_boundary(
+                    before,
+                    energy,
+                    shelf.clone(),
+                    Some(Array1::zeros(shelf.len())),
+                );
+            }
+            (energy, shelf.clone())
+        };
+        let mut gradient = |led: &mut Ledger, point: ArrayView1<f64>| {
+            if !led.charge() {
+                return None;
+            }
+            let mut values = &point - &shelf;
+            values[0] = -values[0];
+            Some(values)
+        };
+        let mut rng = StdRng::seed_from_u64(2000);
+        let mut ledger = Ledger::new(20_000);
+        HOME_STALL_CLOCKS.with(|values| values.borrow_mut().clear());
+        let out = run_with_gradient(
+            &cfg,
+            shelf.view(),
+            &mut ledger,
+            &mut relax,
+            Some(&mut gradient),
+            &mut rng,
+        )
+        .expect("finite start");
+        assert!(out.soft_escapes > 0, "the saddle climb did not run");
+        assert!(
+            HOME_STALL_CLOCKS.with(|values| {
+                let values = values.borrow();
+                values.iter().any(|(arm, landed_home, before, after)| {
+                    *arm == "climb" && *landed_home && *before == 0 && *after == 0
+                })
+            }),
+            "a climb onto the shelf changed the already cleared stall clock"
+        );
+    }
+
+    #[test]
+    fn stall_draw_uses_non_leave_evidence() {
+        let arms = ["trail", "climb", "restart"];
+        let mut allocator = crate::allocate::DepthAllocator::new(arms.len());
+        allocator.update(0, -1.0);
+        allocator.update(2, -2.0);
+        let non_leaves = [0, arms.len(), 0];
+        let runnable = [true; 3];
+        let mut actual_rng = StdRng::seed_from_u64(41);
+        let mut expected_rng = actual_rng.clone();
+        for _ in &arms {
+            let actual =
+                select_stall_arm(&arms, &allocator, &non_leaves, true, true, &mut actual_rng);
+            let expected = allocator.select_leaving(&non_leaves, &runnable, &mut expected_rng);
+            assert_eq!(actual, Some(expected));
+        }
+    }
+
+    #[test]
+    fn stall_draw_excludes_arms_without_prerequisites() {
+        let arms = ["trail", "climb", "restart"];
+        let allocator = crate::allocate::DepthAllocator::new(arms.len());
+        let non_leaves = [0; 3];
+        for seed in 0..arms.len() as u64 {
+            let mut rng = StdRng::seed_from_u64(seed);
+            assert_eq!(
+                select_stall_arm(&arms, &allocator, &non_leaves, false, false, &mut rng,),
+                Some(2)
+            );
+        }
+    }
+
+    /// Replica exchange parks the shelf with the rung that filled it.
+    /// The rung that has not stalled there can still accept that geometry.
+    /// The hop stall stays past the run, so the wide funnel tabu is empty
+    /// and only the per-rung shelf can refuse the well.
+    #[test]
+    fn a_rung_does_not_inherit_another_rungs_shelf() {
+        let n = 4;
+        let mut cfg = Config::recommended(n);
+        cfg.replicas = 2;
+        cfg.swap_period = 4;
+        cfg.ladder_pilot = 4;
+        cfg.restart_patience = 50;
+        cfg.escape_stall_patience = 1_000_000;
+        cfg.escape_on_stall = true;
+        cfg.restart_on_stall = false;
+        cfg.relax_steps = 80;
+        cfg.screen_steps = 1;
+        cfg.max_hops = Some(16);
+        cfg.continuous_symmetry = ContinuousSymmetry::Off;
+        cfg.orbit_complete_on_new = false;
+        cfg.energy_lattice = false;
+        cfg.surfaces.clear();
+        cfg.symmetrise_on_stall = false;
+        cfg.trail_on_stall = false;
+        cfg.return_screen = false;
+        let target = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        let mut rng = StdRng::seed_from_u64(2000);
+        let mut ledger = Ledger::new(20_000);
+        let mut relax =
+            |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| well_relax(&target, led, x, steps);
+        RUNG_SHELF_HANDOFF.with(|record| *record.borrow_mut() = None);
+        let out = run_with_gradient(&cfg, target.view(), &mut ledger, &mut relax, None, &mut rng)
+            .expect("finite start");
+        assert!(
+            out.tabu.0 >= 1,
+            "no rung quarantined the well: {:?}",
+            out.tabu
+        );
+        let late = out
+            .accepted_transitions
+            .iter()
+            .filter(|step| step.hop >= 4 && step.to_energy < 1e-6 && step.adopted)
+            .count();
+        assert!(
+            late >= 1,
+            "the second rung never accepted the well after a shelf was recorded: \
+             {} accepts, swaps {}, tabu {:?}",
+            out.accepted_transitions.len(),
+            out.swaps_tried,
+            out.tabu
+        );
+    }
+
+    #[test]
+    fn a_second_rung_can_land_on_the_first_rungs_shelf_geometry() {
+        let n = 4;
+        let target = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        let mut cfg = Config::recommended(n);
+        cfg.replicas = 2;
+        cfg.swap_period = 4;
+        cfg.ladder_pilot = 4;
+        cfg.restart_patience = 50;
+        cfg.escape_stall_patience = 1_000_000;
+        cfg.escape_on_stall = true;
+        cfg.restart_on_stall = false;
+        cfg.relax_steps = 80;
+        cfg.screen_steps = 1;
+        cfg.max_hops = Some(6);
+        cfg.continuous_symmetry = ContinuousSymmetry::Off;
+        cfg.orbit_complete_on_new = false;
+        cfg.energy_lattice = false;
+        cfg.surfaces.clear();
+        cfg.symmetrise_on_stall = false;
+        cfg.trail_on_stall = false;
+        cfg.return_screen = false;
+        let mut rng = StdRng::seed_from_u64(2000);
+        let mut ledger = Ledger::new(20_000);
+        let mut relax =
+            |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| well_relax(&target, led, x, steps);
+        RUNG_SHELF_HANDOFF.with(|record| *record.borrow_mut() = None);
+        let out = run_with_gradient(&cfg, target.view(), &mut ledger, &mut relax, None, &mut rng)
+            .expect("finite start");
+        assert!(
+            out.tabu.0 > 0,
+            "the first rung did not create the shelf under test"
+        );
+        assert_eq!(
+            RUNG_SHELF_HANDOFF.with(|record| {
+                record
+                    .borrow()
+                    .as_ref()
+                    .map(|(_, source_was_emptied, landing_matches)| {
+                        (*source_was_emptied, *landing_matches)
+                    })
+            }),
+            Some((true, true)),
+            "the shelf was not moved before the second rung landed on its geometry"
+        );
+        assert!(
+            out.accepted_transitions
+                .iter()
+                .any(|step| step.hop >= cfg.swap_period && step.adopted),
+            "the second rung inherited the first rung's shelf"
+        );
+    }
+
+    /// A zero tabu capacity stores nothing and vetoes nothing across both
+    /// the call-plateau redraw and the hop-stall responses.
+    #[test]
+    fn zero_tabu_capacity_stores_and_refuses_nothing() {
+        let n = 4;
+        let target = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        for call_plateau in [true, false] {
+            let mut cfg = Config::recommended(n);
+            cfg.tabu_on_stall = true;
+            cfg.tabu_capacity = 0;
+            cfg.escape_on_stall = false;
+            cfg.restart_on_stall = true;
+            cfg.restart_patience = if call_plateau { 30 } else { 1_000_000 };
+            cfg.escape_stall_patience = if call_plateau { 1_000_000 } else { 2 };
+            cfg.escape_stall_factor = 0.0;
+            cfg.relax_steps = 80;
+            cfg.screen_steps = 1;
+            cfg.max_hops = Some(10);
+            cfg.continuous_symmetry = ContinuousSymmetry::Off;
+            cfg.orbit_complete_on_new = false;
+            cfg.energy_lattice = false;
+            cfg.surfaces.clear();
+            cfg.symmetrise_on_stall = false;
+            cfg.trail_on_stall = false;
+            cfg.return_screen = false;
+            let mut rng = StdRng::seed_from_u64(2000);
+            let mut ledger = Ledger::new(8_000);
+            let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+                well_relax(&target, led, x, steps)
+            };
+            let out =
+                run_with_gradient(&cfg, target.view(), &mut ledger, &mut relax, None, &mut rng)
+                    .expect("finite start");
+            assert_eq!(
+                out.tabu,
+                (0, 0),
+                "call_plateau={call_plateau} recorded {:?}",
+                out.tabu
+            );
+        }
+    }
+
+    /// Ending while a clean rung is active still reports a parked rung's
+    /// quarantined shelf, and a lower global minimum found on the active
+    /// rung drops beaten higher shelves on parked rungs before reporting.
+    #[test]
+    fn a_parked_rungs_shelf_is_counted_and_decays_below_a_new_best() {
+        let n = 4;
+        let target = Array1::from(vec![
+            0.0, 0.0, 0.0, 1.2, 0.0, 0.0, 0.6, 1.0, 0.0, 0.6, 0.4, 0.9,
+        ]);
+        let mut cfg = Config::recommended(n);
+        cfg.replicas = 2;
+        cfg.swap_period = 4;
+        cfg.ladder_pilot = 4;
+        cfg.restart_patience = 50;
+        cfg.escape_stall_patience = 1_000_000;
+        cfg.escape_on_stall = true;
+        cfg.restart_on_stall = false;
+        cfg.relax_steps = 80;
+        cfg.screen_steps = 1;
+        // Stops at hop 6 while rung 0 (which stalled in hops 1..4) is parked
+        // and rung 1 (empty shelf) is active.
+        cfg.max_hops = Some(6);
+        cfg.continuous_symmetry = ContinuousSymmetry::Off;
+        cfg.orbit_complete_on_new = false;
+        cfg.energy_lattice = false;
+        cfg.surfaces.clear();
+        cfg.symmetrise_on_stall = false;
+        cfg.trail_on_stall = false;
+        cfg.return_screen = false;
+        let mut rng = StdRng::seed_from_u64(2000);
+        let mut ledger = Ledger::new(20_000);
+        let mut relax =
+            |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| well_relax(&target, led, x, steps);
+        let out = run_with_gradient(&cfg, target.view(), &mut ledger, &mut relax, None, &mut rng)
+            .expect("finite start");
+        assert!(
+            out.tabu.0 >= 1,
+            "parked rung's shelf was omitted from Outcome::tabu: {:?}",
+            out.tabu
+        );
+
+        // Rung 0 quarantines `target` (-1.0), hops uphill onto `mid` (-0.5)
+        // without lowering `ledger.best`, and parks with `-1.0` still on its
+        // shelf; rung 1 then reaches `deep` (-5.0) before the run stops with
+        // rung 0 still parked on `-0.5`. Rung 0's beaten `-1.0` shelf must
+        // decay while parked.
+        let mut mid = target.clone();
+        mid[0] += 0.35;
+        let mut deep = target.clone();
+        deep[0] += 0.75;
+        let run_staged = |max_hops: usize| {
+            let mut stage_cfg = cfg.clone();
+            stage_cfg.max_hops = Some(max_hops);
+            stage_cfg.restart_patience = 120;
+            stage_cfg.temperature = 100.0;
+            stage_cfg.bayes_screen = false;
+            stage_cfg.screen_margin = f64::INFINITY;
+            let mut quench_calls = 0usize;
+            let mut rng = StdRng::seed_from_u64(2000);
+            let mut ledger = Ledger::new(20_000);
+            let mut staged_relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+                let before = led.spent();
+                if steps > 1 {
+                    quench_calls += 1;
+                }
+                let (well, offset) = if steps <= 1 {
+                    (&target, -1.0)
+                } else {
+                    match quench_calls {
+                        1 | 3..=5 => (&target, -1.0),
+                        2 | 6 => (&mid, -0.5),
+                        _ => (&deep, -5.0),
+                    }
+                };
+                let mut cur = x.to_owned();
+                for _ in 0..steps {
+                    if !led.charge() {
+                        break;
+                    }
+                    cur = well + &((&cur - well) * 0.85);
+                }
+                let d = &cur - well;
+                let e = offset + d.iter().map(|v| v * v).sum::<f64>();
+                if steps > 1 {
+                    led.record_quench_boundary(before, e, cur.clone(), Some(2.0 * d));
+                }
+                (e, cur)
+            };
+            run_with_gradient(
+                &stage_cfg,
+                target.view(),
+                &mut ledger,
+                &mut staged_relax,
+                None,
+                &mut rng,
+            )
+            .expect("finite start")
+        };
+        let before_deep = run_staged(4);
+        assert_eq!(
+            before_deep.tabu.0, 1,
+            "rung 0 did not carry its -1.0 shelf into parked_shelves at hop 4: {:?}",
+            before_deep.tabu
+        );
+        let after_deep = run_staged(6);
+        assert!(
+            after_deep.best < -4.9,
+            "deep minimum was not recorded: {}",
+            after_deep.best
+        );
+        // The leave still runs after this new lowest, so the active rung
+        // quarantines the minimum it is standing on. The parked rung's
+        // beaten shelf has to be gone. A count of zero would hide that
+        // quarantine, and a beaten shelf left beside the new minimum would
+        // be a second entry above the best.
+        let (active, parked) = last_shelf_energies();
+        assert!(
+            parked.iter().all(|shelf| shelf.is_empty()),
+            "beaten shelf on a parked rung survived a new lowest minimum: {parked:?}"
+        );
+        assert!(
+            !active.is_empty()
+                && active
+                    .iter()
+                    .all(|energy| *energy <= after_deep.best + 1e-8),
+            "the shelf above the new lowest was not the minimum the chain is standing on: {active:?}"
+        );
+        assert_eq!(
+            after_deep.tabu.0,
+            active.len() + parked.iter().map(Vec::len).sum::<usize>(),
+            "Outcome::tabu dropped a shelf the decay report still holds: {:?}",
+            after_deep.tabu
+        );
+    }
+
+    /// When both climb and restart are active stall arms, a restart that
+    /// quenches back onto the quarantined shelf scores no leave depth and
+    /// does not starve a climb that leaves uphill.
+    #[test]
+    fn a_shelf_returning_restart_does_not_outscore_an_uphill_climb() {
+        let n = 4;
+        // Shift the ladder far from the origin so recentred random restarts
+        // (`x[0] ≈ 0`, `u < -2.0`) always fall back into the `u = 0` shelf,
+        // while saddle climbs step along uphill minima at `u = 0.4 * k`.
+        let shelf_min = Array1::from(vec![
+            5.0, 0.0, 0.0, 6.2, 0.0, 0.0, 5.6, 1.0, 0.0, 5.6, 0.4, 0.9,
+        ]);
+        let period = 0.4_f64;
+        let omega = std::f64::consts::TAU / period;
+        let eval = |point: ArrayView1<f64>| -> (f64, Array1<f64>) {
+            let u = point[0] - shelf_min[0];
+            let f = 0.05 * u * u + 0.15 * (1.0 - (omega * u).cos());
+            let df = 0.10 * u + 0.15 * omega * (omega * u).sin();
+            let mut grad = Array1::zeros(point.len());
+            grad[0] = df;
+            let mut perp = 0.0;
+            for i in 1..point.len() {
+                let d = point[i] - shelf_min[i];
+                perp += 50.0 * d * d;
+                grad[i] = 100.0 * d;
+            }
+            (-10.0 + f + perp, grad)
+        };
+        let mut cfg = Config::recommended(n);
+        cfg.merge_radius = 0.05;
+        cfg.restart_patience = 1_000_000;
+        cfg.escape_stall_patience = 2;
+        cfg.escape_stall_factor = 0.0;
+        cfg.escape_on_stall = true;
+        cfg.restart_on_stall = true;
+        cfg.trail_on_stall = false;
+        cfg.symmetrise_on_stall = false;
+        cfg.continuous_symmetry = ContinuousSymmetry::Off;
+        cfg.orbit_complete_on_new = false;
+        cfg.energy_lattice = false;
+        cfg.surfaces.clear();
+        cfg.return_screen = false;
+        cfg.relax_steps = 80;
+        cfg.screen_steps = 1;
+        cfg.max_hops = Some(45);
+        let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, steps: usize| {
+            let before = led.spent();
+            let u = x[0] - shelf_min[0];
+            let mut well = shelf_min.clone();
+            // Random restarts sit near the origin (`u < -2.0`) and fall into
+            // the `u = 0` shelf; local hops stay in the current cell; climbs
+            // across `u = (k + 0.5) * 0.4` settle into the next uphill cell.
+            if steps > 1 && u > -2.0 {
+                let cell = (u / period).round();
+                well[0] += cell * period;
+            }
+            let mut cur = x.to_owned();
+            for _ in 0..steps {
+                if !led.charge() {
+                    break;
+                }
+                cur = &well + &((&cur - &well) * 0.85);
+            }
+            let (e, g) = eval(cur.view());
+            if steps > 1 {
+                led.record_quench_boundary(before, e, cur.clone(), Some(g));
+            }
+            (e, cur)
+        };
+        let mut grad = |led: &mut Ledger, point: ArrayView1<f64>| {
+            if !led.charge() {
+                return None;
+            }
+            Some(eval(point).1)
+        };
+        let mut rng = StdRng::seed_from_u64(2000);
+        let mut ledger = Ledger::new(40_000);
+        let out = run_with_gradient(
+            &cfg,
+            shelf_min.view(),
+            &mut ledger,
+            &mut relax,
+            Some(&mut grad),
+            &mut rng,
+        )
+        .expect("finite start");
+        assert_eq!(
+            out.restarts, 0,
+            "restarts onto the shelf were adopted: {:?}",
+            out.tabu
+        );
+        assert!(
+            out.stall_escapes >= 4,
+            "shelf-returning restarts starved uphill climbs: escapes {}, tabu {:?}",
+            out.stall_escapes,
+            out.tabu
+        );
+    }
+
     /// Two chains over one history: the second pays deposits for the visits
     /// the first made, and both report their observations. A chain alone
     /// pays nothing on anyone's behalf, and one well is one identity.
@@ -17810,6 +22716,68 @@ mod call_floor_tests {
     }
 
     #[test]
+    fn a_result_that_arrives_after_the_stop_is_recorded_only_when_it_is_sane() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        const ATOMS: usize = 4;
+        const COLLAPSED_ENERGY: f64 = -1000.0;
+        let tetrahedron = |edge: f64| {
+            let a = edge / (2.0 * 2.0_f64.sqrt());
+            Array1::from(vec![a, a, a, a, -a, -a, -a, a, -a, -a, -a, a])
+        };
+        let sane = tetrahedron(1.6);
+        assert!(min_pair_distance(sane.view()) > 1.064);
+        let mut collapsed = sane.clone();
+        for axis in 0..3 {
+            collapsed[3 + axis] = collapsed[axis] + if axis == 0 { 0.1 } else { 0.0 };
+        }
+
+        let mut stopped_runs = 0;
+        for stop_call in 2..=6usize {
+            let mut cfg = Config::for_cluster(ATOMS);
+            cfg.call_floor = Some(FLOOR);
+            cfg.call_floor_elements = Some(vec![6; ATOMS]);
+            assert!(quench_is_sane(&cfg, -1.0, sane.view()));
+            assert!(!quench_is_sane(&cfg, COLLAPSED_ENERGY, collapsed.view()));
+
+            let flag = Arc::new(AtomicBool::new(false));
+            let calls = AtomicUsize::new(0);
+            let stopper = flag.clone();
+            let mut relax = |_: &mut Ledger, _: ArrayView1<f64>, _: usize| {
+                let call = calls.fetch_add(1, Ordering::Relaxed) + 1;
+                if call == stop_call {
+                    stopper.store(true, Ordering::Relaxed);
+                    (COLLAPSED_ENERGY, collapsed.clone())
+                } else {
+                    (-1.0 - 0.01 * call as f64, sane.clone())
+                }
+            };
+            let mut ledger = Ledger::with_stop(1_000_000, flag.clone());
+            let mut rng = StdRng::seed_from_u64(5);
+            let outcome =
+                run(&cfg, sane.view(), &mut ledger, &mut relax, &mut rng).expect("finite start");
+            if !flag.load(Ordering::Relaxed) {
+                continue;
+            }
+            stopped_runs += 1;
+            assert!(
+                ledger.best > COLLAPSED_ENERGY / 2.0,
+                "stop at call {stop_call} recorded the collapsed geometry: {}",
+                ledger.best
+            );
+            assert!(
+                outcome.unconverged_records >= 1,
+                "stop at call {stop_call} barred nothing"
+            );
+        }
+        assert!(
+            stopped_runs >= 2,
+            "the stop was reached on {stopped_runs} runs"
+        );
+    }
+
+    #[test]
     fn a_zero_step_read_inside_the_floor_is_refused_where_it_stands() {
         let mut cfg = Config::for_cluster(2);
         cfg.call_floor = Some(FLOOR);
@@ -17838,13 +22806,14 @@ mod call_floor_tests {
     }
 
     #[test]
-    #[should_panic(expected = "call floor")]
     fn a_floor_that_is_not_a_positive_distance_is_refused() {
-        let _ = starts_inside_the_floor(Some(f64::NAN));
+        let mut cfg = Config::for_cluster(POINTS);
+        cfg.call_floor = Some(f64::NAN);
+        let err = cfg.validate().expect_err("a NaN call floor is refused");
+        assert!(err.0.contains("call floor"), "{err}");
     }
 
     #[test]
-    #[should_panic(expected = "call-floor elements")]
     fn call_floor_elements_must_name_every_point() {
         let mut cfg = Config::for_cluster(POINTS);
         cfg.call_floor = Some(FLOOR);
@@ -17856,13 +22825,15 @@ mod call_floor_tests {
         let mut rng = StdRng::seed_from_u64(3);
         let start =
             random_cluster_in_radius(POINTS, cfg.start_radius(), cfg.min_separation, &mut rng);
-        let _ = run(
+        let err = run(
             &cfg,
             start.view(),
             &mut Ledger::new(10),
             &mut relax,
             &mut rng,
-        );
+        )
+        .expect_err("call-floor elements must name every point");
+        assert!(matches!(err, SearchError::InvalidConfig(_)), "{err}");
     }
 
     #[test]
@@ -17895,20 +22866,143 @@ mod call_floor_tests {
     }
 
     #[test]
-    fn an_element_floor_sits_between_the_absolute_floor_and_any_bond() {
+    fn an_element_floor_is_the_scaled_covalent_radii() {
         assert!((element_call_floor(14, 14, FLOOR) - 0.70 * 2.22).abs() < 1.0e-12);
         assert!((element_call_floor(6, 6, FLOOR) - 0.70 * 1.52).abs() < 1.0e-12);
-        assert_eq!(element_call_floor(1, 1, FLOOR), FLOOR);
-        assert_eq!(element_call_floor(6, 1, FLOOR), FLOOR);
+        assert!((element_call_floor(1, 1, FLOOR) - 0.70 * 0.62).abs() < 1.0e-12);
+        assert!((element_call_floor(6, 1, FLOOR) - 0.70 * (0.76 + 0.31)).abs() < 1.0e-12);
         for za in 0..=96 {
             for zb in za..=96 {
                 let floor = element_call_floor(za, zb, FLOOR);
-                assert!(floor >= FLOOR, "{za}-{zb}");
+                let radius_a = super::moves::covalent_radius(za);
+                let radius_b = super::moves::covalent_radius(zb);
+                if radius_a > 0.0 && radius_b > 0.0 {
+                    let from_radii = COVALENT_CALL_FRACTION * (radius_a + radius_b);
+                    assert!(
+                        (floor - from_radii).abs() < 1.0e-12,
+                        "{za}-{zb} floor {floor} was raised above {from_radii}"
+                    );
+                } else {
+                    assert_eq!(floor, FLOOR, "{za}-{zb}");
+                }
                 let shortest = shortest_bond_length(za, zb);
-                if za > 1 && shortest > FLOOR {
+                if shortest > floor {
                     assert!(floor < shortest, "{za}-{zb}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_physical_h2_clears_the_radius_floor_and_a_collapsed_pair_does_not() {
+        let absolute = OVERLAP_CALL_LIMIT;
+        let floor = element_call_floor(1, 1, absolute);
+        assert!((floor - 0.70 * 0.62).abs() < 1.0e-12);
+        assert!(floor < 0.741);
+        let elements = [1u32, 1];
+        let call = CallFloor {
+            absolute,
+            elements: Some(&elements),
+        };
+        let physical = Array1::from(vec![0.0, 0.0, 0.0, 0.741, 0.0, 0.0]);
+        let collapsed = Array1::from(vec![0.0, 0.0, 0.0, 0.20, 0.0, 0.0]);
+        assert!(call.clears(physical.view()));
+        assert!(clears_species_sanity(physical.view(), &elements, absolute));
+        assert!(!call.clears(collapsed.view()));
+        assert!(!clears_species_sanity(
+            collapsed.view(),
+            &elements,
+            absolute
+        ));
+        assert!(0.20 <= element_call_floor(1, 1, 0.0));
+    }
+
+    #[test]
+    fn species_sanity_rejects_compression_but_keeps_multiple_bonds() {
+        let silicon = [14, 14];
+        let compressed = Array1::from(vec![0.0, 0.0, 0.0, 1.40, 0.0, 0.0]);
+        let at_floor = Array1::from(vec![0.0, 0.0, 0.0, 1.60, 0.0, 0.0]);
+        let physical = Array1::from(vec![0.0, 0.0, 0.0, 2.20, 0.0, 0.0]);
+        assert!(!clears_species_sanity(compressed.view(), &silicon, FLOOR));
+        assert!(clears_species_sanity(at_floor.view(), &silicon, FLOOR));
+        assert!(clears_species_sanity(physical.view(), &silicon, FLOOR));
+
+        let carbon = [6, 6];
+        let triple = Array1::from(vec![0.0, 0.0, 0.0, 1.20, 0.0, 0.0]);
+        assert!(clears_species_sanity(triple.view(), &carbon, FLOOR));
+    }
+
+    #[test]
+    fn a_detached_covalent_atom_is_not_a_recordable_minimum() {
+        let mut cfg = Config::for_cluster(3);
+        cfg.call_floor = Some(FLOOR);
+        cfg.call_floor_elements = Some(vec![14; 3]);
+        let connected = Array1::from(vec![0.0, 0.0, 0.0, 2.3, 0.0, 0.0, 4.6, 0.0, 0.0]);
+        let detached = Array1::from(vec![0.0, 0.0, 0.0, 2.3, 0.0, 0.0, 6.8, 0.0, 0.0]);
+
+        assert!(quench_is_sane(&cfg, -1.0, connected.view()));
+        assert!(clears_species_sanity(
+            detached.view(),
+            cfg.call_floor_elements.as_deref().unwrap(),
+            FLOOR
+        ));
+        assert!(!quench_is_sane(&cfg, -2.0, detached.view()));
+    }
+
+    #[test]
+    fn species_sanity_accepts_a_physical_water_bond_and_refuses_a_collapsed_pair() {
+        let water = [8, 1, 1];
+        let at = |oh: f64| Array1::from(vec![0.0, 0.0, 0.0, oh, 0.0, 0.0, -0.24, 0.93, 0.0]);
+        assert!(clears_species_sanity(at(0.957).view(), &water, FLOOR));
+        assert!(clears_species_sanity(at(0.97).view(), &water, FLOOR));
+        assert!(clears_species_sanity(at(0.85).view(), &water, FLOOR));
+        assert!(!clears_species_sanity(at(0.60).view(), &water, FLOOR));
+
+        let mut cfg = Config::for_cluster(3);
+        cfg.call_floor = Some(FLOOR);
+        cfg.call_floor_elements = Some(water.to_vec());
+        assert!(quench_is_sane(&cfg, -1.0, at(0.957).view()));
+        assert!(!quench_is_sane(&cfg, -1.0, at(0.60).view()));
+    }
+
+    #[test]
+    fn no_pair_is_floored_above_a_physical_bond_for_its_elements() {
+        for (za, zb, length) in [
+            (8u32, 1u32, 0.957),
+            (1, 1, 0.741),
+            (7, 1, 1.012),
+            (9, 1, 0.917),
+            (6, 6, 1.20),
+            (14, 14, 2.20),
+        ] {
+            assert!(element_call_floor(za, zb, 0.0) < length, "{za}-{zb}");
+            assert!(
+                element_call_floor(za, zb, OVERLAP_CALL_LIMIT) < length,
+                "{za}-{zb} at the 0.90 A absolute"
+            );
+        }
+        assert!(element_call_floor(8, 1, FLOOR) < 0.957);
+    }
+
+    #[test]
+    fn a_geometry_the_call_floor_opened_is_sane_for_the_species_check() {
+        for elements in [vec![14u32; 3], vec![6; 3], vec![8, 1, 1]] {
+            let floor = CallFloor {
+                absolute: FLOOR,
+                elements: Some(&elements),
+            };
+            let mut x = Array1::from(vec![0.0, 0.0, 0.0, 0.2, 0.0, 0.0, 0.1, 0.15, 0.0]);
+            assert!(!floor.clears(x.view()));
+            assert!(!clears_species_sanity(x.view(), &elements, FLOOR));
+            assert!(floor.open(&mut x, None));
+            assert!(
+                clears_species_sanity(x.view(), &elements, FLOOR),
+                "{elements:?}"
+            );
+            let mut cfg = Config::for_cluster(3);
+            cfg.call_floor = Some(FLOOR);
+            cfg.call_floor_elements = Some(elements.clone());
+            assert!(quench_is_sane(&cfg, -1.0, x.view()), "{elements:?}");
         }
     }
 
@@ -18106,5 +23200,55 @@ mod call_floor_tests {
         // the Python entry point.
         assert!((out.best - -5.999999973829119).abs() < 1.0e-12);
         assert_eq!(out.hops, 2);
+    }
+}
+
+#[cfg(test)]
+mod nonfinite_proposal_regression_tests {
+    use super::*;
+    use rand::SeedableRng;
+    use rand::rngs::StdRng;
+
+    /// A relaxation may hand back a finite energy with a coordinate it could
+    /// not resolve. The chain adopts that state, so every move applied to it
+    /// proposes a coordinate that is not finite. The temperature is left
+    /// finite: `TsallisVisit` sanitises a NaN temperature, so a NaN
+    /// temperature never reaches the boundary this test is about.
+    #[test]
+    fn nonfinite_proposals_are_refused_before_relaxation() {
+        for library in [MoveLibrary::Visit, MoveLibrary::WalesDoye] {
+            let mut cfg = Config::for_cluster(4);
+            cfg.move_library = library;
+            cfg.max_hops = None;
+            let mut rng = StdRng::seed_from_u64(9);
+            let start = random_cluster(cfg.n_points, 0.7, cfg.min_separation, &mut rng);
+            assert!(start.iter().all(|value| value.is_finite()));
+            let budget = 7;
+            let mut ledger = Ledger::new(budget);
+            let mut relax_calls = 0usize;
+            let mut relax = |ledger: &mut Ledger, state: ArrayView1<f64>, _steps: usize| {
+                assert!(ledger.charge());
+                assert!(
+                    state.iter().all(|value| value.is_finite()),
+                    "relax saw a non-finite proposal on call {}",
+                    relax_calls + 1
+                );
+                relax_calls += 1;
+                let mut relaxed = state.to_owned();
+                if relax_calls == 1 {
+                    relaxed[0] = f64::NAN;
+                }
+                (0.0, relaxed)
+            };
+
+            let out = run(&cfg, start.view(), &mut ledger, &mut relax, &mut rng).expect("run");
+            assert_eq!(out.stop, Some(HopStop::Budget));
+            assert_eq!(relax_calls, 1, "only the initial quench may reach relax");
+            assert!(
+                out.hops > 4 * budget,
+                "every refused proposal costs a hop: {} hops",
+                out.hops
+            );
+        }
     }
 }

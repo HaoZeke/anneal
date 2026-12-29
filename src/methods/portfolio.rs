@@ -58,13 +58,15 @@ use eindir_core::{AdditiveSurrogate, Bounds, FPair, Gradient, Objective, Reduced
 mod ensemble;
 pub use ensemble::{
     PortfolioEnsembleConfig, PortfolioEnsembleResult, portfolio_ensemble_optimize,
-    portfolio_values_ensemble_optimize,
+    portfolio_values_ensemble_optimize, try_portfolio_ensemble_optimize,
 };
 
 use crate::bias::Bias;
 use crate::cool::{Cooling, LogCool, TsallisCool};
+use crate::error::InputError;
 use crate::exchange::TsallisExchange;
 use crate::hmc::{HmcSaSampler, OmelyanIntegrator, QGaussianMomentum};
+use crate::input;
 use crate::methods::amsa::{AM_ALPHA_TARGET, AM_BARRIER_EMA, AM_STAGNANT_RESEED, AmSaState};
 use crate::methods::bayesian_pilot::{
     LaplacePosterior, PilotObservation, PilotPrior, empirical_prior_from_observations,
@@ -4416,12 +4418,12 @@ fn try_sketchmap_metad_bias(
     use ndarray::Array2;
 
     let inner = ledger.inner.lock().ok()?;
-    let n = inner.archive_y.len();
-    if n < 6 {
+    let archived = inner.archive_y.len();
+    if archived < 6 {
         return None;
     }
-    let mut pts: Vec<Array1<f64>> = Vec::with_capacity(n);
-    for i in 0..n {
+    let mut pts: Vec<Array1<f64>> = Vec::with_capacity(archived);
+    for i in 0..archived {
         if !inner.archive_y[i].is_finite() {
             continue;
         }
@@ -4807,6 +4809,52 @@ where
     G: Gradient<f64>,
 {
     portfolio_optimize_interacting(obj, grad, budget, seed, noise_sigma, policy, x0, None)
+}
+
+fn check_portfolio(
+    bounds: &Bounds<f64>,
+    budget: usize,
+    noise_sigma: Option<f64>,
+    x0: Option<ArrayView1<f64>>,
+) -> Result<(), InputError> {
+    input::search_box(bounds)?;
+    input::at_least("budget", budget, 1)?;
+    if let Some(sigma) = noise_sigma {
+        input::positive("noise_sigma", sigma)?;
+    }
+    x0.map_or(Ok(()), |x0| input::start("x0", x0, bounds))
+}
+
+/// Checked form of [`portfolio_optimize_from`]. `x0` is clipped onto the box.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] unless the box is finite with `low < high` on each
+/// axis, and [`InputError::Argument`] for no `budget`, a `noise_sigma` that
+/// is not finite and positive, or an `x0` of the wrong length or not finite.
+pub fn try_portfolio_optimize_from<O, G>(
+    obj: &O,
+    grad: Option<&G>,
+    budget: usize,
+    seed: u64,
+    noise_sigma: Option<f64>,
+    policy: PortfolioPolicy,
+    x0: Option<ArrayView1<f64>>,
+) -> Result<PortfolioResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    check_portfolio(obj.bounds(), budget, noise_sigma, x0)?;
+    Ok(portfolio_optimize_from(
+        obj,
+        grad,
+        budget,
+        seed,
+        noise_sigma,
+        policy,
+        x0,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5891,7 +5939,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "low[0] must be strictly less than high[0]")]
+    #[should_panic(expected = "low must not exceed high in any coordinate")]
     fn portfolio_rejects_inverted_bounds() {
         struct BadBox {
             bounds: Bounds<f64>,

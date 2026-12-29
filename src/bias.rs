@@ -10,6 +10,8 @@
 //! This keeps biasing in the objective transform instead of folding it into
 //! the sampler implementation.
 
+use crate::error::InputError;
+use crate::input;
 use ndarray::{Array1, Array2, ArrayView1};
 
 #[cfg(test)]
@@ -1605,12 +1607,47 @@ pub trait Fingerprint: Send + Sync {
 /// without being congruent.
 /// [`crate::tensor_id::TripletSpectrum`] carries these distances unchanged and
 /// appends the part a multiset cannot hold.
+#[derive(Clone, Copy, Debug)]
 pub struct SortedPairs {
     /// Points per state; the state length must be `3 * n_points`.
     pub n_points: usize,
 }
 
 impl SortedPairs {
+    /// A spectrum over `n_points` points.
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] below two points, which have no pair.
+    pub fn try_new(n_points: usize) -> Result<Self, InputError> {
+        input::at_least("n_points", n_points, 2)?;
+        Ok(Self { n_points })
+    }
+
+    /// Checked form of [`Fingerprint::describe`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for an `x` that is not `3 * n_points` long or
+    /// not finite, and [`InputError::Memory`] for a spectrum that the
+    /// allocator cannot hold.
+    pub fn try_describe(&self, x: ArrayView1<f64>) -> Result<Array1<f64>, InputError> {
+        if self.n_points.checked_mul(3) != Some(x.len()) {
+            return Err(input::argument(format!(
+                "x has length {} but {} points need three values each",
+                x.len(),
+                self.n_points
+            )));
+        }
+        input::finite_values("x", x)?;
+        let pairs = crate::memory::pair_count(self.n_points).ok();
+        input::reserve(
+            &format!("the pair distances of {} points", self.n_points),
+            pairs.and_then(|pairs| pairs.checked_mul(2)),
+        )?;
+        Ok(self.describe(x))
+    }
+
     /// Lower bound on maximum atomic displacement under any rigid permutation.
     ///
     /// A match moving each atom by at most `r` changes each corresponding
@@ -1789,7 +1826,12 @@ struct SortedPairCache {
     next: usize,
 }
 
-const PAIR_SLOTS: usize = 8;
+/// Spectra the thread-local table keeps, each with the unsorted pair
+/// distances, the sorted ones and the coordinates they came from.
+pub(crate) const PAIR_SLOTS: usize = 8;
+
+/// Bytes of one slot's header, before the three vectors it owns.
+pub(crate) const PAIR_SLOT_BYTES: usize = std::mem::size_of::<PairSlot>();
 
 fn pair_hash(x: ArrayView1<f64>) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
@@ -2023,6 +2065,58 @@ impl<F: Fingerprint> BasinBias<F> {
             // the deposit on every basin.
             entropic: std::env::var("CATALOG_ENTROPIC_BIAS").is_ok_and(|value| value == "1"),
         }
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `gamma` is finite and greater than
+    /// one, `w0` finite and non-negative, and `merge_radius` finite and
+    /// positive.
+    pub fn try_new(
+        fingerprint: F,
+        merge_radius: f64,
+        w0: f64,
+        gamma: f64,
+    ) -> Result<Self, InputError> {
+        input::positive("merge_radius", merge_radius)?;
+        input::non_negative("w0", w0)?;
+        input::above_one("gamma", gamma)?;
+        Ok(Self::new(fingerprint, merge_radius, w0, gamma))
+    }
+
+    /// Checked form of [`Self::set_merge_radius`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `radius` is finite and positive.
+    pub fn try_set_merge_radius(&mut self, radius: f64) -> Result<(), InputError> {
+        input::positive("merge_radius", radius)?;
+        self.set_merge_radius(radius);
+        Ok(())
+    }
+
+    /// Checked form of [`Self::set_height`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `w0` is finite and non-negative.
+    pub fn try_set_height(&mut self, w0: f64) -> Result<(), InputError> {
+        input::non_negative("height", w0)?;
+        self.set_height(w0);
+        Ok(())
+    }
+
+    /// Checked form of [`Bias::deposit`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `temp` is finite and positive.
+    pub fn try_deposit(&mut self, s: ArrayView1<f64>, temp: f64) -> Result<(), InputError> {
+        input::positive("temp", temp)?;
+        self.deposit(s, temp);
+        Ok(())
     }
 
     /// Sets the distance below which two descriptors are one basin.

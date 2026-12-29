@@ -12,3 +12,30 @@ pub enum Error {
     #[error("invalid configuration: {0}")]
     InvalidConfig(String),
 }
+
+/// Why a checked entry point (`try_...`) refused its input.
+///
+/// Every one of them checks its input before the first objective call, so a
+/// refused call has spent nothing. The unchecked functions of the same names
+/// panic on some of these inputs, abort on others and run on with the rest.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum InputError {
+    /// The box is empty, has sides of different lengths, or has a bound or a
+    /// width that the search cannot use.
+    #[error("{0}")]
+    Bounds(String),
+    /// A start, a number or a count that the call cannot use.
+    #[error("{0}")]
+    Argument(String),
+    /// The input is valid and the allocator refused what the call builds
+    /// from it. The same call can succeed on a larger machine.
+    #[error("{0}")]
+    Memory(String),
+}
+
+impl From<InputError> for Error {
+    fn from(err: InputError) -> Self {
+        Self::InvalidConfig(err.to_string())
+    }
+}

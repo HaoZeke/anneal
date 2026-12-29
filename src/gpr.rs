@@ -93,7 +93,8 @@
 //! factor of 6900: the model treats a relabeled copy of a structure it has
 //! effectively been shown as a structure it has never seen.
 //!
-//! Canonicalising with [`crate::shape::CanonicalOrder`] fixes it exactly. A
+//! Canonicalising with `crate::shape::CanonicalOrder` (behind the `ira`
+//! feature) fixes it exactly. A
 //! distorted structure and a relabeled copy of it canonicalise to the same
 //! coordinates at 2.9e-16 root-mean-square, at 38 points, and it costs 2.4 ms
 //! per structure warm. That is 750 gradients, which is real but is one part in
@@ -889,7 +890,7 @@ impl BqConfig {
 /// permutation, `GprScalarSurrogate` models scalar basin energies `E(phi)` over
 /// arbitrary `d`-dimensional invariant descriptors `phi(x)` in `O(M^3)` time
 /// independent of system size `N`. Distinct handles are thread-safe under
-/// `gpr_optim` ABI 1.17 without requiring the global [`LIVE`] singleton lock.
+/// `gpr_optim` ABI 1.17 without requiring the global `LIVE` singleton lock.
 pub struct GprScalarSurrogate {
     handle: *mut c_void,
     dim: usize,

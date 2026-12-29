@@ -18,11 +18,14 @@
 use crate::methods::bond_preconditioner::BondPreconditioner;
 use crate::methods::cluster_hopping::HeldHands;
 use crate::methods::cluster_hopping::OVERLAP_CALL_LIMIT;
+#[cfg(any(test, feature = "bank-rpc"))]
 use crate::methods::cluster_hopping::OVERLAP_SEPARATION;
 use crate::methods::cluster_hopping::declared_group_lost_a_bond;
 use crate::methods::cluster_hopping::inside_molecular_call_wall;
 use crate::methods::cluster_hopping::min_pair_distance;
+use crate::methods::cluster_hopping::quench_is_sane;
 use crate::methods::cluster_hopping::separate_contacts;
+#[cfg(any(test, feature = "bank-rpc"))]
 use crate::methods::cluster_hopping::structure_is_sane;
 use crate::methods::cluster_hopping::{CallFloor, molecular_call_floor};
 use crate::methods::cluster_hopping::{
@@ -341,10 +344,12 @@ fn failed_step(point: ArrayView1<f64>, anchor: Option<&Array1<f64>>) -> Option<(
     Some((FAILED_STEP_ENERGY, gradient))
 }
 
-/// Physical `(energy, gradient)`, or an uphill rejection of a non-finite answer.
+/// Physical `(energy, gradient)`, or a rejection of a non-finite answer.
 ///
 /// The anchor is the last finite geometry. A later failure steps back toward
-/// it instead of becoming the quench result.
+/// it instead of becoming the quench result. A failed first call has no
+/// direction to step toward, so its non-finite marker reaches `WarmLbfgs`;
+/// the solver then counts the refused call and ends that relaxation.
 fn evaluated_pair<O>(
     objective: &O,
     point: ArrayView1<f64>,
@@ -358,7 +363,9 @@ where
         *anchor = Some(point.to_owned());
         return Some((energy, gradient, true));
     }
-    failed_step(point, anchor.as_ref()).map(|(energy, gradient)| (energy, gradient, false))
+    failed_step(point, anchor.as_ref())
+        .map(|(energy, gradient)| (energy, gradient, false))
+        .or_else(|| Some((f64::NAN, Array1::zeros(point.len()), false)))
 }
 
 /// Gradient of one evaluation, or nothing when the energy is not finite.
@@ -1168,6 +1175,19 @@ where
                 let quench_tric = tric
                     .as_mut()
                     .filter(|tric| use_tric && tric.atoms() * 3 == x.len());
+                // An empty memory opens at one coordinate unit along the steepest
+                // direction. On a declared bond that trial is shortened to the
+                // longest step the bond check still accepts. A library with no
+                // such bond keeps the solver's own opening.
+                match wall {
+                    CallWall::Covalent {
+                        species,
+                        groups,
+                        reactive: false,
+                        bond_tolerance,
+                    } => opt.keep_declared_bonds(species, groups, bond_tolerance),
+                    _ => opt.clear_bond_limit(),
+                }
                 let (f, xr) = if molecular_anc {
                     let (f, xr, _) = crate::methods::anc_quench::anc_minimize_watched(
                         x,
@@ -1194,9 +1214,12 @@ where
                         (None, Some(pre)) => {
                             // The reduced gradient has other units, so the solver's own
                             // test is off and the stop reads the Cartesian one.
+                            // The bond ceiling is a Cartesian length, so it stays off
+                            // while the step is in the reduced coordinate.
                             let origin = x.to_owned();
                             let gtol = opt.gtol;
                             opt.gtol = 0.0;
+                            opt.clear_bond_limit();
                             let (f, zr, _) = opt.minimize_watched(
                                 Array1::zeros(x.len()).view(),
                                 iters,
@@ -1572,11 +1595,11 @@ pub fn polish_recorded_answer_until<O, A>(
         },
     );
     if !reported_geometry_ok(cfg, state.view()) {
-        outcome.charged = ledger.spent();
+        outcome.carry_charge(ledger);
         return;
     }
     if !ledger.with_charge_name(ChargeName::Check, |ledger| ledger.charge()) {
-        outcome.charged = ledger.spent();
+        outcome.carry_charge(ledger);
         return;
     }
     stats.check_charged += 1;
@@ -1594,16 +1617,11 @@ pub fn polish_recorded_answer_until<O, A>(
             stats.converged += 1;
         }
     }
-    outcome.charged = ledger.spent();
+    outcome.carry_charge(ledger);
 }
 
 fn reported_geometry_ok(cfg: &Config, state: ArrayView1<f64>) -> bool {
-    let separation = if cfg.species.is_some() {
-        OVERLAP_SEPARATION
-    } else {
-        0.0
-    };
-    structure_is_sane(state, separation)
+    quench_is_sane(cfg, 0.0, state)
 }
 
 fn finish_search<O>(
@@ -2008,7 +2026,7 @@ fn finish_molecular_answers<O>(
         outcome.best = best_energy;
         outcome.best_state = Some(state);
     }
-    outcome.charged = ledger.spent();
+    outcome.carry_charge(ledger);
 }
 
 /// [`polish_answer`] that refuses a compressed contact before the potential.
@@ -2592,19 +2610,19 @@ fn packing_of(x: ArrayView1<f64>, cfg: &Config) -> Array1<f64> {
 #[cfg(feature = "bank-rpc")]
 pub fn catalog_saturated(wells: &[(Array1<f64>, f64)], w0: f64) -> bool {
     let w0 = w0.max(1e-9);
-    let mut n = 0u32;
-    let mut n1 = 0u32;
+    let mut observations = 0u32;
+    let mut singletons = 0u32;
     for (_, h) in wells {
         let v = (*h / w0).round().max(0.0) as u32;
         if v == 0 {
             continue;
         }
-        n += v;
+        observations += v;
         if v == 1 {
-            n1 += 1;
+            singletons += 1;
         }
     }
-    n >= 12 && (n1 as f64 / n as f64) < 0.20
+    observations >= 12 && (singletons as f64 / observations as f64) < 0.20
 }
 
 #[cfg(feature = "bank-rpc")]
@@ -2890,7 +2908,7 @@ where
                         best = energy;
                         best_state = Some(x.clone());
                         if improvements.len() < 512 {
-                            improvements.push((hops, ledger.spent(), bias.n_basins(), energy));
+                            improvements.push((hops, ledger.charged(), bias.n_basins(), energy));
                         }
                         start = x;
                     }
@@ -2947,7 +2965,12 @@ where
                             best = energy;
                             best_state = Some(x.clone());
                             if improvements.len() < 512 {
-                                improvements.push((hops, ledger.spent(), bias.n_basins(), energy));
+                                improvements.push((
+                                    hops,
+                                    ledger.charged(),
+                                    bias.n_basins(),
+                                    energy,
+                                ));
                             }
                         }
                         start = x;
@@ -2964,7 +2987,7 @@ where
             null_starts += 1;
             start = leave_known_packing(start.view(), cfg, &wells, ledger, &mut relax, &mut rng);
         }
-        let charged_before = ledger.spent();
+        let charged_before = ledger.charged();
         let hops_before = hops;
         let mut slice_led = ledger.slice(slice.min(ledger.remaining()));
         let out = run_with_bias(
@@ -2976,7 +2999,7 @@ where
             &mut bias,
             &mut rng,
         )?;
-        ledger.absorb_charges(&slice_led);
+        ledger.settle_child(&slice_led, 0);
         if let Some(st) = slice_led.best_state.as_ref() {
             ledger.record(slice_led.best, st.view());
         }
@@ -3033,7 +3056,8 @@ where
         basins,
         screened_out,
         returned,
-        charged: ledger.spent(),
+        charged: ledger.charged(),
+        settled_beyond_cap: ledger.settled_beyond_cap(),
         improvements,
         rigid_path,
         ..Outcome::default()
@@ -3105,13 +3129,19 @@ impl Encounter {
 /// `target` is compared under the one-sided rule `energy <= target + tolerance`,
 /// since a published minimum is quoted to six decimals and a relaxation lands
 /// near it rather than on it.
-pub fn first_encounter(out: &Outcome, target: f64, tolerance: f64, spent: usize) -> Encounter {
+///
+/// A miss is censored at [`Outcome::charged`], which includes calls that
+/// settled past the budget. The paid spend is not that total. The last
+/// argument stays so existing callers keep compiling.
+pub fn first_encounter(out: &Outcome, target: f64, tolerance: f64, _spent: usize) -> Encounter {
     for &(hops, charged, _, e) in &out.improvements {
         if crate::energy_hits(e, target, tolerance) {
             return Encounter::Found { charged, hops };
         }
     }
-    Encounter::Censored { charged: spent }
+    Encounter::Censored {
+        charged: out.charged,
+    }
 }
 
 /// Median first encounter time under censoring, by Kaplan-Meier.
@@ -3383,7 +3413,7 @@ mod tests {
             format!("{:?}", ledger.encounters()),
             "[(57, -5.999999998900713), (429, -5.999999999982179)]"
         );
-        assert_eq!(out.best, ledger.encounters()[1].1);
+        assert_eq!(out.best, ledger.encounters().last().expect("a record").1);
     }
 
     /// A quench stopped at a loose gradient sits above the Lennard-Jones
@@ -3452,6 +3482,67 @@ mod tests {
         );
         assert_eq!(on_ledger.spent(), on_hit);
         assert!(crate::energy_hits(on_ledger.best, target, 0.0));
+    }
+
+    /// The bank walk settles slices onto the caller's ledger and builds its
+    /// own outcome. With the default answer gradient the polish returns before
+    /// it touches the charge, so the outcome has to carry the whole count
+    /// itself, including settled calls that passed the budget.
+    #[cfg(feature = "bank-rpc")]
+    #[test]
+    fn a_bank_search_reports_a_nested_overrun_in_its_charge() {
+        use crate::bank_rpc::BankClient;
+        let n = 6;
+        let potential = PairPotential::lennard_jones(n);
+        let cfg = Config::recommended(n);
+        assert!(
+            !(cfg.answer_gradient > 0.0),
+            "the default polish must be off so that it returns early"
+        );
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("a free port")
+            .local_addr()
+            .expect("its address")
+            .port();
+        let sock = format!("127.0.0.1:{port}");
+        let served = sock.clone();
+        std::thread::spawn(move || {
+            let _ = crate::bank_rpc::serve(served, 8);
+        });
+        let mut up = false;
+        for _ in 0..100 {
+            if let Ok(mut probe) = BankClient::connect(&sock)
+                && probe.snapshot().is_ok()
+            {
+                up = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(up, "the bank did not come up on {sock}");
+
+        let mut ledger = Ledger::new(30);
+        let mut child = ledger.slice(10);
+        assert!(child.with_charge_name(ChargeName::Quench, |child| child.charge_many(10)));
+        assert!(!child.with_charge_name(ChargeName::Quench, |child| child.charge_many(40)));
+        assert_eq!((child.spent(), child.settled_beyond_cap()), (10, 40));
+        ledger.settle_child(&child, 0);
+        assert_eq!(ledger.spent(), 30);
+        assert_eq!(ledger.settled_beyond_cap(), 20);
+        assert_eq!(ledger.remaining(), 0);
+
+        let mut rng = rand::rngs::StdRng::seed_from_u64(11);
+        let start =
+            crate::methods::cluster_hopping::random_cluster(n, 0.7, cfg.min_separation, &mut rng);
+        let (outcome, _) = search_from_bank(&potential, &cfg, &mut ledger, start.view(), 7, &sock)
+            .expect("the walk runs");
+        assert_eq!(outcome.settled_beyond_cap, 20);
+        assert_eq!(
+            outcome.charged,
+            ledger.spent() + ledger.settled_beyond_cap(),
+            "the bank outcome dropped the settled overrun"
+        );
+        assert_eq!(outcome.charged, 50);
     }
 
     #[test]
@@ -3728,6 +3819,75 @@ mod tests {
         assert_eq!(screen_stats.full_charged, 0);
     }
 
+    /// A legacy `two_phase` with no portfolio reshapes the walk's quenches
+    /// and not a diagnostic one. The walk's and the diagnostic quenches go
+    /// through one relaxer and are charged to one ledger. Under the scope a
+    /// quench matches the same preset with `two_phase` off, energy, state
+    /// and calls; outside it, the same relaxer matches a relaxer that only
+    /// ever sees the walk's quenches, so `two_phase` still holds there and
+    /// the diagnostic quenches between them leave it alone.
+    #[test]
+    fn a_diagnostic_quench_skips_a_legacy_two_phase_surface() {
+        let n = 13;
+        let mut plain_cfg = Config::recommended(n);
+        plain_cfg.surfaces.clear();
+        plain_cfg.two_phase = None;
+        let mut cfg = plain_cfg.clone();
+        cfg.two_phase = Some(crate::methods::two_phase::TwoPhase::relative(0.7, 1.0));
+        assert!(cfg.two_phase.is_some_and(|two| two.is_active()));
+        let objective = PairPotential::lennard_jones(n);
+        let mut rng = rand::rngs::StdRng::seed_from_u64(9);
+        let mut stats = RelaxStats::default();
+        let mut plain_stats = RelaxStats::default();
+        let mut walk_stats = RelaxStats::default();
+        let mut relax = warm_relax(&objective, &cfg, &mut stats, 3);
+        let mut plain = warm_relax(&objective, &plain_cfg, &mut plain_stats, 3);
+        let mut walk_alone = warm_relax(&objective, &cfg, &mut walk_stats, 3);
+        let mut led = Ledger::new(1 << 30);
+        let mut plain_led = Ledger::new(1 << 30);
+        let mut walk_led = Ledger::new(1 << 30);
+        let mut reshaped = 0;
+        let mut charged = 0;
+        for _ in 0..8 {
+            let start = crate::methods::cluster_hopping::random_cluster(
+                n,
+                1.2,
+                cfg.min_separation,
+                &mut rng,
+            );
+            for steps in [cfg.screen_steps, cfg.relax_steps] {
+                let before = (led.spent(), plain_led.spent());
+                let (energy, state) = {
+                    let mut scope = led.diagnostic_scope();
+                    relax(&mut scope, start.view(), steps)
+                };
+                let (plain_energy, plain_state) = plain(&mut plain_led, start.view(), steps);
+                let diagnostic_calls = led.spent() - before.0;
+                assert_eq!(energy.to_bits(), plain_energy.to_bits());
+                assert_eq!(state, plain_state);
+                assert_eq!(diagnostic_calls, plain_led.spent() - before.1);
+                assert!(diagnostic_calls > 0, "a diagnostic quench is charged");
+
+                let before = (led.spent(), walk_led.spent());
+                let (walk_energy, walk_state) = relax(&mut led, start.view(), steps);
+                let (alone_energy, alone_state) = walk_alone(&mut walk_led, start.view(), steps);
+                let walk_calls = led.spent() - before.0;
+                assert_eq!(walk_energy.to_bits(), alone_energy.to_bits());
+                assert_eq!(walk_state, alone_state);
+                assert_eq!(walk_calls, walk_led.spent() - before.1);
+                if walk_energy.to_bits() != plain_energy.to_bits()
+                    || walk_state != plain_state
+                    || walk_calls != diagnostic_calls
+                {
+                    reshaped += 1;
+                }
+                charged += diagnostic_calls + walk_calls;
+            }
+        }
+        assert!(reshaped > 0, "the walk's quenches must see two_phase");
+        assert_eq!(led.spent(), charged, "both kinds charged to the one ledger");
+    }
+
     #[test]
     fn a_lost_bond_backs_off_toward_the_last_call_without_charging() {
         let species = [8u32, 1, 1];
@@ -3848,6 +4008,21 @@ mod tests {
         );
         let empty = Array1::from_vec(vec![]);
         assert!(!gradient_is_converged(empty.view(), 1.0e-3));
+    }
+
+    #[test]
+    fn a_failed_first_potential_call_is_counted_as_refused() {
+        let objective = PairPotential::lennard_jones(2);
+        let start = Array1::from_elem(6, f64::NAN);
+        let mut anchor = None;
+        let mut opt = WarmLbfgs::default();
+        let (energy, point, evals) = opt.minimize(start.view(), 10, |x| {
+            evaluated_pair(&objective, x, &mut anchor)
+                .map(|(energy, gradient, _)| (energy, gradient))
+        });
+        assert!(energy.is_infinite() && energy.is_sign_positive());
+        assert!(point.iter().all(|value| value.is_nan()));
+        assert_eq!((evals, opt.refused()), (1, 1));
     }
 
     /// A non-finite evaluation must not become the recorded best, and a
@@ -4618,16 +4793,16 @@ mod tests {
                 assert!(charged > 0 && charged <= ledger.spent());
                 assert!(hops > 0 && hops <= out.hops);
             }
-            Encounter::Censored { charged } => assert_eq!(charged, ledger.spent()),
+            Encounter::Censored { charged } => assert_eq!(charged, out.charged),
         }
 
-        // A target nothing can reach must censor at the spend, not report a
-        // time.
+        // A target nothing can reach must censor at the charged total,
+        // including calls that settled past the budget.
         let never = first_encounter(&out, -1e9, crate::DEFAULT_HIT_TOL, ledger.spent());
         assert_eq!(
             never,
             Encounter::Censored {
-                charged: ledger.spent()
+                charged: out.charged
             }
         );
 
@@ -4654,13 +4829,37 @@ mod tests {
                 hops: 3
             }
         );
+        trace.charged = 50;
+        trace.settled_beyond_cap = 20;
         assert_eq!(
-            first_encounter(&trace, f64::NAN, tol, 20),
-            Encounter::Censored { charged: 20 }
+            first_encounter(&trace, f64::NAN, tol, 30),
+            Encounter::Censored { charged: 50 }
         );
         assert_eq!(
-            first_encounter(&trace, target, f64::NAN, 20),
-            Encounter::Censored { charged: 20 }
+            first_encounter(&trace, target, f64::NAN, 30),
+            Encounter::Censored { charged: 50 }
+        );
+    }
+
+    /// A censored run reports every settled call, including those past the budget.
+    #[test]
+    fn a_censored_run_reports_calls_past_the_budget() {
+        let spent = 30;
+        let beyond = 20;
+        let out = Outcome {
+            best: -1.0,
+            charged: spent + beyond,
+            settled_beyond_cap: beyond,
+            improvements: vec![(1, spent, 1, -0.5)],
+            ..Outcome::default()
+        };
+        let reported = first_encounter(&out, -100.0, 0.0, spent);
+        assert_eq!(
+            reported,
+            Encounter::Censored {
+                charged: out.charged
+            },
+            "censored calls dropped the beyond-cap settlements"
         );
     }
 

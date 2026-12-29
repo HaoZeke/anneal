@@ -140,10 +140,20 @@ fn expect_compile_fail(facts: &ProbeFacts, relative: &str, fragments: &[&str]) {
         facts.eindir_req,
     );
     std::fs::write(root.path().join("Cargo.toml"), manifest).expect("probe manifest");
+    // The probe resolves to the locked versions. Without a lock file it takes
+    // the newest release of every dependency, and one that does not build
+    // hides the type error the fixture is about.
+    std::fs::copy(
+        manifest_dir.join("Cargo.lock"),
+        root.path().join("Cargo.lock"),
+    )
+    .expect("probe lock file");
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+    // This probe depends on anneal-core's default features, including
+    // catalog. The no-default CI job has not fetched those crates, so
+    // `--offline` fails before rustc reports the type error.
     let output = Command::new(cargo)
         .arg("check")
-        .arg("--offline")
         .arg("--manifest-path")
         .arg(root.path().join("Cargo.toml"))
         .env("CARGO_TARGET_DIR", probe_target())

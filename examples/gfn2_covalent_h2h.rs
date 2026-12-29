@@ -18,9 +18,14 @@
 //! 2^(1/6) and the well depth against two atoms at 20 angstrom. The dimer
 //! probe runs on a two-atom handle and is charged to the same ledger. There
 //! is no pair-range cut, because dispersion has no finite reach.
-//! The call floor is the handle's 0.90 Å, raised pair by pair to
-//! `element_call_floor` of the atomic numbers: 1.55 Å for Si–Si and 1.06 Å
-//! for C–C.
+//! The element floors are 0.70 of the summed covalent radii: 1.554 Å for
+//! Si–Si, 1.064 Å for C–C and 0.434 Å for H–H. The radii set the floor. A
+//! blanket 0.90 Å absolute would sit past a physical H–H bond at 0.741 Å.
+//! The handle's guard and the search's sanity check use that floor, so a
+//! pair the search has opened is never refused.
+//! A line search whose probe failed its SCC asks no probe within
+//! `REFUSAL_SPACING_A` of it in every coordinate
+//! (`WarmLbfgs::refusal_spacing`), and ends at its accepted step.
 //!
 //! The start is a random cluster in the scaled start radius from
 //! `StdRng::seed_from_u64(seed)`. `H2H_START_ONLY=1` writes it to
@@ -33,6 +38,8 @@
 //! the search returns its best so far. `charged` is then the calls made
 //! before it closed.
 
+#[path = "common/illinois.rs"]
+mod illinois;
 #[path = "common/rgpot_eindir.rs"]
 mod rgpot_eindir;
 
@@ -54,6 +61,8 @@ use rgpot_eindir::RgpotObjective;
 
 const HIT_TOL_EV: f64 = anneal_core::DEFAULT_HIT_TOL;
 const FAR_A: f64 = 20.0;
+/// About a hundredth of the C–C call floor, 1.06 Å.
+const REFUSAL_SPACING_A: f64 = 0.01;
 
 static POTENTIAL_NS: AtomicU64 = AtomicU64::new(0);
 
@@ -113,7 +122,8 @@ enum Call {
 }
 
 fn call(pot: &Mutex<RgpotObjective>, led: &mut Ledger, x: ArrayView1<f64>) -> Call {
-    if rgpot_eindir::refuses_geometry(&x.to_vec()) {
+    let coordinates: Vec<f64> = x.iter().copied().collect();
+    if pot.lock().expect("pot").refuses_geometry(&coordinates) {
         return Call::Refused;
     }
     if !led.charge() {
@@ -176,9 +186,9 @@ fn dimer_scales(z: i32, mut charge: impl FnMut() -> bool) -> Option<(f64, f64)> 
     };
     let mut probe = |r: f64| charge().then(|| at(r));
     let far = probe(FAR_A)?.0;
-    let mut r = 1.0_f64;
+    let mut r = rgpot_eindir::dimer_scan_start(z);
     let mut before = probe(r)?;
-    let (mut lo, mut hi, mut slope_lo, mut slope_hi) = loop {
+    let (lo, hi, slope_lo, slope_hi) = loop {
         let next = 1.05 * r;
         if next >= FAR_A {
             return None;
@@ -189,21 +199,9 @@ fn dimer_scales(z: i32, mut charge: impl FnMut() -> bool) -> Option<(f64, f64)> 
         }
         (r, before) = (next, now);
     };
-    for _ in 0..40 {
-        if hi - lo <= 1.0e-8 * hi {
-            break;
-        }
-        let mid = (lo * slope_hi - hi * slope_lo) / (slope_hi - slope_lo);
-        let (_, slope) = probe(mid)?;
-        if slope < 0.0 {
-            lo = mid;
-            slope_lo = slope;
-        } else {
-            hi = mid;
-            slope_hi = slope;
-        }
-    }
-    let bond = 0.5 * (lo + hi);
+    let bond = illinois::find(lo, hi, slope_lo, slope_hi, 1.0e-8, 256, |r| {
+        probe(r).map(|(_, slope)| slope)
+    })?;
     let (energy, _) = probe(bond)?;
     let depth = far - energy;
     (depth > 0.0).then(|| (bond / 2.0_f64.powf(1.0 / 6.0), depth))
@@ -309,6 +307,7 @@ fn main() {
     pot.restart();
     let pot = Mutex::new(pot);
     let mut optimiser = WarmLbfgs::default();
+    optimiser.refusal_spacing = REFUSAL_SPACING_A;
     let mut relax = |led: &mut Ledger, x: ArrayView1<f64>, iterations: usize| {
         optimiser.forget();
         let (value, relaxed, _) =
@@ -479,7 +478,7 @@ mod tests {
     fn an_scc_that_does_not_converge_has_no_gradient() {
         let pot = handle(14, 13);
         let x = Array1::from(SI13_SCC_FAILS.to_vec());
-        assert!(!rgpot_eindir::refuses_geometry(&SI13_SCC_FAILS));
+        assert!(!rgpot_eindir::refuses_geometry(&SI13_SCC_FAILS, &[14; 13]));
         let (energy, gradient) = evaluate(&pot.lock().expect("pot"), x.view());
         assert!(energy.is_nan());
         assert!(gradient.iter().all(|value| *value == 0.0));

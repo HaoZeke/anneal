@@ -64,12 +64,18 @@ pub struct History {
 }
 
 impl History {
-    /// Constructs an empty `History` with the given epoch capacity.
+    /// Constructs an empty `History` for a run of up to `n_epochs` epochs.
+    ///
+    /// The capacity is a hint. `n_epochs` is the length of the cooling
+    /// schedule, which a cap on the evaluations can end long before, so no
+    /// more than 65536 epochs are reserved ahead of the run.
     pub fn with_capacity(n_epochs: usize, best: FPair<f64>) -> Self {
+        const RESERVED_EPOCHS: usize = 1 << 16;
+        let reserved = n_epochs.min(RESERVED_EPOCHS);
         Self {
-            epochs: Vec::with_capacity(n_epochs),
+            epochs: Vec::with_capacity(reserved),
             best,
-            stationarity_flags: Vec::with_capacity(n_epochs),
+            stationarity_flags: Vec::with_capacity(reserved),
         }
     }
 
@@ -96,13 +102,13 @@ impl History {
 /// A three-standard-deviation threshold suppresses ordinary stationary noise,
 /// while a nonzero shift in constant data remains detectable.
 pub fn trajectory_stationarity_flags(values: &[f64]) -> Vec<bool> {
-    let n = values.len();
-    let mut flags = vec![false; n];
-    if n < 6 {
+    let samples = values.len();
+    let mut flags = vec![false; samples];
+    if samples < 6 {
         return flags;
     }
-    let window = (n / 10).max(3).min(n / 2);
-    for center in window..(n - window) {
+    let window = (samples / 10).max(3).min(samples / 2);
+    for center in window..(samples - window) {
         let left = &values[center - window..center];
         let right = &values[center..center + window];
         if left

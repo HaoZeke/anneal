@@ -2,6 +2,8 @@
 
 use super::preset::{LennardJonesPreset, MolecularPreset};
 use super::*;
+use crate::error::InputError;
+use crate::input;
 
 /// Which descriptor a run keys basins on.
 ///
@@ -162,6 +164,7 @@ pub enum SoapProposalMode {
 }
 
 /// Deterministic continuous-symmetry proposal inserted into basin hopping.
+/// Continuous-symmetry proposal applied on selected quenches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(
     tag = "group",
@@ -305,6 +308,69 @@ impl std::fmt::Display for RemovedConfigKeyError {
 }
 
 impl std::error::Error for RemovedConfigKeyError {}
+
+/// A [`Config`] the search cannot run, with the reason.
+///
+/// [`Config::validate`] returns it
+/// for the settings and groups that the search would otherwise assert on.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct InvalidConfig(pub String);
+
+/// Check the rigid groups of a molecular move library over `n_atoms`
+/// atoms: each group names at least one atom, its indices strictly
+/// increase, and every index is below `n_atoms`.
+///
+/// ```
+/// use anneal_core::methods::cluster_hopping::{InvalidConfig, check_molecular_groups};
+/// assert!(check_molecular_groups(&[vec![0, 1, 2]], 3).is_ok());
+/// let refusal: InvalidConfig = check_molecular_groups(&[vec![2, 1, 0]], 3).unwrap_err();
+/// assert!(refusal.0.contains("increasing order"));
+/// assert!(check_molecular_groups(&[vec![0, 3]], 3).is_err());
+/// ```
+pub fn check_molecular_groups(groups: &[Vec<usize>], n_atoms: usize) -> Result<(), InvalidConfig> {
+    for (g, group) in groups.iter().enumerate() {
+        if group.is_empty() {
+            return Err(InvalidConfig(format!(
+                "group {g} must name at least one atom"
+            )));
+        }
+        if let Some(&atom) = group.iter().find(|&&atom| atom >= n_atoms) {
+            return Err(InvalidConfig(format!(
+                "group {g} names atom {atom}, past the last of {n_atoms} atoms"
+            )));
+        }
+        if let Some(pair) = group.windows(2).find(|pair| pair[0] >= pair[1]) {
+            return Err(InvalidConfig(format!(
+                "group {g} must list its atoms in increasing order, without repeats \
+                 ({} then {})",
+                pair[0], pair[1]
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn check_molecular_parts(
+    species: &[u32],
+    groups: &[Vec<usize>],
+    energy_scale: f64,
+) -> Result<(), InvalidConfig> {
+    if species.is_empty() {
+        return Err(InvalidConfig("species must not be empty".into()));
+    }
+    if !(energy_scale.is_finite() && energy_scale > 0.0) {
+        return Err(InvalidConfig(format!(
+            "energy_scale must be finite and positive (got {energy_scale})"
+        )));
+    }
+    if !species.iter().any(|&z| covalent_radius(z) > 0.0) {
+        return Err(InvalidConfig(
+            "species must have known covalent radii".into(),
+        ));
+    }
+    check_molecular_groups(groups, species.len())
+}
 
 /// Parsed `H2H_PRIORS` setting after rejecting removed prior switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1006,6 +1072,10 @@ pub struct Config {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub species_sigma: Option<Vec<f64>>,
     /// Bond-matrix tolerance on the covalent radii sum.
+    ///
+    /// On a non-reactive covalent library the cluster quench also holds each
+    /// L-BFGS trial inside this factor, so an empty memory does not open with
+    /// a one-unit step that stretches a declared bond past the check.
     pub bond_tolerance: f64,
     /// Frozen mask, one flag per point. A frozen point is environment: groups
     /// made entirely of frozen points never enter the move library, and the
@@ -1047,6 +1117,7 @@ pub struct Config {
     /// the search nothing it had already found.
     pub tabu_on_stall: bool,
     /// Quarantined structures held at once, oldest dropped first.
+    /// Zero holds none.
     pub tabu_capacity: usize,
     /// Restart the walker from a fresh configuration on a stall, keeping the
     /// bias.
@@ -1481,7 +1552,49 @@ pub struct Config {
     /// for a monoatomic cluster. The arm reads vacant sites off the
     /// current geometry and ranks them by pair energy. It does not move
     /// the least-coordinated atom onto a random surface point.
+    ///
+    /// The flag also enables the generic packing probe. When it is set, an
+    /// atomic, non-rigid, non-frozen search measures the pair minimum and
+    /// quenches the generic packings once, at the top of the hop loop after
+    /// [`Config::packing_deferral`] times nine hops: hop 36 by default, and
+    /// at most one hop below [`Config::max_hops`] when the walk is capped.
+    /// Every call of the probe is charged to the ledger. Turning the flag off
+    /// removes the lattice arm and the probe together. Set
+    /// [`Config::suppress_generic_packings`] to keep the arm without the
+    /// probe.
     pub energy_lattice: bool,
+    /// Hops the walk makes for each unit of the generic packing probe
+    /// before the probe is offered.
+    ///
+    /// The probe quenches eight structures, seven and the axial one, about
+    /// one hop each. It first measures the pair minimum, which is counted as
+    /// one more hop-sized unit. The probe is offered at the top of the hop
+    /// loop once the walk has made this many hops times nine, which is hop
+    /// 36 at the default of four. It is not run before the walk. At the
+    /// default the walk has spent about four times the probe's cost when it
+    /// is offered, so a walk that hits earlier never pays for it and one
+    /// that runs on pays about a quarter more at most. A capped walk offers
+    /// the probe at hop `max_hops - 1` at the latest, so it is offered in a
+    /// walk that makes that many hops. Zero offers it at the first pass of
+    /// the hop loop, before the first hop. The rule reads no atom count,
+    /// potential or structure.
+    ///
+    /// The probe is a known per-run cost on a walk that passes the offer
+    /// without a hit. Measured at the offer, it is 188 calls on Lennard-Jones
+    /// 38, 2069 on 75 and 2667 on 98, all charged to the ledger. A paired run
+    /// of 12 seeds against the tip before the probe read +2068 charged calls
+    /// on 75 (ratio 1.0009), +2667 on 98 (1.0034) and about +1951 per seed on
+    /// 102, with the same hits on every seed. The same probe takes the
+    /// 25 000-call Lennard-Jones 38 run from 0 of 12 hits to 12 of 12. The
+    /// offer is not skipped while the walk is still lowering its best: that
+    /// was tried, and it neither avoided the call on the larger clusters,
+    /// whose walks stall within the window, nor kept the 38 runs as fast.
+    #[serde(skip)]
+    pub packing_deferral: usize,
+    /// The parent search already quenched the generic packing catalogue.
+    /// A stall branch keeps the lattice move and does not quench it again.
+    #[serde(skip)]
+    pub suppress_generic_packings: bool,
     /// Learned portfolio of relaxation surfaces: the plain surface plus every
     /// transform listed, one drawn per hop by depth-rewarded Thompson
     /// sampling. Empty leaves the choice to `two_phase`.
@@ -1618,6 +1731,23 @@ pub struct Config {
     /// costs its calls and nothing else.
     #[serde(skip_serializing_if = "is_false")]
     pub branch_on_stall: bool,
+    /// Opt-in population search. [`Config::recommended`] leaves this off,
+    /// and a false value is absent from the resolved JSON, so that preset's
+    /// proposals are the ones it had without this field.
+    ///
+    /// When set, the library gains one return move, further replicas are
+    /// quenched from starts far from the incumbent, the step and the
+    /// temperature follow the acceptance rate, one same-basin landing
+    /// schedules one return move, and a quiet record restarts from a fresh
+    /// structure.
+    #[serde(skip_serializing_if = "is_false")]
+    pub adaptive_search: bool,
+    /// Keep the incumbent on the single-chain proposal stream for an opening
+    /// run of calls, then give a forked copy of that stream the calls still
+    /// left. The forked walk leaves this off. Absent from the resolved JSON
+    /// when false, and false on [`Config::recommended`].
+    #[serde(skip_serializing_if = "is_false")]
+    pub stream_hold: bool,
 }
 
 /// Opening hops whose quenched energy changes set
@@ -1908,6 +2038,33 @@ impl Config {
     /// ```
     pub fn recommended_for_pair(n_points: usize, kind: crate::potentials::PairKind) -> Self {
         Self::recommended_with_scales(n_points, kind.length_scale(), 1.0)
+    }
+
+    /// [`Config::recommended`] with the population search turned on.
+    ///
+    /// Two replicas on a non-reversible ladder whose top sits at twice the
+    /// cold temperature. The single-chain preset does not call this.
+    pub fn recommended_adaptive_with_scales(
+        n_points: usize,
+        length_scale: f64,
+        energy_scale: f64,
+    ) -> Self {
+        let mut cfg = Self::recommended_with_scales(n_points, length_scale, energy_scale);
+        cfg.adaptive_search = true;
+        cfg.stream_hold = true;
+        cfg.replicas = 2;
+        cfg.ladder_mode = LadderMode::NonReversible;
+        cfg.ladder_top = 2.0;
+        cfg
+    }
+
+    /// [`Self::recommended_adaptive_with_scales`] at the Lennard-Jones scales.
+    pub fn recommended_adaptive(n_points: usize) -> Self {
+        Self::recommended_adaptive_with_scales(
+            n_points,
+            LennardJonesPreset::REDUCED_SCALE,
+            LennardJonesPreset::REDUCED_SCALE,
+        )
     }
 
     /// [`Config::recommended`] with every length in `length_scale` and every
@@ -2383,6 +2540,8 @@ impl Config {
             reoccupy: None,
             reoccupy_interval: 5_000,
             energy_lattice: false,
+            suppress_generic_packings: false,
+            packing_deferral: 4,
             surfaces: Vec::new(),
             // Calibrated against published minima: the largest atomic distance
             // from the centre of mass divides by N^(1/3) to between 0.46 and
@@ -2407,6 +2566,8 @@ impl Config {
             hold_stereocentres: false,
             measured_energy_scale: false,
             branch_on_stall: false,
+            adaptive_search: false,
+            stream_hold: false,
         }
     }
 
@@ -2636,6 +2797,85 @@ impl Config {
         cfg
     }
 
+    /// Whether a configuration for `n` points can be built.
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for fewer than two points or a state length
+    /// that overflows, and [`InputError::Memory`] for a state that the
+    /// allocator cannot hold.
+    pub fn check_points(n: usize) -> Result<(), InputError> {
+        input::at_least("n", n, 2)?;
+        let len = crate::memory::state_len(n, 6).map_err(|_| {
+            input::argument(format!(
+                "n = {n} is too large: 6*n does not fit in a machine word"
+            ))
+        })?;
+        crate::memory::reserve_vectors(len, 2).map_err(|err| {
+            InputError::Memory(format!("n = {n} needs two vectors of {len} numbers: {err}"))
+        })
+    }
+
+    /// Checked form of the presets that take a number of points.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::check_points`].
+    ///
+    /// ```
+    /// use anneal_core::InputError;
+    /// use anneal_core::methods::cluster_hopping::Config;
+    /// assert_eq!(Config::try_for_points(3, Config::for_tip4p)?.n_points, 3);
+    /// let huge = Config::try_for_points(1 << 50, Config::for_tip4p);
+    /// assert!(matches!(huge, Err(InputError::Memory(_))));
+    /// # Ok::<(), InputError>(())
+    /// ```
+    pub fn try_for_points(
+        n: usize,
+        preset: impl FnOnce(usize) -> Self,
+    ) -> Result<Self, InputError> {
+        Self::check_points(n)?;
+        Ok(preset(n))
+    }
+
+    /// Checked form of [`Self::for_molecular`].
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] for no `species` or only species without a covalent
+    /// radius, an `energy_scale` that is not finite and positive, or groups
+    /// that [`check_molecular_groups`] refuses.
+    ///
+    /// ```
+    /// use anneal_core::methods::cluster_hopping::Config;
+    /// let water = |groups| Config::try_for_molecular(vec![8, 1, 1], groups, 1.0);
+    /// assert!(water(vec![vec![0, 1, 2]]).is_ok());
+    /// let refusal = water(vec![vec![2, 1, 0]]).unwrap_err();
+    /// assert!(refusal.0.contains("increasing order"));
+    /// ```
+    pub fn try_for_molecular(
+        species: Vec<u32>,
+        groups: Vec<Vec<usize>>,
+        energy_scale: f64,
+    ) -> Result<Self, InvalidConfig> {
+        check_molecular_parts(&species, &groups, energy_scale)?;
+        Ok(Self::for_molecular(species, groups, energy_scale))
+    }
+
+    /// Checked form of [`Self::recommended_molecular`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::try_for_molecular`].
+    pub fn try_recommended_molecular(
+        species: Vec<u32>,
+        groups: Vec<Vec<usize>>,
+        energy_scale: f64,
+    ) -> Result<Self, InvalidConfig> {
+        check_molecular_parts(&species, &groups, energy_scale)?;
+        Ok(Self::recommended_molecular(species, groups, energy_scale))
+    }
+
     /// Measured allocation and stall controls over a molecular move library.
     ///
     /// SOAP is the same observed-cloud residual as the cluster hop:
@@ -2785,6 +3025,85 @@ impl Config {
         Some(cfg)
     }
 
+    /// Why the search cannot run this configuration, if it cannot.
+    ///
+    /// Covers the combinations the search used to assert on: delayed
+    /// acceptance over a replica ladder, molecular groups that
+    /// `check_molecular_groups` refuses for `n_points` atoms, a call
+    /// floor that is not a positive distance or whose elements do not name
+    /// every point, a continuous-symmetry projection it cannot apply, and
+    /// shape keying without the `ira` feature. The search entry points
+    /// return [`super::SearchError::InvalidConfig`] for the same reasons.
+    ///
+    /// ```
+    /// use anneal_core::methods::cluster_hopping::Config;
+    /// let mut cfg = Config::recommended(13);
+    /// assert!(cfg.validate().is_ok());
+    /// cfg.delayed_acceptance = true;
+    /// cfg.replicas = 2;
+    /// assert!(cfg.validate().is_err());
+    /// ```
+    pub fn validate(&self) -> Result<(), InvalidConfig> {
+        if self.delayed_acceptance && self.replicas > 1 {
+            return Err(InvalidConfig(format!(
+                "delayed acceptance needs a single chain, not replicas={}: a hop its \
+                 surrogate decides weighs the bare energy and one it abstains on weighs \
+                 the biases, so no swap between rungs can be balanced",
+                self.replicas
+            )));
+        }
+        if let MoveLibrary::Molecular { groups, .. } = &self.move_library {
+            check_molecular_groups(groups, self.n_points)?;
+        }
+        if let Some(floor) = self.call_floor
+            && !(floor.is_finite() && floor > 0.0)
+        {
+            return Err(InvalidConfig(format!(
+                "the call floor must be a finite positive distance, not {floor}"
+            )));
+        }
+        if let Some(elements) = self.call_floor_elements.as_ref()
+            && elements.len() != self.n_points
+        {
+            return Err(InvalidConfig(format!(
+                "the call-floor elements name {} points but the config has {}",
+                elements.len(),
+                self.n_points
+            )));
+        }
+        if let ContinuousSymmetry::Inversion { interval }
+        | ContinuousSymmetry::Measure { interval, .. } = self.continuous_symmetry
+        {
+            if interval == 0 {
+                return Err(InvalidConfig(
+                    "continuous-symmetry interval must be positive".into(),
+                ));
+            }
+            if self.active_region.is_some() || self.frozen.is_some() {
+                return Err(InvalidConfig(
+                    "continuous-symmetry projection requires a free non-periodic point set".into(),
+                ));
+            }
+            if let Some(species) = self.species.as_ref()
+                && species.len() != self.n_points
+            {
+                return Err(InvalidConfig(format!(
+                    "continuous-symmetry classes have {} labels but the config has {} points",
+                    species.len(),
+                    self.n_points
+                )));
+            }
+        }
+        if cfg!(not(feature = "ira")) && self.shape_keyed {
+            return Err(InvalidConfig(
+                "shape keying needs the `ira` feature; without it the threshold would \
+                 silently remain a descriptor-space number"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Radius of the preset's initial cluster sphere.
     pub fn start_radius(&self) -> f64 {
         self.container
@@ -2899,6 +3218,27 @@ mod coverage_behaviour {
             LocalStep::Lbfgs
         );
         assert_eq!(Config::recommended(13).local_step, LocalStep::Lbfgs);
+    }
+
+    #[test]
+    fn recommended_adaptive_stays_off_the_default_preset() {
+        let base = Config::recommended(38);
+        assert!(!base.adaptive_search);
+        assert!(!base.stream_hold);
+        assert_eq!(base.replicas, 1);
+        let base_json = base.resolved_json().unwrap();
+        assert!(!base_json.contains("adaptive_search"));
+        assert!(!base_json.contains("stream_hold"));
+        let adaptive = Config::recommended_adaptive(38);
+        assert!(adaptive.adaptive_search);
+        assert!(adaptive.stream_hold);
+        assert_eq!(adaptive.replicas, 2);
+        assert_eq!(adaptive.ladder_mode, super::LadderMode::NonReversible);
+        assert_eq!(adaptive.ladder_top, 2.0);
+        assert_ne!(
+            base.resolved_sha256().unwrap(),
+            adaptive.resolved_sha256().unwrap()
+        );
     }
 
     #[test]

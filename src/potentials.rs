@@ -7,7 +7,7 @@
 //! potential written inside its own example is reporting on something no one
 //! else can obtain.
 //!
-//! These are [`Objective`] and [`Gradient`] implementations instead, so the
+//! These are [`Objective`](eindir_core::Objective) and [`Gradient`] implementations instead, so the
 //! cluster driver takes them by the same trait it takes anything else, and
 //! [`crate::methods::cluster_search`] can be handed a potential from rgpot
 //! without knowing the difference.

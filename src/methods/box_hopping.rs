@@ -27,6 +27,8 @@ use rand::rngs::StdRng;
 use rand_distr::{Distribution, StandardNormal};
 
 use crate::descriptor_space::DescriptorGeometry;
+use crate::error::InputError;
+use crate::input;
 use crate::methods::ensemble::HistoryMode;
 use crate::methods::gle_langevin::{GleNoise, LangevinStepper};
 use crate::methods::local_polish::{
@@ -82,17 +84,13 @@ impl Default for GleEscapeConfig {
 }
 
 impl GleEscapeConfig {
-    fn validate(self) {
-        assert!(self.steps > 0, "Langevin escape steps must be positive");
-        assert!(
-            self.omega0.is_finite() && self.omega0 > 0.0,
-            "omega0 must be finite and positive"
-        );
-        assert!(
-            self.dt.is_finite() && self.dt > 0.0,
-            "dt must be finite and positive"
-        );
-        self.noise.validate();
+    /// Refuse settings that no escape can run: no `steps`, or an `omega0`,
+    /// `dt` or friction that is not finite and positive.
+    pub fn check(self) -> Result<(), InputError> {
+        input::at_least("Langevin escape steps", self.steps, 1)?;
+        crate::methods::gle_langevin::check_omega0(self.omega0)?;
+        input::positive("dt", self.dt)?;
+        self.noise.check()
     }
 }
 
@@ -174,6 +172,19 @@ fn apply_shared_visit(
 }
 
 impl BoxEnsembleConfig {
+    /// Refuse settings that no ensemble can run: no `replicas` or `budget`,
+    /// an `identity_tol` that is not finite and positive, or an escape that
+    /// [`GleEscapeConfig::check`] refuses.
+    pub fn check(&self) -> Result<(), InputError> {
+        input::at_least("replicas", self.replicas, 1)?;
+        input::at_least("budget", self.budget, 1)?;
+        input::positive("identity_tol", self.identity_tol)?;
+        match self.escape {
+            BoxEscape::Gaussian => Ok(()),
+            BoxEscape::Langevin(escape) => escape.check(),
+        }
+    }
+
     /// Per-replica budgets, remainder to the low indices.
     pub fn budgets(&self) -> Vec<usize> {
         let n = self.replicas.max(1);
@@ -882,7 +893,7 @@ where
     G: Gradient<f64>,
 {
     if let BoxEscape::Langevin(escape) = config.escape {
-        escape.validate();
+        escape.check().unwrap_or_else(|err| panic!("{err}"));
     }
     let observed = ObservedObjective {
         inner: obj,
@@ -1514,6 +1525,148 @@ fn nng_minimum_count(hook: Option<&ReplicaHook<'_>>) -> Option<usize> {
     }
     let _ = hook;
     None
+}
+
+/// Refuse a run that would panic or abort, before any callback.
+fn check_ensemble(
+    bounds: &Bounds<f64>,
+    x0: Option<ArrayView1<f64>>,
+    config: &BoxEnsembleConfig,
+    coverage: &BoxCoverageConfig,
+) -> Result<(), InputError> {
+    /// A chain keeps the latest sample of every other chain.
+    const PER_PEER: usize = 4;
+    /// Position, force, step memory and feedback of one chain.
+    const PER_COORDINATE: usize = 16;
+    const PER_CHAIN: usize = 256;
+    input::search_box_with_fixed_axes(bounds)?;
+    config.check()?;
+    coverage.check()?;
+    if let Some(x0) = x0 {
+        input::start("x0", x0, bounds)?;
+    }
+    let replicas = config.replicas;
+    let chain = replicas
+        .checked_mul(PER_PEER)
+        .and_then(|peers| peers.checked_add(bounds.dims.checked_mul(PER_COORDINATE)?))
+        .and_then(|numbers| numbers.checked_add(PER_CHAIN));
+    input::reserve(
+        &format!("replicas = {replicas} chains"),
+        chain.and_then(|chain| chain.checked_mul(replicas)),
+    )
+}
+
+/// Checked form of [`box_ensemble_optimize`].
+///
+/// # Errors
+///
+/// As [`try_box_ensemble_optimize_with_coverage`].
+pub fn try_box_ensemble_optimize<O, G>(
+    obj: &O,
+    grad: &G,
+    seed: u64,
+    x0: Option<ArrayView1<f64>>,
+    config: &BoxEnsembleConfig,
+) -> Result<BoxEnsembleResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    let coverage = BoxCoverageConfig::for_ensemble(config);
+    try_box_ensemble_optimize_with_coverage(obj, grad, seed, x0, config, &coverage)
+}
+
+/// Checked form of [`box_ensemble_optimize_with_coverage`]. An axis with
+/// `low == high` keeps its value.
+///
+/// # Errors
+///
+/// [`InputError::Bounds`] for a box that is not finite or not ordered,
+/// [`InputError::Argument`] for an `x0` of the wrong length or not finite and
+/// for settings that [`BoxEnsembleConfig::check`] or
+/// [`BoxCoverageConfig::check`] refuses, and [`InputError::Memory`] for more
+/// `replicas` than the allocator can hold.
+pub fn try_box_ensemble_optimize_with_coverage<O, G>(
+    obj: &O,
+    grad: &G,
+    seed: u64,
+    x0: Option<ArrayView1<f64>>,
+    config: &BoxEnsembleConfig,
+    coverage_config: &BoxCoverageConfig,
+) -> Result<BoxEnsembleResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    check_ensemble(obj.bounds(), x0, config, coverage_config)?;
+    Ok(box_ensemble_optimize_with_coverage(
+        obj,
+        grad,
+        seed,
+        x0,
+        config,
+        coverage_config,
+    ))
+}
+
+/// Checked form of [`ensemble_hop_optimize`].
+///
+/// # Errors
+///
+/// As [`try_box_ensemble_optimize_with_coverage`].
+#[allow(clippy::too_many_arguments)]
+pub fn try_ensemble_hop_optimize<O, G>(
+    obj: &O,
+    grad: Option<&G>,
+    seed: u64,
+    x0: Option<ArrayView1<f64>>,
+    budget: usize,
+    replicas: usize,
+    history: HistoryMode,
+    membership: HistoryMembership,
+) -> Result<EnsembleHopResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    let config = BoxEnsembleConfig {
+        replicas,
+        budget,
+        history,
+        membership,
+        ..BoxEnsembleConfig::default()
+    };
+    check_ensemble(obj.bounds(), x0, &config, &BoxCoverageConfig::default())?;
+    Ok(ensemble_hop_optimize(
+        obj, grad, seed, x0, budget, replicas, history, membership,
+    ))
+}
+
+/// Checked form of [`ensemble_hop_optimize_with_config`].
+///
+/// # Errors
+///
+/// As [`try_box_ensemble_optimize_with_coverage`], and
+/// [`InputError::Argument`] for a Langevin escape without a gradient.
+pub fn try_ensemble_hop_optimize_with_config<O, G>(
+    obj: &O,
+    grad: Option<&G>,
+    seed: u64,
+    x0: Option<ArrayView1<f64>>,
+    config: &BoxEnsembleConfig,
+    coverage: &BoxCoverageConfig,
+) -> Result<EnsembleHopResult, InputError>
+where
+    O: Objective<f64>,
+    G: Gradient<f64>,
+{
+    check_ensemble(obj.bounds(), x0, config, coverage)?;
+    if grad.is_none() && config.escape != BoxEscape::Gaussian {
+        return Err(input::argument("Langevin escape requires a gradient"));
+    }
+    Ok(ensemble_hop_optimize_with_config(
+        obj, grad, seed, x0, config, coverage,
+    ))
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@
 //! [`crate::landfold`] for Python.
 
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray2};
-use pyo3::exceptions::{PyOSError, PyValueError};
+use pyo3::exceptions::PyOSError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -14,7 +14,7 @@ use crate::landfold::{Landfold, LandfoldConfig, LandfoldError, LandfoldMap, Land
 fn py_err(err: LandfoldError) -> PyErr {
     match err {
         LandfoldError::Read(msg) => PyOSError::new_err(msg),
-        other => PyValueError::new_err(other.to_string()),
+        other => crate::python::errors::invalid_argument(other.to_string()),
     }
 }
 
@@ -83,7 +83,7 @@ fn config(
         "l1" => LandfoldMetric::L1,
         "l2" => LandfoldMetric::L2,
         other => {
-            return Err(PyValueError::new_err(format!(
+            return Err(crate::python::errors::invalid_argument(format!(
                 "metric must be 'l1' or 'l2', not {other:?}"
             )));
         }
@@ -108,12 +108,14 @@ fn config(
 fn on_pool<T: Send>(threads: Option<usize>, work: impl FnOnce() -> T + Send) -> PyResult<T> {
     match threads {
         None => Ok(work()),
-        Some(0) => Err(PyValueError::new_err("threads must be at least 1")),
+        Some(0) => Err(crate::python::errors::invalid_argument(
+            "threads must be at least 1",
+        )),
         Some(t) => rayon::ThreadPoolBuilder::new()
             .num_threads(t)
             .build()
             .map(|pool| pool.install(work))
-            .map_err(|err| PyValueError::new_err(err.to_string())),
+            .map_err(|err| crate::python::errors::invalid_argument(err.to_string())),
     }
 }
 
@@ -136,6 +138,8 @@ fn fold_dict<'py>(py: Python<'py>, fold: Landfold) -> PyResult<Bound<'py, PyDict
 /// Returns a dict with `xy` `(n, 2)`, `landmarks` (row indices), `sigma`,
 /// `sigma_low`, `high`, `low`, `stress`, `spectrum` (lambda1, lambda2 of the
 /// landmark MDS start) and `map`, a `LandfoldMap` for held-out rows.
+///
+/// Raises `InvalidArgumentError` for an argument that it cannot use.
 #[pyfunction(name = "landfold")]
 #[pyo3(signature = (
     rows, *, landmarks = lf::DEFAULT_LANDMARKS, seed = 0, sigma = None,
@@ -190,6 +194,9 @@ fn fold_rows<'py>(
 /// `paths` are `.min` dumps or multi-frame `.xyz` files, concatenated in
 /// order. The dict of `landfold` gains `energy`, `rows` (the descriptors),
 /// `family` and `community` (-1 where a minimum has no community).
+///
+/// Raises `OSError` for a file that it cannot read and `InvalidArgumentError`
+/// for an argument that it cannot use.
 #[pyfunction]
 #[pyo3(signature = (
     paths, *, landmarks = lf::DEFAULT_LANDMARKS, seed = 0, sigma = None,
@@ -246,7 +253,7 @@ fn landfold_book<'py>(
     out.set_item(
         "rows",
         PyArray2::from_vec2(py, &descriptors.rows)
-            .map_err(|err| PyValueError::new_err(err.to_string()))?,
+            .map_err(|err| crate::python::errors::invalid_argument(err.to_string()))?,
     )?;
     out.set_item("family", PyArray1::from_slice(py, &descriptors.family))?;
     let community: Vec<i64> = descriptors

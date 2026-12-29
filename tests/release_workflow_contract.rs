@@ -5,6 +5,8 @@ use std::process::Command;
 /// The release workflow, parsed. Every release contract below reads this
 /// tree, so a step that moves, gains an `if:` or swallows its exit status
 /// is seen as that and not as a string that happens to remain.
+const LIST_ARCHIVE: &str = "tar tzf ${{matrix.artifact}}.tar.gz > archive-entries.txt";
+
 fn release() -> Value {
     serde_yaml_ng::from_str(include_str!("../.github/workflows/release.yml"))
         .expect("release.yml parses as YAML")
@@ -347,7 +349,8 @@ fn every_dependency_of_the_published_crate_names_a_registry_version() {
     assert!(manifest.contains("rgmin = \"2.1.0\""));
     assert!(manifest.contains("rgsaddle = { version = \"3.1.0\", optional = true }"));
     assert!(manifest.contains("rgsaddle = [\"dep:rgsaddle\"]"));
-    assert!(manifest.contains("default = []"));
+    assert!(manifest.contains("default = [\"catalog\"]"));
+    assert!(manifest.contains("catalog = [\"dep:readcon-core\", \"dep:readcon-db\"]"));
     assert!(manifest.contains("python = [\"dep:pyo3\", \"dep:numpy\", \"dlpk/pyo3\", \"eindir-core/py-objective\", \"rgsaddle\"]"));
     assert!(manifest.contains("bank-rpc = [\"dep:capnp\", \"dep:capnp-rpc\", \"dep:futures\", \"dep:nng\", \"dep:tokio\", \"dep:tokio-util\", \"dep:libc\", \"dep:cmake\", \"rgsaddle\"]"));
     assert!(manifest.contains("include = ["));
@@ -429,7 +432,7 @@ fn compact_expressions(line: &str) -> String {
 }
 
 /// The archive entries the packaging step creates with `cp`, and the ones it
-/// checks for with `tar tzf`.
+/// checks for in the archive listing.
 fn packaged_and_checked(package: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
     let lines: Vec<String> = script(package)
         .into_iter()
@@ -453,34 +456,60 @@ fn packaged_and_checked(package: &Value) -> (BTreeSet<String>, BTreeSet<String>)
             let to = words[2]
                 .strip_prefix("staging/")
                 .unwrap_or_else(|| panic!("{line} copies outside staging"));
+            let file = words[1].rsplit('/').next().unwrap();
             let entry = match to.strip_suffix('/') {
                 Some(dir) => {
                     assert!(
                         made_dirs.contains(format!("staging/{dir}").as_str()),
                         "{line} copies into a directory no mkdir made"
                     );
-                    let file = words[1].rsplit('/').next().unwrap();
                     format!("./{dir}/{file}")
                 }
+                None if to.is_empty() => format!("./{file}"),
                 None => format!("./{to}"),
             };
             copied.insert(entry);
+        } else if words.starts_with(&["python3", "scripts/native_pkgconfig.py", "staging"]) {
+            copied.insert("./lib/pkgconfig/anneal-core.pc".to_owned());
+        } else if line == LIST_ARCHIVE {
+            // The listing is written beside the archive, not into it.
+        } else if let Some(at) = words.iter().position(|word| *word == ">") {
+            let to = words[at + 1]
+                .strip_prefix("staging/")
+                .unwrap_or_else(|| panic!("{line} writes outside staging"));
+            copied.insert(format!("./{to}"));
         }
     }
-    // The listing is written to a file so grep -q cannot close a pipe
-    // early and fail tar with SIGPIPE under pipefail.
-    let listed = r#"tar tzf ${{matrix.artifact}}.tar.gz > "$listing""#;
-    assert!(
-        lines.iter().any(|line| line == listed),
-        "archive listing is not saved"
-    );
-    let prefix = r#"grep -Fq ""#;
-    let suffix = r#"" "$listing""#;
-    let checked = lines
+    // The step runs under pipefail, and the archive is listed once to a
+    // file after it is written. No check reads tar through a pipe, where an
+    // early grep exit would kill tar with SIGPIPE, and each check matches
+    // a whole entry.
+    assert_eq!(package["shell"].as_str(), Some("bash"));
+    let archive = "tar czf ${{matrix.artifact}}.tar.gz -C staging .";
+    let written = lines
         .iter()
-        .filter_map(|line| line.strip_prefix(prefix)?.strip_suffix(suffix))
-        .map(str::to_owned)
+        .position(|line| line == archive)
+        .unwrap_or_else(|| panic!("the packaging step lacks {archive:?}: {lines:?}"));
+    let listings: Vec<usize> = (0..lines.len())
+        .filter(|&i| lines[i].contains("tar tzf"))
         .collect();
+    assert_eq!(listings.len(), 1, "{lines:?}");
+    let listed = listings[0];
+    assert_eq!(lines[listed], LIST_ARCHIVE);
+    assert!(written < listed);
+    let mut checked = BTreeSet::new();
+    for (at, line) in lines.iter().enumerate() {
+        assert!(
+            !line.contains('|'),
+            "{line} pipes inside the packaging step"
+        );
+        if line.starts_with("grep") || line.contains(" grep ") {
+            let entry = checked_entry(line)
+                .unwrap_or_else(|| panic!("{line} is not an exact check of the listing"));
+            assert!(listed < at, "{line} runs before the archive is listed");
+            assert!(checked.insert(entry.to_owned()), "{line} repeats a check");
+        }
+    }
     (copied, checked)
 }
 
@@ -551,17 +580,42 @@ fn native_release_compiles_a_consumer_against_the_archive() {
             .unwrap_or_else(|| panic!("the consumer step lacks {wanted:?}: {lines:?}"))
     };
     let extract = at("tar xzf ${{ matrix.artifact }}.tar.gz -C consumer");
+    // The syntax checks use the runner's own compiler, which parses the
+    // header whatever the target. The links use the cell's compiler.
+    let target_cc = "${{ matrix.consumer_cc }} ";
     let compiles: Vec<usize> = (0..lines.len())
-        .filter(|&i| lines[i].starts_with("cc "))
+        .filter(|&i| lines[i].starts_with("cc ") || lines[i].starts_with(target_cc))
         .collect();
-    assert_eq!(compiles.len(), 2, "{lines:?}");
-    let (syntax, link) = (compiles[0], compiles[1]);
+    assert_eq!(compiles.len(), 4, "{lines:?}");
+    let [syntax, pc_syntax, link, pc_link] = compiles[..] else {
+        unreachable!()
+    };
     let linux_only = at(r#"if [[ "${{ matrix.os }}" == linux ]]; then"#);
-    let run = at("./consumer/ffi_smoke");
-    assert!(extract < syntax && syntax < linux_only && linux_only < link && link < run);
-    assert!(lines[syntax].contains("-fsyntax-only"));
+    let path = at(r#"export PKG_CONFIG_PATH="$PWD/consumer/lib/pkgconfig""#);
+    let exists = at("pkg-config --exists anneal-core");
+    let run = at("${{ matrix.emulator }} ./consumer/ffi_smoke");
+    let version = at(
+        r#"test "$(${{ matrix.emulator }} ./consumer/ffi_pkgconfig)" = "$(pkg-config --modversion anneal-core)""#,
+    );
+    assert!(extract < syntax && syntax < path && path < exists && exists < pc_syntax);
+    assert!(pc_syntax < linux_only && linux_only < link && link < run && run < pc_link);
+    assert!(pc_link < version);
+    assert!(lines[syntax].starts_with("cc ") && lines[syntax].contains("-fsyntax-only"));
+    assert!(lines[pc_syntax].starts_with("cc ") && lines[pc_syntax].contains("-fsyntax-only"));
+    assert!(lines[link].starts_with(target_cc) && lines[pc_link].starts_with(target_cc));
     assert!(lines[link].contains("-Lconsumer/lib") && lines[link].contains("-lanneal_core"));
     assert!(lines[link].contains("-o consumer/ffi_smoke"));
+    assert!(lines[pc_link].contains("-o consumer/ffi_pkgconfig"));
+    assert!(!lines[pc_link].contains("-fsyntax-only"));
+
+    // Where the cell needs pkg-config installed, that comes before it is used.
+    let install = at("command -v pkg-config >/dev/null || brew install pkgconf");
+    assert!(extract < install && install < path);
+    assert_eq!(
+        lines[install - 1],
+        r#"if [[ "${{ matrix.os }}" == macos ]]; then"#
+    );
+    assert_eq!(lines[install + 1], "fi");
 
     // The consumer reads headers from the extracted archive and nowhere
     // else, so a file the archive lacks is an error.
@@ -572,6 +626,64 @@ fn native_release_compiles_a_consumer_against_the_archive() {
             .filter_map(|word| word.strip_prefix("-I"))
             .collect();
         assert_eq!(include_dirs, ["consumer/include"], "{}", lines[compile]);
+    }
+
+    // The pkg-config builds take every flag from the archive's .pc file:
+    // no -I, -L or -l of their own, and the search path is the extracted
+    // archive's alone.
+    // The flags reach the compiler as quoted arrays that read fills from
+    // pkg-config's output, never as an unquoted $(pkg-config ...), which
+    // the shell would also glob. Each assignment stands alone, so a failing
+    // pkg-config fails the step.
+    let cflags_query = at("pc_cflags=$(pkg-config --cflags anneal-core)");
+    let libs_query = at("pc_libs=$(pkg-config --libs anneal-core)");
+    let cflags = at(r#"read -ra cflags <<< "$pc_cflags""#);
+    let libs = at(r#"read -ra libs <<< "$pc_libs""#);
+    assert!(exists < cflags_query && cflags_query < cflags && cflags < pc_syntax);
+    assert!(exists < libs_query && libs_query < libs && libs < pc_link);
+    for line in &lines {
+        if line.contains("cflags=") || line.contains("libs=") || line.contains("-ra ") {
+            assert!(
+                [cflags_query, libs_query, cflags, libs]
+                    .iter()
+                    .any(|&i| lines[i] == *line),
+                "{line} sets the flags again"
+            );
+        }
+    }
+    let cflags_words = r#""${cflags[@]}""#;
+    let libs_words = r#""${libs[@]}""#;
+    for compile in [pc_syntax, pc_link] {
+        let words: Vec<&str> = lines[compile].split_whitespace().collect();
+        assert!(words.contains(&"tests/ffi_smoke.c"), "{}", lines[compile]);
+        assert!(words.contains(&cflags_words), "{}", lines[compile]);
+        assert!(
+            !lines[compile].contains("$(pkg-config"),
+            "{}",
+            lines[compile]
+        );
+        for word in &words {
+            assert!(
+                !word.starts_with("-I") && !word.starts_with("-L") && !word.starts_with("-l"),
+                "{} adds {word} by hand",
+                lines[compile]
+            );
+        }
+    }
+    assert!(!lines[pc_syntax].contains(libs_words));
+    assert!(
+        lines[pc_link]
+            .split_whitespace()
+            .any(|word| word == libs_words)
+    );
+    for line in &lines {
+        for name in [
+            "PKG_CONFIG_LIBDIR",
+            "PKG_CONFIG_SYSROOT_DIR",
+            "PKG_CONFIG_ALLOW",
+        ] {
+            assert!(!line.contains(name), "{line}");
+        }
     }
 }
 
@@ -752,6 +864,12 @@ fn every_publish_job_waits_for_the_artifacts_it_publishes() {
             "{irreversible} does not wait for the native libraries, the sdist and every wheel"
         );
     }
+    // The job condition names no status function, so a failed or skipped
+    // PyPI upload also skips the crate.
+    assert!(
+        needs(job(&workflow, "publish-crate")).contains("publish-pypi"),
+        "publish-crate does not wait for the PyPI upload"
+    );
     for publish in ["publish-pypi", "publish-crate", "github-release"] {
         assert_eq!(
             job(&workflow, publish)["if"].as_str(),
@@ -805,7 +923,7 @@ fn ci_runs_default_everywhere_and_gates_macos_python() {
     let (_, macos) = step(features, "cargo test (all satisfiable features, macOS)");
     assert_eq!(
         script(linux),
-        [r#"cargo test --features "$CI_FEATURES,lammps""#]
+        [r#"cargo test --features "$CI_FEATURES,lammps,profile""#]
     );
     assert_eq!(script(macos), [r#"cargo test --features "$CI_FEATURES""#]);
     assert_eq!(linux["if"].as_str(), Some("runner.os != 'macOS'"));
@@ -916,9 +1034,10 @@ fn ci_may_trim_debuginfo_never_optimisation_or_checks() {
     }
 }
 
-// Linux jobs add `lammps` to this list themselves. `gpr` has no package a
-// runner can fetch, and `nng-transport` gates no source and builds nng
-// through cmake.
+// Linux jobs add `lammps` to this list themselves, and the Linux test job
+// `profile`, which needs a `capnp` that macOS runners lack. `gpr` has no
+// package a runner can fetch, and `nng-transport` gates no source and builds
+// nng through cmake.
 #[test]
 fn ci_feature_list_names_only_features_a_runner_can_build() {
     let workflow = ci();
@@ -931,7 +1050,7 @@ fn ci_feature_list_names_only_features_a_runner_can_build() {
     for wanted in ["ira", "capi", "python", "rgpot-ex"] {
         assert!(features.contains(&wanted), "CI_FEATURES lacks {wanted}");
     }
-    for excluded in ["lammps", "gpr", "nng-transport"] {
+    for excluded in ["lammps", "gpr", "nng-transport", "profile"] {
         assert!(
             !features.contains(&excluded),
             "CI_FEATURES holds {excluded}"
@@ -940,16 +1059,18 @@ fn ci_feature_list_names_only_features_a_runner_can_build() {
 }
 
 /// A feature that a runner can build is tested in CI from the day it exists:
-/// it is in `CI_FEATURES`, or a feature in there turns it on.
+/// it is in `CI_FEATURES` or a default feature, or one of those turns it on.
+/// The feature job passes `--features` and keeps the default features.
 #[test]
 fn ci_feature_list_covers_every_feature_a_runner_can_build() {
-    let manifest: toml::Table = include_str!("../Cargo.toml").parse().expect("Cargo.toml");
+    let manifest: toml::Table = source_manifest().parse().expect("Cargo.toml");
     let features = manifest["features"].as_table().expect("[features]");
     let workflow = ci();
     let mut enabled: BTreeSet<&str> = workflow["env"]["CI_FEATURES"]
         .as_str()
         .expect("CI_FEATURES")
         .split(',')
+        .chain(["default"])
         .collect();
     loop {
         let implied: BTreeSet<&str> = enabled
@@ -965,10 +1086,10 @@ fn ci_feature_list_covers_every_feature_a_runner_can_build() {
         enabled.extend(implied);
     }
 
-    // `lammps` joins the list on Linux, and `gpr` needs a library that no
-    // runner can fetch. `python-host` only leaves out the entry point that
-    // `python` compiles.
-    let elsewhere = ["default", "lammps", "gpr", "python-host"];
+    // `lammps` and `profile` join the list on Linux, and `gpr` needs a
+    // library that no runner can fetch. `python-host` only leaves out the
+    // entry point that `python` compiles.
+    let elsewhere = ["lammps", "profile", "gpr", "python-host"];
     let missing: Vec<&str> = features
         .keys()
         .map(String::as_str)
@@ -1009,6 +1130,10 @@ fn ci_lint_reports_every_check_after_a_red_fmt() {
     // Every feature set is linted, each by the step of that name, and no
     // set can drop out by sharing a step with another.
     for (name, command) in [
+        (
+            "cargo clippy (no default features)",
+            "cargo clippy --no-default-features --all-targets -- -D warnings",
+        ),
         (
             "cargo clippy (default features)",
             "cargo clippy --all-targets -- -D warnings",
@@ -1501,5 +1626,684 @@ fn every_wheel_build_enables_graphkey() {
                 "release wheel build drops graphkey: {line}"
             );
         }
+    }
+}
+
+/// The entry a packaging line checks for in the archive listing, if it is
+/// such a check.
+fn checked_entry(line: &str) -> Option<&str> {
+    line.strip_prefix(r#"grep -Fxq ""#)?
+        .strip_suffix(r#"" archive-entries.txt"#)
+}
+
+/// The packaging step's own listing and checks, run under the shell the
+/// step uses, against an archive of the entries it copies.
+#[test]
+fn the_archive_checks_survive_pipefail_and_match_whole_entries() {
+    let workflow = release();
+    let (_, package) = step(job(&workflow, "native-libs"), "Package artifacts");
+    let (copied, checked) = packaged_and_checked(package);
+    assert_eq!(copied, checked);
+    let cell = |line: &str| {
+        line.replace("${{matrix.artifact}}", "anneal-core-test")
+            .replace("${{matrix.static_lib}}", "libanneal_core.a")
+            .replace("${{matrix.shared_lib}}", "libanneal_core.so")
+    };
+    let lines: Vec<String> = script(package)
+        .into_iter()
+        .map(compact_expressions)
+        .filter(|line| line == LIST_ARCHIVE || checked_entry(line).is_some())
+        .map(|line| cell(&line))
+        .collect();
+    assert_eq!(lines.len(), checked.len() + 1);
+    let checks = lines.join("\n");
+
+    let scratch = std::env::temp_dir().join(format!("anneal-archive-{}", std::process::id()));
+    let run = |entries: &[String], padding: usize| {
+        let _ = std::fs::remove_dir_all(&scratch);
+        let staging = scratch.join("staging");
+        std::fs::create_dir_all(&staging).unwrap();
+        // Enough entries that the listing outgrows a pipe buffer.
+        for i in 0..padding {
+            let pad = staging.join(format!("pad/{i:05}-{}", "x".repeat(80)));
+            std::fs::create_dir_all(pad.parent().unwrap()).unwrap();
+            std::fs::write(pad, "").unwrap();
+        }
+        for entry in entries {
+            let path = staging.join(entry.strip_prefix("./").unwrap());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        let tar = Command::new("tar")
+            .args(["czf", "anneal-core-test.tar.gz", "-C", "staging", "."])
+            .current_dir(&scratch)
+            .status()
+            .expect("run tar");
+        assert!(tar.success());
+        Command::new("bash")
+            .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", &checks])
+            .current_dir(&scratch)
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .output()
+            .expect("run bash")
+    };
+    let every: Vec<String> = cell(&copied.iter().cloned().collect::<Vec<_>>().join("\n"))
+        .lines()
+        .map(str::to_owned)
+        .collect();
+
+    let output = run(&every, 2000);
+    assert!(output.status.success(), "{output:?}");
+    // Without anneal-core.h the archive still holds anneal-core.hpp, whose
+    // name begins with it, so a check that is not anchored would pass.
+    for missing in &every {
+        let rest: Vec<String> = every.iter().filter(|e| *e != missing).cloned().collect();
+        let output = run(&rest, 0);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{missing} is missing: {output:?}"
+        );
+    }
+    assert!(every.contains(&"./include/anneal-core.h".to_owned()));
+    assert!(every.contains(&"./include/anneal-core.hpp".to_owned()));
+    std::fs::remove_dir_all(&scratch).unwrap();
+}
+
+/// Every workflow under .github/workflows, parsed, with its file name.
+fn every_workflow() -> Vec<(String, Value)> {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).expect("read .github/workflows") {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) == Some("yml") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            found.push((
+                name,
+                serde_yaml_ng::from_str(&text).expect("workflow parses as YAML"),
+            ));
+        }
+    }
+    found.sort_by(|a, b| a.0.cmp(&b.0));
+    found
+}
+
+#[test]
+fn cbindgen_is_installed_at_one_exact_version_from_its_lockfile() {
+    // Whatever cbindgen version a runner gets writes anneal-core.h, the
+    // header every native archive ships. So every install names one exact
+    // version and builds it from the lockfile the crate was published with.
+    let mut versions = BTreeSet::new();
+    let mut installs = 0;
+    for (file, workflow) in every_workflow() {
+        for (name, job) in workflow["jobs"].as_mapping().expect("jobs") {
+            // A job that calls a reusable workflow has no steps of its own.
+            if job.get("uses").is_some() {
+                continue;
+            }
+            for step in steps(job) {
+                let at = format!(
+                    "{file}, job {}, step {:?}",
+                    name.as_str().unwrap(),
+                    step["name"]
+                );
+                // The SHA-pinned installer names the exact cbindgen release.
+                if step["uses"]
+                    .as_str()
+                    .is_some_and(|uses| uses.starts_with("taiki-e/install-action"))
+                {
+                    let tools = step["with"]["tool"].as_str().unwrap_or_default();
+                    if tools.contains("cbindgen") {
+                        let version = tools
+                            .strip_prefix("cbindgen@")
+                            .unwrap_or_else(|| panic!("{at} installs cbindgen unpinned"));
+                        let parts: Vec<&str> = version.split('.').collect();
+                        assert!(
+                            parts.len() == 3
+                                && parts
+                                    .iter()
+                                    .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())),
+                            "{at}: {version} is not an exact MAJOR.MINOR.PATCH"
+                        );
+                        installs += 1;
+                        versions.insert(version.to_owned());
+                    }
+                }
+                let Some(run) = step["run"].as_str() else {
+                    continue;
+                };
+                for line in run.lines().map(str::trim) {
+                    let words: Vec<&str> = line.split_whitespace().collect();
+                    let installs_it = words.windows(2).any(|w| w == ["install", "cbindgen"])
+                        || (words.contains(&"install") && words.contains(&"cbindgen"));
+                    if !installs_it {
+                        continue;
+                    }
+                    installs += 1;
+                    assert_eq!(
+                        &words[..3],
+                        ["cargo", "install", "cbindgen"],
+                        "{at}: {line}"
+                    );
+                    assert!(words.contains(&"--locked"), "{at}: {line}");
+                    let flag = words.iter().position(|w| *w == "--version");
+                    let version = words[flag.unwrap_or_else(|| panic!("{at}: {line}")) + 1];
+                    let parts: Vec<&str> = version.split('.').collect();
+                    assert!(
+                        parts.len() == 3
+                            && parts
+                                .iter()
+                                .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())),
+                        "{at}: {version} is not an exact MAJOR.MINOR.PATCH"
+                    );
+                    assert_eq!(words.len(), 6, "{at}: {line}");
+                    assert_binding(step);
+                    versions.insert(version.to_owned());
+                }
+            }
+        }
+    }
+    assert_eq!(installs, 2, "the release job and the CI ffi job install it");
+    assert_eq!(versions.len(), 1, "{versions:?}");
+
+    // Meson asks for at least 0.29.0, which the pinned version satisfies.
+    let pinned: Vec<u32> = versions
+        .iter()
+        .next()
+        .unwrap()
+        .split('.')
+        .map(|p| p.parse().unwrap())
+        .collect();
+    let meson = include_str!("../meson.build");
+    let wanted = meson
+        .split("find_program('cbindgen', version: '>=")
+        .nth(1)
+        .and_then(|rest| rest.split('\'').next())
+        .expect("meson.build asks for a cbindgen version");
+    let wanted: Vec<u32> = wanted.split('.').map(|p| p.parse().unwrap()).collect();
+    assert!(
+        pinned >= wanted,
+        "{pinned:?} is older than meson's {wanted:?}"
+    );
+}
+
+#[test]
+fn the_native_archive_carries_the_licence_and_its_readme_section() {
+    let workflow = release();
+    let (_, package) = step(job(&workflow, "native-libs"), "Package artifacts");
+    let (copied, checked) = packaged_and_checked(package);
+    for entry in ["./LICENSE.txt", "./README-licensing.md"] {
+        assert!(copied.contains(entry), "the archive is not given {entry}");
+        assert!(
+            checked.contains(entry),
+            "the archive is not checked for {entry}"
+        );
+    }
+
+    let lines = script(package);
+    assert!(lines.contains(&"cp LICENSE.txt staging/"), "{lines:?}");
+    assert!(
+        lines.contains(&"test -s staging/README-licensing.md"),
+        "an empty excerpt must fail the step"
+    );
+
+    // Run the workflow's own extraction against the repository README. The
+    // excerpt is the licensing section and nothing else.
+    let extract = lines
+        .iter()
+        .find(|line| line.ends_with("> staging/README-licensing.md"))
+        .expect("a line writes the licensing excerpt");
+    let scratch = std::env::temp_dir().join(format!("anneal-licensing-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(scratch.join("staging")).unwrap();
+    let output = Command::new("bash")
+        .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", extract])
+        .current_dir(&scratch)
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .output()
+        .expect("run bash");
+    // The step reads README.md from the repository root.
+    assert!(
+        !output.status.success(),
+        "no README.md in the scratch directory"
+    );
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("README.md"),
+        scratch.join("README.md"),
+    )
+    .unwrap();
+    let output = Command::new("bash")
+        .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", extract])
+        .current_dir(&scratch)
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .output()
+        .expect("run bash");
+    assert!(output.status.success(), "{output:?}");
+    let excerpt = std::fs::read_to_string(scratch.join("staging/README-licensing.md")).unwrap();
+    std::fs::remove_dir_all(&scratch).unwrap();
+
+    let headings: Vec<&str> = excerpt.lines().filter(|l| l.starts_with("## ")).collect();
+    assert_eq!(headings, ["## License and citation"], "{excerpt}");
+    assert!(excerpt.contains("MIT") && excerpt.contains("LICENSE.txt"));
+    let readme = include_str!("../README.md");
+    assert!(readme.contains(excerpt.trim_end()));
+
+    // The licence file the archive ships is the repository's MIT text.
+    assert!(include_str!("../LICENSE.txt").starts_with("MIT License"));
+}
+
+fn pkg_config(search: &std::path::Path, args: &[&str]) -> String {
+    let output = Command::new("pkg-config")
+        .args(args)
+        .env_remove("PKG_CONFIG_LIBDIR")
+        .env_remove("PKG_CONFIG_SYSROOT_DIR")
+        .env("PKG_CONFIG_PATH", search)
+        .output()
+        .expect("pkg-config must be installed to check the archive's .pc file");
+    assert!(output.status.success(), "pkg-config {args:?}: {output:?}");
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn the_native_archive_ships_a_prefix_relative_pkg_config_file() {
+    let workflow = release();
+    let native = job(&workflow, "native-libs");
+    let (build_at, build) = step(native, "Build static + shared library");
+    let (list_at, list) = step(native, "List the libraries the static library needs");
+    let (package_at, package) = step(native, "Package artifacts");
+    assert_binding(list);
+    assert_eq!(list["shell"].as_str(), Some("bash"));
+    assert!(build_at < list_at && list_at < package_at);
+
+    // The list comes from rustc for the same crate, target and features the
+    // build used, and an empty list fails the step.
+    let list = logical_lines(list);
+    let flags = |line: &str| -> Vec<String> {
+        compact_expressions(line)
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect()
+    };
+    let words = flags(&list[0]);
+    let build_words = flags(script(build)[0]);
+    assert_eq!(words[..3], ["cargo", "rustc", "--release"], "{list:?}");
+    for flag in ["--features", "--target", "--target-dir"] {
+        let value = |all: &[String]| {
+            let at = all.iter().position(|word| word == flag).unwrap();
+            all[at + 1].clone()
+        };
+        assert_eq!(value(&words), value(&build_words), "{flag}");
+    }
+    assert!(words.iter().any(|word| word == "--lib"), "{list:?}");
+    let after = words.iter().position(|w| w == "--").expect("rustc flags");
+    assert_eq!(
+        words[after + 1..],
+        [
+            "--print",
+            "native-static-libs",
+            "2>&1",
+            "|",
+            "tee",
+            "rustc-native-libs.log"
+        ]
+    );
+    assert!(list.contains(&"test -s native-static-libs.txt".to_owned()));
+    assert!(
+        list.iter().any(|l| l
+            .contains("sed -n 's/^note: native-static-libs: //p' rustc-native-libs.log")
+            && l.ends_with("| tail -n 1 > native-static-libs.txt")),
+        "{list:?}"
+    );
+
+    // The .pc file is generated in the staging tree and checked in the
+    // archive.
+    let (copied, checked) = packaged_and_checked(package);
+    let entry = "./lib/pkgconfig/anneal-core.pc";
+    assert!(copied.contains(entry) && checked.contains(entry));
+    let generate = script(package)
+        .into_iter()
+        .position(|line| line.starts_with("python3 scripts/native_pkgconfig.py"))
+        .expect("the packaging step generates the .pc file");
+    assert_eq!(
+        script(package)[generate],
+        "python3 scripts/native_pkgconfig.py staging --private-libs-file native-static-libs.txt"
+    );
+
+    // What the .pc file names is what the archive holds: the library
+    // cargo-c names, in lib/, and headers in include/.
+    let source = source_manifest();
+    let manifest: toml::Table = source.parse().unwrap();
+    let capi = &manifest["package"]["metadata"]["capi"];
+    let library = capi["library"]["name"].as_str().unwrap();
+    let cells = native["strategy"]["matrix"]["include"]
+        .as_sequence()
+        .unwrap();
+    assert!(cells.len() >= 3);
+    for cell in cells {
+        assert_eq!(
+            cell["static_lib"].as_str().unwrap(),
+            format!("lib{library}.a")
+        );
+        let shared = cell["shared_lib"].as_str().unwrap();
+        assert!(shared.starts_with(&format!("lib{library}.")), "{shared}");
+    }
+
+    // Run the generator and read what it wrote.
+    let scratch = std::env::temp_dir().join(format!("anneal-pc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&scratch);
+    let root = scratch.join("one");
+    std::fs::create_dir_all(root.join("include/dlpack")).unwrap();
+    std::fs::create_dir_all(root.join("lib")).unwrap();
+    std::fs::write(scratch.join("libs.txt"), "-lgcc_s -lm\n-ldl\n").unwrap();
+    // The generator reads the manifest above its own folder. In an unpacked
+    // crate that is the one Cargo rewrote, without `[workspace.package]`, so
+    // it runs beside a copy of the source manifest, as in the release job.
+    let repo = scratch.join("repo");
+    std::fs::create_dir_all(repo.join("scripts")).unwrap();
+    std::fs::write(repo.join("Cargo.toml"), &source).unwrap();
+    for name in ["native_pkgconfig.py", "anneal_version.py"] {
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("scripts")
+                .join(name),
+            repo.join("scripts").join(name),
+        )
+        .unwrap();
+    }
+    let run = Command::new("python3")
+        .arg(repo.join("scripts/native_pkgconfig.py"))
+        .arg(&root)
+        .arg("--private-libs-file")
+        .arg(scratch.join("libs.txt"))
+        .output()
+        .expect("run python3");
+    assert!(run.status.success(), "{run:?}");
+    let pc = std::fs::read_to_string(root.join("lib/pkgconfig/anneal-core.pc")).unwrap();
+
+    let version = manifest["workspace"]["package"]["version"]
+        .as_str()
+        .unwrap();
+    let description = capi["pkg_config"]["description"].as_str().unwrap();
+    let field = |key: &str| {
+        pc.lines()
+            .find_map(|line| line.strip_prefix(key))
+            .unwrap_or_else(|| panic!("the .pc file has no {key}: {pc}"))
+    };
+    assert_eq!(field("prefix="), "${pcfiledir}/../..");
+    assert_eq!(field("libdir="), "${prefix}/lib");
+    assert_eq!(field("includedir="), "${prefix}/include");
+    assert_eq!(field("Name: "), "anneal-core");
+    assert_eq!(field("Version: "), version);
+    assert_eq!(field("Description: "), description);
+    assert_eq!(field("Cflags: "), "-I${includedir}");
+    assert_eq!(field("Libs: "), format!("-L${{libdir}} -l{library}"));
+    assert_eq!(field("Libs.private: "), "-lgcc_s -lm -ldl");
+    for line in pc.lines() {
+        assert!(
+            !line.contains(scratch.to_str().unwrap()) && !line.contains("/home/"),
+            "an absolute path in {line:?}"
+        );
+    }
+
+    // pkg-config reads it. The same tree answers from where it is moved to.
+    let moved = scratch.join("two");
+    for tree in [&root, &moved] {
+        if tree == &moved {
+            std::fs::rename(&root, &moved).unwrap();
+        }
+        let search = tree.join("lib/pkgconfig");
+        let canonical = |text: &str, flag: &str| -> Vec<std::path::PathBuf> {
+            text.split_whitespace()
+                .filter_map(|w| w.strip_prefix(flag))
+                .map(|dir| std::fs::canonicalize(dir).unwrap())
+                .collect()
+        };
+        let cflags = pkg_config(&search, &["--cflags", "anneal-core"]);
+        assert_eq!(
+            canonical(&cflags, "-I"),
+            [std::fs::canonicalize(tree.join("include")).unwrap()]
+        );
+        let libs = pkg_config(&search, &["--libs", "anneal-core"]);
+        assert_eq!(
+            canonical(&libs, "-L"),
+            [std::fs::canonicalize(tree.join("lib")).unwrap()]
+        );
+        assert!(
+            libs.split_whitespace().any(|w| w == "-lanneal_core"),
+            "{libs}"
+        );
+        assert!(!libs.contains("-lgcc_s"), "{libs}");
+        let statics = pkg_config(&search, &["--static", "--libs", "anneal-core"]);
+        assert!(
+            statics.ends_with("-lanneal_core -lgcc_s -lm -ldl"),
+            "{statics}"
+        );
+        assert_eq!(
+            pkg_config(&search, &["--modversion", "anneal-core"]),
+            version
+        );
+    }
+
+    // Without the list the generator still writes a .pc file, and an empty
+    // list file is an error, not a silently incomplete static link line.
+    let empty = std::env::temp_dir().join(format!("anneal-pc-empty-{}", std::process::id()));
+    std::fs::create_dir_all(empty.join("include")).unwrap();
+    std::fs::create_dir_all(empty.join("lib")).unwrap();
+    std::fs::write(empty.join("none.txt"), "\n").unwrap();
+    let run = Command::new("python3")
+        .arg(repo.join("scripts/native_pkgconfig.py"))
+        .arg(&empty)
+        .arg("--private-libs-file")
+        .arg(empty.join("none.txt"))
+        .output()
+        .unwrap();
+    assert!(!run.status.success(), "an empty libs file was accepted");
+    std::fs::remove_dir_all(&empty).unwrap();
+    std::fs::remove_dir_all(&scratch).unwrap();
+}
+
+#[test]
+fn native_release_cross_builds_aarch64_linux_without_secrets() {
+    let workflow = release();
+    let native = job(&workflow, "native-libs");
+    let cells = native["strategy"]["matrix"]["include"]
+        .as_sequence()
+        .unwrap();
+    let triple = "aarch64-unknown-linux-gnu";
+    let aarch64: Vec<&Value> = cells
+        .iter()
+        .filter(|cell| cell["target"].as_str() == Some(triple))
+        .collect();
+    assert_eq!(aarch64.len(), 1, "one aarch64 Linux cell");
+    let cell = aarch64[0];
+    assert_eq!(cell["os"].as_str(), Some("linux"));
+    assert_eq!(cell["artifact"].as_str(), Some("anneal-core-linux-aarch64"));
+    assert_eq!(cell["static_lib"].as_str(), Some("libanneal_core.a"));
+    assert_eq!(cell["shared_lib"].as_str(), Some("libanneal_core.so"));
+
+    // A hosted x86_64 runner, so no runner label that needs a plan, and no
+    // secret anywhere in the job.
+    assert_eq!(cell["runner"].as_str(), Some("ubuntu-latest"));
+    let text = serde_yaml_ng::to_string(native).unwrap();
+    assert!(!text.contains("secrets."), "the native job reads a secret");
+
+    // The cell links with the cross compiler and runs under qemu-user,
+    // against the cross libc. Every other cell links with the runner's cc
+    // and runs directly.
+    assert_eq!(cell["consumer_cc"].as_str(), Some("aarch64-linux-gnu-gcc"));
+    assert_eq!(
+        cell["emulator"].as_str(),
+        Some("qemu-aarch64 -L /usr/aarch64-linux-gnu")
+    );
+    let names: BTreeSet<&str> = cells
+        .iter()
+        .map(|cell| cell["artifact"].as_str().unwrap())
+        .collect();
+    assert_eq!(names.len(), cells.len(), "artifact names are unique");
+    for other in cells.iter().filter(|other| *other != cell) {
+        assert_eq!(other["consumer_cc"].as_str(), Some("cc"), "{other:?}");
+        assert_eq!(other["emulator"].as_str(), Some(""), "{other:?}");
+    }
+
+    // cargo and the cc crate are told which compiler builds that target.
+    let upper = triple.to_uppercase().replace('-', "_");
+    let lower = triple.replace('-', "_");
+    let env = native["env"].as_mapping().expect("job env");
+    assert_eq!(
+        env[format!("CARGO_TARGET_{upper}_LINKER").as_str()].as_str(),
+        cell["consumer_cc"].as_str()
+    );
+    assert_eq!(
+        env[format!("CC_{lower}").as_str()].as_str(),
+        cell["consumer_cc"].as_str()
+    );
+
+    // The toolchain is installed for that cell only, before anything builds.
+    let (install_at, install) = step(native, "Install the aarch64 Linux cross toolchain");
+    let (build_at, _) = step(native, "Build static + shared library");
+    assert!(install_at < build_at);
+    assert_eq!(
+        install["if"].as_str(),
+        Some("matrix.target == 'aarch64-unknown-linux-gnu'")
+    );
+    assert!(install.get("continue-on-error").is_none());
+    let lines = script(install);
+    assert_eq!(lines[0], "sudo apt-get update");
+    let packages: BTreeSet<&str> = lines[1]
+        .strip_prefix("sudo apt-get install -y --no-install-recommends ")
+        .expect("an apt install")
+        .split_whitespace()
+        .collect();
+    assert_eq!(
+        packages,
+        BTreeSet::from([
+            "gcc-aarch64-linux-gnu",
+            "libc6-dev-arm64-cross",
+            "qemu-user"
+        ])
+    );
+    // The rust target is added by the toolchain step for every cell.
+    let (_, toolchain) = step(native, "Install Rust toolchain");
+    assert_eq!(
+        toolchain["with"]["targets"].as_str(),
+        Some("${{ matrix.target }}")
+    );
+
+    // The release attaches every tarball the job uploads. The shared release
+    // action downloads the artifacts its pattern names and attaches every
+    // file they hold.
+    let release_job = job(&workflow, "github-release");
+    assert!(needs(release_job).contains("native-libs"));
+    let action = first_use(release_job, "stackhands/.github/.github/actions/release@");
+    let publish = &steps(release_job)[action];
+    assert_binding(publish);
+    let patterns: Vec<&str> = publish["with"]["artifacts"]
+        .as_str()
+        .and_then(|braced| braced.strip_prefix('{')?.strip_suffix('}'))
+        .expect("a brace list of artifact names")
+        .split(',')
+        .collect();
+    for name in &names {
+        assert!(
+            patterns
+                .iter()
+                .any(|pattern| match pattern.strip_suffix('*') {
+                    Some(prefix) => name.starts_with(prefix),
+                    None => name == pattern,
+                }),
+            "the release does not take {name}: {patterns:?}"
+        );
+    }
+    let upload = &steps(native)[first_use(native, "actions/upload-artifact@")];
+    assert_eq!(
+        upload["with"]["name"].as_str(),
+        Some("${{ matrix.artifact }}")
+    );
+    assert_eq!(
+        upload["with"]["path"].as_str(),
+        Some("${{ matrix.artifact }}.tar.gz")
+    );
+}
+
+// The token every job gets reads the repository and nothing more. The
+// GitHub release job alone may write to it, and PyPI's trusted publishing
+// alone gets an OIDC token.
+#[test]
+fn only_the_github_release_job_may_write_to_the_repository() {
+    let workflow = release();
+    let permissions = |value: &Value| -> Vec<(String, String)> {
+        value
+            .as_mapping()
+            .unwrap_or_else(|| panic!("permissions {value:?} is not a mapping"))
+            .iter()
+            .map(|(scope, access)| {
+                (
+                    scope.as_str().unwrap().to_owned(),
+                    access.as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let pair = |scope: &str, access: &str| vec![(scope.to_owned(), access.to_owned())];
+
+    assert_eq!(
+        permissions(&workflow["permissions"]),
+        pair("contents", "read")
+    );
+    for (name, job) in workflow["jobs"].as_mapping().expect("jobs") {
+        let name = name.as_str().unwrap();
+        let granted = job.get("permissions").map(permissions);
+        let expected = match name {
+            "github-release" => Some(vec![
+                ("contents".to_owned(), "write".to_owned()),
+                ("id-token".to_owned(), "write".to_owned()),
+                ("attestations".to_owned(), "write".to_owned()),
+            ]),
+            "publish-pypi" => Some(pair("id-token", "write")),
+            _ => None,
+        };
+        assert_eq!(granted, expected, "job {name} permissions");
+    }
+}
+
+// The feature suite runs these contract tests under every matrix Python,
+// and some of them run the TOML-reading scripts with it. Python 3.10 has
+// no tomllib, so the cell installs tomli, under the dev group's own
+// marker, before either cargo test step.
+#[test]
+fn ci_installs_tomli_for_python_3_10_before_the_feature_tests() {
+    let workflow = ci();
+    let features = job(&workflow, "test");
+    assert!(strings(&features["strategy"]["matrix"]["python-version"]).contains(&"3.10"));
+
+    let python_at = first_use(features, "actions/setup-python");
+    let (install_at, install) = step(features, "Install tomli (Python 3.10)");
+    assert_binding(install);
+    let pyproject: toml::Table = include_str!("../pyproject.toml").parse().unwrap();
+    let dev = pyproject["dependency-groups"]["dev"]
+        .as_array()
+        .expect("the dev dependency group");
+    let tomli = dev
+        .iter()
+        .filter_map(|item| item.as_str())
+        .find(|item| item.starts_with("tomli"))
+        .expect("the dev group names tomli");
+    assert_eq!(tomli, "tomli>=2; python_version < '3.11'");
+    assert_eq!(
+        script(install),
+        [format!(r#"python -m pip install "{tomli}""#)]
+    );
+
+    assert!(python_at < install_at);
+    for name in [
+        "cargo test (all satisfiable features)",
+        "cargo test (all satisfiable features, macOS)",
+    ] {
+        let (test_at, _) = step(features, name);
+        assert!(
+            install_at < test_at,
+            "{name} runs before tomli is installed"
+        );
     }
 }

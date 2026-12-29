@@ -24,20 +24,25 @@ if(NOT _anneal_version_line)
 endif()
 string(REGEX REPLACE "^version = \"([^\"]+)\".*" "\\1" ANNEAL_VERSION "${_anneal_version_line}")
 project(anneal-core VERSION ${ANNEAL_VERSION} LANGUAGES C CXX)
+include(GNUInstallDirs)
 
-# Corrosion builds the Rust crate from Cargo.toml
+# Corrosion builds the Rust crate from Cargo.toml. Corrosion >= 0.6
+# implements corrosion_install for library targets (staticlib and cdylib).
 include(FetchContent)
 FetchContent_Declare(
     Corrosion
     GIT_REPOSITORY https://github.com/corrosion-rs/corrosion.git
-    GIT_TAG v0.5
+    GIT_TAG v0.6.1
 )
 FetchContent_MakeAvailable(Corrosion)
 
 # The C ABI is the `capi` feature. Without it the imported library has
-# no anneal_* exports and a C consumer cannot link.
+# no anneal_* exports and a C consumer cannot link. Omit default features
+# so the C archive does not pull in readcon-core/readcon-db or their
+# unmangled rkr_*/rkrdb_* symbols.
 corrosion_import_crate(MANIFEST_PATH ${CMAKE_CURRENT_SOURCE_DIR}/Cargo.toml
                        CRATES anneal-core
+                       NO_DEFAULT_FEATURES
                        FEATURES capi)
 # Corrosion >=0.5 mirrors cargo's post-1.79 dash-to-underscore rule for
 # library target names, so the imported target is `anneal_core` even though
@@ -46,7 +51,7 @@ corrosion_set_env_vars(anneal_core "CARGO_CFG_TARGET_OS=$<LOWER_CASE:${CMAKE_SYS
 
 # Generate the C header via cbindgen
 find_program(CBINDGEN cbindgen REQUIRED)
-set(ANNEAL_HEADER ${CMAKE_CURRENT_SOURCE_DIR}/include/anneal-core.h)
+set(ANNEAL_HEADER ${CMAKE_CURRENT_BINARY_DIR}/anneal-core.h)
 add_custom_command(
     OUTPUT ${ANNEAL_HEADER}
     COMMAND ${CBINDGEN}
@@ -54,9 +59,9 @@ add_custom_command(
         --config ${CMAKE_CURRENT_SOURCE_DIR}/cbindgen.toml
         --crate anneal
         --output ${ANNEAL_HEADER}
-        -- ${CMAKE_CURRENT_SOURCE_DIR}/src/lib.rs
+        -- ${CMAKE_CURRENT_SOURCE_DIR}/src/ffi.rs
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/cbindgen.toml
-            ${CMAKE_CURRENT_SOURCE_DIR}/src/lib.rs
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/ffi.rs
     COMMENT "Generating anneal-core.h via cbindgen"
 )
 add_custom_target(anneal-core-header DEPENDS ${ANNEAL_HEADER})
@@ -66,12 +71,15 @@ add_dependencies(anneal_core anneal-core-header)
 add_library(anneal-core::anneal-core ALIAS anneal_core)
 
 target_include_directories(anneal_core INTERFACE
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 
-# Install header alongside the library. anneal-core.h includes
-# dlpack/dlpack.h, so that header has to land on the same include prefix.
-install(FILES ${ANNEAL_HEADER} DESTINATION include)
-install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/include/anneal-version.h DESTINATION include)
-install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/include/dlpack/dlpack.h DESTINATION include/dlpack)
+corrosion_install(TARGETS anneal_core)
+install(FILES ${ANNEAL_HEADER}
+              ${CMAKE_CURRENT_SOURCE_DIR}/include/anneal-version.h
+              ${CMAKE_CURRENT_SOURCE_DIR}/include/anneal-core.hpp
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/include/dlpack/dlpack.h
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dlpack)
