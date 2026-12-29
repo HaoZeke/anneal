@@ -147,6 +147,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
+- A new Rust project that uses ``anneal-core`` links again.
+  Cargo took rgmin 2.3, whose eindir-core 0.8 does not link beside eindir-core 0.6.
+  ``anneal-core`` now asks for an rgmin below 2.3.
 - A Meson build with an empty Cargo cache can fetch locked dependencies.
   The path dependencies in ``vendor/`` no longer force an offline build.
   Cargo still honours ``CARGO_NET_OFFLINE`` and ``net.offline``.
