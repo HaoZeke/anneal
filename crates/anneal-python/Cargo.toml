@@ -17,8 +17,9 @@ default = ["catalog"]
 # Kept in `default` for parity with `anneal-core`; `--no-default-features`
 # builds the Python extension without `readcon-core` or `readcon-db`.
 catalog = ["anneal-core/catalog"]
-# maturin and CI pass `--features python,graphkey`; the module is always
-# the Python build of anneal-core.
+# The root pyproject.toml [tool.maturin] features name this build.
+# maturin reads that list when the command line names none.
+# The module is always the Python build of anneal-core.
 python = []
 # Residual archive search (`ras=True`). Release wheels enable it.
 # A build that does not pass `graphkey` leaves it off.

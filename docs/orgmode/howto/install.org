@@ -39,11 +39,13 @@ From a checkout of the repository, with Rust 1.89 or newer, a C compiler and CMa
 python -m venv .venv
 source .venv/bin/activate
 pip install "maturin>=1.5,<2"
-maturin develop --release --features python
+maturin develop --release
 python -c "import anneal; print(anneal.__version__)"
 #+end_src
 
 =--release= builds an optimized extension.
+The feature list is ~[tool.maturin] features~ in =pyproject.toml=.
+A feature flag on that command replaces the list.
 
 ** Build these pages
 

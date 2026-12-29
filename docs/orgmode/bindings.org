@@ -4,7 +4,9 @@
 
 The Python package =anneal= ships from PyPI as a maturin-built wheel.
 The Rust extension is exposed as the submodule =anneal._core=.
-The package source lives at =python/anneal/= in the repo and is installed via =maturin develop --features python= during development.
+The package source lives at =python/anneal/= in the repo and is installed via =maturin develop= during development.
+The feature list is ~[tool.maturin] features~ in =pyproject.toml=.
+A feature flag on the command line replaces that list.
 
 PEP 561 =py.typed= metadata and =.pyi= stub files cover =anneal=,
 =anneal._core=, =anneal.ase=, =anneal.device=, =anneal.chemfit=,

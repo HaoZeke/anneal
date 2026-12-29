@@ -284,7 +284,9 @@ jobs:
           target: ${{ matrix.target }}
           # abi3 enabled in Cargo.toml (pyo3 with "abi3-py310") produces a
           # single wheel per platform that works on all Python >=3.10.
-          args: --release --out dist --features python,graphkey
+          # [tool.maturin] features in pyproject.toml names this build.
+          # A feature flag here would replace that list.
+          args: --release --out dist
           manylinux: auto
           # graphkey compiles nauty and generates its bindings with bindgen,
           # which loads libclang. The manylinux2014 x86_64 image has none, so
