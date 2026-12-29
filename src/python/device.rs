@@ -4,8 +4,11 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 
 use super::Preset;
+use super::errors::invalid_argument;
 use crate::accept::{Metropolis, ProbabilityArithmetic, TsallisAccept};
 use crate::cool::{Cooling, LogCool, ReciprocalCool, TsallisCool};
+use crate::error::InputError;
+use crate::input;
 use crate::movekernel::{Cauchy, Gaussian, TsallisVisit};
 
 enum DevicePolicy {
@@ -16,38 +19,28 @@ enum DevicePolicy {
 
 impl DevicePolicy {
     fn new(preset: Preset) -> PyResult<Self> {
-        fn positive(value: f64, name: &str) -> PyResult<()> {
-            if value.is_finite() && value > 0.0 {
-                Ok(())
-            } else {
-                Err(crate::python::errors::invalid_argument(format!(
-                    "{name} must be positive and finite"
-                )))
-            }
-        }
         Ok(match preset {
-            Preset::Boltzmann(p) => {
-                positive(p.t_init, "t_init")?;
-                positive(p.sigma, "sigma")?;
-                Self::Boltzmann(LogCool::new(p.t_init, 2.0), Gaussian::new(p.sigma))
-            }
-            Preset::Fast(p) => {
-                positive(p.t_init, "t_init")?;
-                positive(p.gamma, "gamma")?;
-                Self::Fast(ReciprocalCool::new(p.t_init), Cauchy::new(p.gamma))
-            }
+            Preset::Boltzmann(p) => Self::Boltzmann(
+                LogCool::try_new(p.t_init, 2.0)?,
+                Gaussian::try_new(p.sigma)?,
+            ),
+            Preset::Fast(p) => Self::Fast(
+                ReciprocalCool::try_new(p.t_init)?,
+                Cauchy::try_new(p.gamma)?,
+            ),
             Preset::Gsa(p) => {
-                positive(p.t_init, "t_init")?;
-                if !(p.q_v > 1.0 && p.q_v < 3.0 && p.q_a.is_finite()) {
-                    return Err(crate::python::errors::invalid_argument(
-                        "q_v must lie in (1, 3) and q_a must be finite",
-                    ));
-                }
-                Self::Gsa(
-                    TsallisCool::new(p.t_init, p.q_v),
-                    TsallisVisit::new(p.q_v),
-                    TsallisAccept::new(p.q_a),
-                )
+                input::positive_and_finite("t_init", p.t_init)?;
+                // One message names both indices of the preset.
+                let gsa = || {
+                    Ok(Self::Gsa(
+                        TsallisCool::try_new(p.t_init, p.q_v)?,
+                        TsallisVisit::try_new(p.q_v)?,
+                        TsallisAccept::try_new(p.q_a)?,
+                    ))
+                };
+                gsa().map_err(|_: InputError| {
+                    invalid_argument("q_v must lie in (1, 3) and q_a must be finite")
+                })?
             }
         })
     }
@@ -278,19 +271,8 @@ fn run_native<'py>(
     seed: u64,
     start: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
-    if n_epochs == 0 || steps_per_epoch == 0 || n_chains == Some(0) {
-        return Err(crate::python::errors::invalid_argument(
-            "n_epochs, steps_per_epoch and n_chains must be positive",
-        ));
-    }
     let chains = n_chains.unwrap_or(1);
-    n_epochs
-        .checked_mul(steps_per_epoch)
-        .and_then(|n| n.checked_add(1))
-        .and_then(|n| n.checked_mul(chains))
-        .ok_or_else(|| {
-            crate::python::errors::invalid_argument("evaluation count overflows usize")
-        })?;
+    input::evaluation_count(n_epochs, steps_per_epoch, chains)?;
     let policy = DevicePolicy::new(preset)?;
     let arrays = DeviceArrays::new(py, low)?;
     let low = arrays.array(low)?;
@@ -298,14 +280,12 @@ fn run_native<'py>(
     let low_shape: Vec<usize> = low.getattr("shape")?.extract()?;
     let high_shape: Vec<usize> = high.getattr("shape")?.extract()?;
     if low_shape != high_shape || low_shape.len() != 1 {
-        return Err(crate::python::errors::invalid_argument(
+        return Err(invalid_argument(
             "low and high must be one-dimensional arrays of equal shape",
         ));
     }
     if low_shape[0] == 0 {
-        return Err(crate::python::errors::invalid_argument(
-            "bounds must have at least one dimension",
-        ));
+        return Err(invalid_argument("bounds must have at least one dimension"));
     }
     let finite_bounds = arrays.binary(
         "logical_and",
@@ -320,9 +300,7 @@ fn run_native<'py>(
     // Domain validation reads one reduction scalar before drawing or evaluating
     // points. Bound arrays and all per-transition decisions stay on the device.
     if !arrays.unary("all", &valid_bounds)?.is_truthy()? {
-        return Err(crate::python::errors::invalid_argument(
-            "bounds must be finite with low <= high",
-        ));
+        return Err(invalid_argument("bounds must be finite with low <= high"));
     }
     let batched = n_chains.is_some();
     let shape = if batched {
@@ -341,7 +319,7 @@ fn run_native<'py>(
         Some(start) => {
             let start = arrays.array(start)?;
             if start.getattr("shape")?.extract::<Vec<usize>>()? != low_shape {
-                return Err(crate::python::errors::invalid_argument(
+                return Err(invalid_argument(
                     "start must have the same shape as low and high",
                 ));
             }
@@ -349,9 +327,7 @@ fn run_native<'py>(
                 .unary("all", &arrays.unary("isfinite", &start)?)?
                 .is_truthy()?
             {
-                return Err(crate::python::errors::invalid_argument(
-                    "start coordinates must be finite",
-                ));
+                return Err(invalid_argument("start coordinates must be finite"));
             }
             start
         }

@@ -14,6 +14,9 @@ use eindir_core::bounds::Bounds;
 use eindir_core::gradient::{DifferentiableObjective, Gradient};
 use ndarray::{Array1, ArrayView1};
 
+use crate::error::InputError;
+use crate::input::argument;
+
 /// Two-species Lennard-Jones cluster.
 #[derive(Debug, Clone)]
 pub struct BinaryLennardJones {
@@ -30,6 +33,12 @@ pub struct BinaryLennardJones {
 
 impl BinaryLennardJones {
     /// A cluster with `n_a` atoms of species A followed by `n_b` of species B.
+    ///
+    /// # Panics
+    ///
+    /// On fewer than two atoms, on more than the allocator can hold and on a
+    /// parameter that is not finite and positive. [`Self::try_new`] returns
+    /// an error.
     pub fn new(
         n_a: usize,
         n_b: usize,
@@ -40,21 +49,56 @@ impl BinaryLennardJones {
         sigma_ab: f64,
         sigma_bb: f64,
     ) -> Self {
-        let n = n_a + n_b;
-        assert!(n >= 2, "a binary cluster needs at least two atoms");
-        assert!(
-            [
-                epsilon_aa, epsilon_ab, epsilon_bb, sigma_aa, sigma_ab, sigma_bb
-            ]
-            .iter()
-            .all(|value| value.is_finite() && *value > 0.0),
-            "Lennard-Jones parameters must be finite and positive"
-        );
+        super::built(Self::try_new(
+            n_a, n_b, epsilon_aa, epsilon_ab, epsilon_bb, sigma_aa, sigma_ab, sigma_bb,
+        ))
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for fewer than two atoms, for a number of
+    /// atoms that does not fit in a machine word and for a parameter that is
+    /// not finite and positive, and [`InputError::Memory`] for more atoms
+    /// than the allocator can hold.
+    ///
+    /// ```
+    /// use anneal_core::InputError;
+    /// use anneal_core::potentials::BinaryLennardJones;
+    /// let sizes = |a, b| BinaryLennardJones::try_new(a, b, 1.0, 1.0, 1.0, 1.0, 1.05, 1.1);
+    /// assert_eq!(sizes(6, 7)?.n_points(), 13);
+    /// assert!(matches!(sizes(0, 1), Err(InputError::Argument(_))));
+    /// # Ok::<(), InputError>(())
+    /// ```
+    #[allow(clippy::too_many_arguments)]
+    pub fn try_new(
+        n_a: usize,
+        n_b: usize,
+        epsilon_aa: f64,
+        epsilon_ab: f64,
+        epsilon_bb: f64,
+        sigma_aa: f64,
+        sigma_ab: f64,
+        sigma_bb: f64,
+    ) -> Result<Self, InputError> {
+        let n = super::total(n_a, n_b)?;
+        crate::input::least(n, 2, "a binary cluster needs at least two atoms")?;
+        if ![
+            epsilon_aa, epsilon_ab, epsilon_bb, sigma_aa, sigma_ab, sigma_bb,
+        ]
+        .iter()
+        .all(|value| value.is_finite() && *value > 0.0)
+        {
+            return Err(argument(
+                "Lennard-Jones parameters must be finite and positive",
+            ));
+        }
         let extent = 4.0
             * sigma_aa.max(sigma_bb).max(sigma_ab)
             * 2.0_f64.powf(1.0 / 6.0)
             * (n as f64).cbrt();
-        Self {
+        Ok(Self {
             n_a,
             n_b,
             epsilon_aa,
@@ -63,12 +107,8 @@ impl BinaryLennardJones {
             sigma_aa,
             sigma_ab,
             sigma_bb,
-            bounds: Bounds::new(
-                Array1::from_elem(3 * n, -extent),
-                Array1::from_elem(3 * n, extent),
-                0.0,
-            ),
-        }
+            bounds: super::cluster_box(n, 3, extent)?,
+        })
     }
 
     /// Doye-Meyer parameters: every `ε` is 1, `σ_AA` is 1, and
@@ -102,7 +142,25 @@ impl BinaryLennardJones {
         }
     }
 
+    /// Checked form of [`Self::value_and_gradient`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] when `x` has another length than the state.
+    pub fn try_value_and_gradient(
+        &self,
+        x: ArrayView1<f64>,
+    ) -> Result<(f64, Array1<f64>), InputError> {
+        super::check_state("BinaryLennardJones", x.len(), 3 * self.n_points())?;
+        Ok(self.value_and_gradient(x))
+    }
+
     /// Energy and Cartesian gradient in one pair pass.
+    ///
+    /// # Panics
+    ///
+    /// When `x` has another length than `3 * n_points`.
+    /// [`Self::try_value_and_gradient`] returns an error.
     pub fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
         let n = self.n_points();
         assert_eq!(

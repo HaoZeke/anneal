@@ -7,7 +7,7 @@
 //! a bad argument, a bad box, a configuration the library rejects, or a
 //! search that found no finite start.
 
-use pyo3::exceptions::{PyMemoryError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 
 use crate::InputError;
@@ -77,6 +77,7 @@ impl From<InputError> for PyErr {
             InputError::Bounds(message) => bounds_error(message),
             InputError::Argument(message) => invalid_argument(message),
             InputError::Memory(message) => PyMemoryError::new_err(message),
+            InputError::MissingKernels(message) => PyRuntimeError::new_err(message),
         }
     }
 }
@@ -113,9 +114,8 @@ pub(crate) fn search_error(err: &SearchError) -> PyErr {
             py_err
         }
         SearchError::InvalidConfig(message) => invalid_argument(message.clone()),
-        SearchError::UnnamedCharge { .. } => {
-            pyo3::exceptions::PyRuntimeError::new_err(err.to_string())
-        }
+        SearchError::InvalidInput(err) => err.clone().into(),
+        SearchError::UnnamedCharge { .. } => PyRuntimeError::new_err(err.to_string()),
     }
 }
 

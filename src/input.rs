@@ -8,6 +8,7 @@
 
 use eindir_core::Bounds;
 use ndarray::{Array1, Array2, ArrayView1};
+use num_traits::Float;
 
 use crate::error::InputError;
 
@@ -200,12 +201,46 @@ pub(crate) fn fraction(name: &str, value: f64) -> Result<(), InputError> {
     Err(argument(format!("{name} must be in [0, 1] (got {value})")))
 }
 
+/// Parameter of an annealing schedule or move.
+pub(crate) fn positive_and_finite<T: Float>(name: &str, value: T) -> Result<(), InputError> {
+    if value.is_finite() && value > T::zero() {
+        return Ok(());
+    }
+    Err(argument(format!("{name} must be positive and finite")))
+}
+
+/// Calls that `n_chains` chains make: one at the start and one a step.
+#[cfg(any(feature = "python", test))]
+pub(crate) fn evaluation_count(
+    n_epochs: usize,
+    steps_per_epoch: usize,
+    n_chains: usize,
+) -> Result<usize, InputError> {
+    if n_epochs == 0 || steps_per_epoch == 0 || n_chains == 0 {
+        return Err(argument(
+            "n_epochs, steps_per_epoch and n_chains must be positive",
+        ));
+    }
+    n_epochs
+        .checked_mul(steps_per_epoch)
+        .and_then(|steps| steps.checked_add(1))
+        .and_then(|calls| calls.checked_mul(n_chains))
+        .ok_or_else(|| argument("evaluation count overflows usize"))
+}
+
 /// Visiting index of the Tsallis schedule and move.
 pub(crate) fn visiting_index(value: f64) -> Result<(), InputError> {
     if value > 1.0 && value < 3.0 {
         return Ok(());
     }
     Err(argument(format!("q_v must lie in (1, 3) (got {value})")))
+}
+
+pub(crate) fn least(n: usize, least: usize, message: &str) -> Result<(), InputError> {
+    if n >= least {
+        return Ok(());
+    }
+    Err(argument(message))
 }
 
 pub(crate) fn at_least(name: &str, value: usize, least: usize) -> Result<(), InputError> {
@@ -330,6 +365,18 @@ mod tests {
                 reserve("a list", numbers),
                 Err(InputError::Memory(_))
             ));
+        }
+    }
+
+    #[test]
+    fn a_run_of_no_step_or_of_more_calls_than_a_word_counts_is_refused() {
+        assert_eq!(evaluation_count(3, 4, 5), Ok(65));
+        for (epochs, steps, chains) in [(0, 1, 1), (1, 0, 1), (1, 1, 0)] {
+            assert!(evaluation_count(epochs, steps, chains).is_err());
+        }
+        for (epochs, steps, chains) in [(1 << 32, 1 << 32, 1), (1, usize::MAX, 1), (1, 1, 1 << 63)]
+        {
+            assert!(evaluation_count(epochs, steps, chains).is_err());
         }
     }
 
