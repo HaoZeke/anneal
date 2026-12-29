@@ -38,7 +38,7 @@ checksum = "4b46cbb362ab8752921c97e041f5e366ee6297bd428a31275b9fcf1e380f7299"
 
 [[package]]
 name = "anneal-core"
-version = "0.17.0"
+version = "0.17.1"
 dependencies = [
  "capnp 0.20.6",
  "capnp 0.21.7",
@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "anneal-python"
-version = "0.17.0"
+version = "0.17.1"
 dependencies = [
  "anneal-core",
  "pyo3",

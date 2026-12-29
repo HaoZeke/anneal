@@ -1914,6 +1914,7 @@ fn the_native_archive_ships_a_prefix_relative_pkg_config_file() {
     let (package_at, package) = step(native, "Package artifacts");
     assert_binding(list);
     assert_eq!(list["shell"].as_str(), Some("bash"));
+    assert_eq!(list["env"]["CARGO_TERM_COLOR"].as_str(), Some("never"));
     assert!(build_at < list_at && list_at < package_at);
 
     // The list comes from rustc for the same crate, target and features the
@@ -1937,6 +1938,12 @@ fn the_native_archive_ships_a_prefix_relative_pkg_config_file() {
     }
     assert!(words.iter().any(|word| word == "--lib"), "{list:?}");
     let after = words.iter().position(|w| w == "--").expect("rustc flags");
+    assert!(
+        words[..after]
+            .windows(2)
+            .any(|pair| pair == ["--color", "never"]),
+        "{list:?}"
+    );
     assert_eq!(
         words[after + 1..],
         [

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 <!-- towncrier release notes start -->
 
+## [0.17.1](https://github.com/HaoZeke/anneal/tree/v0.17.1) - 2026-12-29
+
+### Fixed
+
+- The changelog displays the LJ55 quartiles and the ``activation`` module name without linking to missing headings.
+- The native-library release job disables Cargo diagnostic color when reading ``rustc --print native-static-libs``, so ``CARGO_TERM_COLOR=always`` on runners does not wrap ``note:`` in ANSI escape sequences and empty ``native-static-libs.txt``.
+
+
 ## [0.17.0](https://github.com/HaoZeke/anneal/tree/v0.17.0) - 2026-12-28
 
 ### Added
@@ -1428,7 +1436,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
   At 200 steps, at least 27 per cent of the full quenches of LJ98 runs ended above the record gradient.
   Those quenches could not be recorded, and the chain accepted on their energies.
   On LJ98 seeds 0 to 63 at 2e6 force calls, 61 of 64 runs reach the Leary tetrahedron against 53 of 64.
-  LJ55 gets slower: all 64 runs still hit, but the median calls to hit [interquartile range] rise from 6603 [3344, 16285.25] to 10200.5 [4292.5, 19646.75].
+  All 64 runs reach the LJ55 target. The median number of calls rises from 6603 to 10200.5.
+  The interquartile ranges are 3344 to 16285.25 and 4292.5 to 19646.75, respectively.
   The Bayes threshold of ``Config::recommended`` keeps its 200-step value, ``7/15``, and ``Config::derived`` recomputes it to ``39/79``.
   The resolved digests of both presets change, and so do their search results.
 
@@ -2291,7 +2300,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
   in any direction.
 - Occupancy Leave climbs the covering or ladder start up the local
   ridge (Quapp gradient extremal / Barkema--Mousseau ART / SoftSaddle
-  MMF via [`activation`]) until the force along the mode flips, then
+  MMF via ``activation``) until the force along the mode flips, then
   quenches from the overshoot. A packing-map kick plus a quench is
   still inside the occupied well; the ridge walk is the crossing.
 

@@ -138,8 +138,10 @@ jobs:
       # that flag, so the archive holds this build and not the one above.
       - name: List the libraries the static library needs
         shell: bash
+        env:
+          CARGO_TERM_COLOR: never
         run: |
-          cargo rustc --release --features capi --target ${{ matrix.target }} --target-dir target --lib -- --print native-static-libs 2>&1 | tee rustc-native-libs.log
+          cargo rustc --release --color never --features capi --target ${{ matrix.target }} --target-dir target --lib -- --print native-static-libs 2>&1 | tee rustc-native-libs.log
           sed -n 's/^note: native-static-libs: //p' rustc-native-libs.log | tail -n 1 > native-static-libs.txt
           test -s native-static-libs.txt
 
