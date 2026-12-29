@@ -26,8 +26,8 @@ use std::sync::OnceLock;
 
 /// The rgpot free-cluster kernels, in the signatures of `rgpot_pair`.
 ///
-/// `rgpot_pair` is a git dependency, and crates.io refuses a published crate
-/// that names one, so the library takes the kernels at run time instead.
+/// The standalone library takes the kernels at run time. The wheel and
+/// the test harness link the same release of `rgpot_pair`.
 /// Every binary in this repository installs them with
 /// [install_rgpot_kernels!](crate::install_rgpot_kernels); the wheel
 /// installs them when the module loads. Without them, Lennard-Jones and
@@ -138,6 +138,15 @@ pub enum PairKind {
     },
 }
 
+/// The value and the Hessian share the radial derivative. The cluster
+/// kernel uses the same exponential for its energy and forces.
+#[inline]
+fn morse_terms(rho: f64, r2: f64) -> (f64, f64) {
+    let r = r2.sqrt();
+    let a = rgsafemath_core::exp_certified(rho * (1.0 - r));
+    (a, 2.0 * rho * (a - a * a) / r)
+}
+
 impl PairKind {
     /// Separation at the pair minimum, which sets the natural length scale.
     pub fn r_min(&self) -> f64 {
@@ -181,11 +190,10 @@ impl PairKind {
                 (4.0 * (inv12 - inv6), -24.0 * inv2 * (2.0 * inv12 - inv6))
             }
             PairKind::Morse { rho } => {
-                let r = r2.sqrt();
-                let a = (rho * (1.0 - r)).exp();
+                let (a, radial) = morse_terms(*rho, r2);
                 // V = a^2 - 2a and dV/dr = 2 rho (a - a^2), which vanishes at
                 // r = 1 where a = 1.
-                (a * (a - 2.0), 2.0 * rho * (a - a * a) / r)
+                (a * (a - 2.0), radial)
             }
         }
     }
@@ -221,12 +229,8 @@ impl PairKind {
                 )
             }
             PairKind::Morse { rho } => {
-                let r = r2.sqrt();
-                let a = (rho * (1.0 - r)).exp();
-                (
-                    2.0 * rho * rho * (2.0 * a * a - a),
-                    2.0 * rho * (a - a * a) / r,
-                )
+                let (a, radial) = morse_terms(*rho, r2);
+                (2.0 * rho * rho * (2.0 * a * a - a), radial)
             }
         }
     }
