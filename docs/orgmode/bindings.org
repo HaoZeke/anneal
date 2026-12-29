@@ -66,7 +66,7 @@ plus =screens=, =same_floor=, =artn=, and =best_at= under ~ras=True~).
 Rejected Python input raises a typed exception.
 =anneal.AnnealError= derives from =ValueError=.
 Its subclasses are =InvalidArgumentError=, =BoundsError=, =ConfigError=, =RemovedConfigKeyError=, =NoFiniteStartError= and =FeatureUnavailableError=.
-A working set the allocator refuses raises the builtin =MemoryError=.
+A working set that the allocator refuses, or that is more than eight times the memory of the machine, raises the builtin =MemoryError=.
 The checks are in the Rust core: Python calls the =try_= form of a function and raises the =InputError= that it returns.
 [[file:reference/presets-and-advanced.org][Which call raises which error]] lists the errors of each call.
 =anneal.Bounds= checks its arrays and slack before it builds the =eindir-core= box.

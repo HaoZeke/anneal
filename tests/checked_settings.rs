@@ -23,7 +23,8 @@ use ndarray::Array1;
 const N: usize = 7;
 const NAN: f64 = f64::NAN;
 const INF: f64 = f64::INFINITY;
-/// More points than an address space holds.
+/// Points that need 4 TiB or more. macOS grants that much address space and
+/// kills the process that fills it.
 const MANY: usize = 1 << 40;
 /// Twice this number is zero in a machine word.
 const HALF: usize = 1 << 63;
