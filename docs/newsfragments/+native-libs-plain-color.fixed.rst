@@ -1,1 +1,0 @@
-The native-library release job disables Cargo diagnostic color when reading ``rustc --print native-static-libs``, so ``CARGO_TERM_COLOR=always`` on runners does not wrap ``note:`` in ANSI escape sequences and empty ``native-static-libs.txt``.

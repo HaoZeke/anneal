@@ -2,7 +2,7 @@
   <img src="./branding/logo/anneal_logo.png" alt="Anneal" width="280">
 </p>
 
-[![Version 0.17.0](https://img.shields.io/badge/version-0.17.0-2ea44f)](https://github.com/HaoZeke/anneal/releases/tag/v0.17.0)
+[![Version 0.17.1](https://img.shields.io/badge/version-0.17.1-2ea44f)](https://github.com/HaoZeke/anneal/releases/tag/v0.17.1)
 
 # Anneal
 

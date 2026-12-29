@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 <!-- towncrier release notes start -->
 
+## [0.17.1](https://github.com/HaoZeke/anneal/tree/v0.17.1) - 2026-12-29
+
+### Fixed
+
+- The changelog displays the LJ55 quartiles and the ``activation`` module name without linking to missing headings.
+- The native-library release job disables Cargo diagnostic color when reading ``rustc --print native-static-libs``, so ``CARGO_TERM_COLOR=always`` on runners does not wrap ``note:`` in ANSI escape sequences and empty ``native-static-libs.txt``.
+
+
 ## [0.17.0](https://github.com/HaoZeke/anneal/tree/v0.17.0) - 2026-12-28
 
 ### Added
