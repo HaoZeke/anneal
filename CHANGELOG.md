@@ -6,6 +6,254 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 <!-- towncrier release notes start -->
 
+## [0.17.0](https://github.com/HaoZeke/anneal/tree/v0.17.0) - 2026-12-28
+
+### Added
+
+- Added a ``catalog`` Cargo feature, kept in ``default``, that gates the ``readcon-core`` and ``readcon-db`` dependencies along with ``minima_db``, ``pes_db``, and the corpus and slab examples and tests.
+  Downstream Rust crates that link another version of ``readcon-db`` can pass ``default-features = false`` to leave out ``readcon-core``, ``readcon-db`` and their unmangled ``rkr_*`` and ``rkrdb_*`` C symbols.
+  Default consumers keep the same public API.
+- Rejected Python input now raises typed exceptions under ``anneal.AnnealError``, a subclass of ``ValueError``.
+  ``anneal.Bounds`` checks its arrays and slack, ``Config.field_names()`` and ``Config.to_dict()`` read the resolved settings, and ``Ledger.quench_boundaries`` lists the recorded relaxation boundaries.
+  The C ABI gains ``anneal_box_options_default`` and ``anneal_box_minimize_ex`` for every box ensemble setting and its history and coverage counters.
+  ``anneal_box_config_default`` now uses the Rust default budget of 8000 work units instead of 400.
+- The GFN2 covalent head-to-head harness can cap anneal by CREST's wall, censor a corrupt CREST run, and rescore retained bests from a fresh single point.
+  ``WarmLbfgs::refusal_spacing`` ends a line search once its next probe sits beside a refused probe.
+  The covalent examples share one Illinois dimer solver.
+- The GitHub release gains ``anneal-core-linux-aarch64.tar.gz``, a native
+  library archive for aarch64 Linux. It is cross-compiled on the x86_64
+  runner with the distribution's ``gcc-aarch64-linux-gnu``, and the
+  release job links a consumer against it and runs that consumer under
+  ``qemu-user`` before the archive is uploaded.
+- The Python ``Ledger`` gains ``priced``, ``charge_many``, ``charge_frac``, ``slice`` and ``settle_child``.
+  A call settled past the budget is in ``settled_beyond_cap`` and ``charged``, and a child's overrun and priced units reach the ledger it is settled onto.
+- The Rust searches have checked forms with the prefix ``try_``, such as ``try_projected_gradient_polish`` and ``Config::try_for_molecular``.
+  They return an ``InputError`` for a box, a start, a number or a count that the plain form panics or aborts on.
+  ``try_search_box`` builds a box that every search accepts, and ``try_hmc_sa`` is the Hamiltonian search of ``anneal.run_hmc``.
+- The native library archives on the GitHub release carry
+  ``lib/pkgconfig/anneal-core.pc``. Its paths are relative to the file, so
+  after extracting, ``PKG_CONFIG_PATH=<archive>/lib/pkgconfig`` is enough
+  for ``pkg-config --cflags --libs anneal-core``. The version, description
+  and library name come from the cargo-c metadata in ``Cargo.toml``, and
+  ``Libs.private`` lists what rustc says the static library needs. The
+  release job builds a consumer through pkg-config before it uploads each
+  archive.
+- The native library archives on the GitHub release carry ``LICENSE.txt``
+  and ``README-licensing.md``, the "License and citation" section of the
+  README. The release job fails if either is missing from an archive.
+- ``Config::recommended_adaptive`` turns on an opt-in population search.
+  ``Config::stream_hold`` keeps the incumbent on the single-chain proposal stream for an opening run of calls, then spends the rest on a forked copy of that stream.
+  ``Config::recommended`` leaves both off.
+
+### Developer
+
+- A CPMD profile session accepts the Potentials file id without the
+  0x prefix. When libcpmdc.so is present, one water gradient is
+  compared with a central difference. The deck sets ``CONVERGENCE
+  ORBITALS`` to ``1e-7`` a.u. (the orbital-gradient threshold ``GNMAX``,
+  not a Hartree total-energy tolerance), and the finite-difference noise
+  floor uses one ulp of the returned energy. Four components are zero by
+  symmetry and are not counted.
+- CI and the release workflow install ``cbindgen@0.29.4`` through the
+  SHA-pinned install-action. A new cbindgen can no longer change
+  ``anneal-core.h`` between two tags. A contract test requires that one
+  exact version in every workflow.
+- Documentation builds of ``anneal-core``, the ``anneal`` binary and ``anneal-python`` now deny missing docs, and CI runs ``cargo doc`` with ``RUSTDOCFLAGS=-D warnings``.
+  Feature-gated intra-doc links no longer break a default documentation build.
+- Finite-difference checks cover the force and gradient conversions
+  outside the rgpot eindir callbacks. The step and the bound come from
+  the energy precision, and a missing engine library is named and skipped.
+- Finite-difference checks now run the CuH2, Sutton-Chen, and covalent
+  force conversions when those libraries are present, and the PET-MAD
+  pipe when pet-mad imports. The profile negation is checked when the
+  build enables the capnpc profile feature. A missing library is still
+  named and skipped.
+- The CI sdist job runs ``scripts/check_installed_anneal.py`` before pytest,
+  as the release workflow does. The earlier check compared the module path
+  with ``python/anneal/__init__.py``, which an install and a shadowing
+  package both fail to match, so it could not fail.
+- The CI workflow contract tests parse ``ci.yml`` as YAML and check steps,
+  jobs and conditions, the way the release workflow tests do. The audit of
+  large files and the step that picks the macOS test matrix also run from
+  the contract tests, in a throwaway repository and shell.
+- The Morse M38 packing-screen spend pin matches the warm L-BFGS
+  catalogue.
+  The screen keeps the published minimum.
+  The fully refused pass spends 297 calls.
+- The Python 3.10 CI cells install ``tomli`` before ``cargo test``. The release
+  contract tests run ``scripts/native_pkgconfig.py`` with the matrix
+  interpreter, and on 3.10 it found neither ``tomllib`` nor ``tomli``.
+- The check for readcon symbols passes ``--no-llvm-bc`` to the ``nm`` of Xcode, which cannot read the bitcode of a newer LLVM in the Rust standard library.
+- The cluster-hopping tests and ``wolfe_lbfgs`` close the blocks that the merge of the backlog left open, and the Rust sources are formatted again.
+- The compile-contract probe builds against the repository's ``Cargo.lock``, so a new release of a dependency no longer changes its result.
+  The release contract tests follow the shared release action, skip jobs that call a reusable workflow and pass inside the packaged crate.
+  The Linux test job builds the ``profile`` feature, and the release workflow pins ``setup-python`` by commit.
+- The documentation environment holds pandoc, which the site build calls.
+- The metatomic engine finite-difference check uses the float32 unit
+  roundoff when the returned energy is a float32 value.
+- The metatomic finite-difference check loads the checkpoint it cites,
+  pet-mad-1.0.2.pt, and rejects a file with another name.
+- The reference lists which call raises which error. A test compares the list with the docstrings and provokes each error.
+- The release consumer check reads the ``pkg-config`` flags for the archive into
+  bash arrays and passes them quoted, so shellcheck reports no SC2046 and the
+  flags are not globbed. A failing ``pkg-config`` now fails the step.
+- The release packaging step lists each native library archive once to a file
+  and checks every entry with ``grep -Fxq``. ``tar tzf | grep -Fq`` failed with
+  status 141 under ``pipefail`` when grep stopped reading early and tar took
+  SIGPIPE, and ``-F`` without ``-x`` let ``anneal-core.hpp`` stand in for
+  ``anneal-core.h``. The step now runs under bash with ``pipefail``.
+- The release workflow uploads ``anneal-core`` to crates.io only after the PyPI upload has succeeded.
+- The release workflow's token reads the repository by default. Only the GitHub
+  release job is granted ``contents: write``; the build, sdist, wheel and
+  crates.io jobs could write to the repository before.
+- The rgpot eindir objective gradient is compared with a central
+  difference of the energy from the same callback. The step and the
+  bound come from the energy precision, so a second negation of a
+  published force fails.
+- The stored walks of ``packing_charge``, ``plateau_heat`` and ``shelf_inert`` are those of the current rgmin and of the shelf that a plateau fills.
+  ``plateau_heat`` also checks that both walks are those of 0.16.0 when the shelf and the packing probe are off.
+  The Morse M38 packing screen has its own spends on macOS, whose exponential rounds differently.
+- The test for inverted bounds accepts the wording of ``eindir-core`` 0.6 and of 0.12.
+  A new test runs the additive independence search on an objective with infinite values in its pilot.
+- Three tests pin the walks that offer the generic packing probe at the first hop again.
+- When libnwchemc.so is present, one water DFT gradient is compared
+  with a central difference. The noise term is that deck's convergence
+  energy of 1e-6 Hartree. Components that symmetry sets to zero are
+  not counted.
+- ``tests/no_motif_constants.rs`` scans the search sources for size-tuned and named-motif branches.
+  Every hit must be pinned by an allowlist entry, and ``AUDIT.md`` records the original review.
+
+### Changed
+
+- Make the pinned GMIN panel build reproducible and fetch its immutable archive from the paper dataset before falling back to the public URL. ([#132](https://github.com/HaoZeke/anneal/issues/132))
+- Cluster search again offers generic fcc, polyicosahedral, Mackay, and axial packings.
+  Their nearest-neighbour spacing is measured from the potential, and all comparison calls are charged to the search budget.
+  The probe costs a known number of calls on every walk that reaches the offer without a hit: 188 on Lennard-Jones 38, 2069 on 75 and 2667 on 98.
+  Paired runs of 12 seeds read +2068 charged calls on 75 (1.0009), +2667 on 98 (1.0034) and about +1951 per seed on 102, with no hit lost.
+  It is charged in full, never refunded.
+- On Linux, the members of ``libanneal_core.a`` from the Meson build have a zero mtime, uid, and gid also without ``ANNEAL_REPRODUCIBLE_ARCHIVE``.
+  A rebuild that gives the same archive keeps the old file, and a failed one no longer destroys it.
+- The energy_lattice option also enables the generic packing probe for atomic, non-rigid, non-frozen searches. The probe is offered at hop 36 of the walk by default, which is Config.packing_deferral (four) times nine, and one hop below max_hops at the latest in a capped walk.
+  A walk that hits earlier does not pay for it.
+  Every potential call of the probe is charged.
+- The generic packing probe screens each candidate before its full relaxation, with the walk's own energy screen.
+  A candidate is relaxed for Config.screen_steps first and finished only if that energy, less the descent the walk has measured such a pass to leave undone, can still come below the lower of the walk's best and the best candidate already held.
+  A finished candidate is relaxed again from its placement, so it reaches the minimum it reached without the screen.
+  Screening passes are charged like every other call.
+  The fixed probe costs quoted with the restored packings are those of the unscreened probe.
+  Screened, on the paper drivers at seeds 2000 to 2011, the probe's charge per walk fell from 188 to 101 calls on Lennard-Jones 38, from 2069 to a median of 536 on 75, from 2668 to 847.5 on 98, from 1952 to 850 on 102, and from 2584 to 1052 on Morse 55 at rho 14.
+- The non-LJ Morse ASE head-to-head now covers twelve Cambridge Morse systems: M38 and M55 at rho = 3, 6, 10 and 14, and M75 and M80 at rho = 6 and 14.
+  The earlier four-system rows stay as recorded.
+
+### Fixed
+
+- A Meson build with an empty Cargo cache can fetch locked dependencies.
+  The path dependencies in ``vendor/`` no longer force an offline build.
+  Cargo still honours ``CARGO_NET_OFFLINE`` and ``net.offline``.
+- A caller stop raised inside a relaxation of the generic packing probe no longer discards the lower candidate it returned.
+  The probe follows the same recording rule as every other quench: a target hit or a caller stop closes the run and keeps the lowest point it paid for, with or without a certifying gradient.
+- A diagnostic quench, such as the generic packing probe's, now descends on the plain surface under a legacy ``two_phase`` configured without a surface portfolio.
+  Before, only the portfolio was bypassed, so with ``Config.surfaces`` empty a probe's quenches still ran their first phase on the compacted surface.
+  The walk's own quenches still use ``two_phase``, and every call is charged as before.
+- A distance-keyed stall records the occupied geometry on one shelf.
+  The quarantine count is one per stall.
+  A later accept is refused when that geometry and its energy both match.
+  A climb with no gradient stays in the stall draw.
+  Entering that arm clears the stall clock.
+- A macOS Python cdylib receives ``-undefined dynamic_lookup``.
+  Test, bench and example binaries still link libpython.
+  ABCluster and Sutton-Chen rules declare their tables under ``/work``.
+  The c-MCTS timing suite uses the campaign runner paper budgets.
+  The copyright audit leaves upstream ``third_party`` headers in place.
+  The recv_fd probe carries the project header.
+- A plateau shelf is now bounded and kept on the rung that failed to leave it.
+  A stall restart, trail, cap turn or climb that returns to that shelf is counted in ``Outcome::stall_non_leaves`` and does not clear the stall.
+  ``DepthAllocator::select_leaving`` draws stall arms from that leave record.
+  ``Outcome::tabu.0`` counts the quarantined shelves on every rung.
+- An empty-memory L-BFGS step no longer opens at one coordinate unit when that step would stretch a declared bond past the bond check.
+  The trial is the longest fraction of the steepest step that leaves the bond inside ``bond_tolerance`` times the covalent radii.
+- Benchmark row readers now share ``require_lf`` in ``scripts/machine_provenance.py``.
+  The ASE panel summary, the Sutton-Chen rerun, and the template-free runner refuse a row file that holds a carriage return.
+- Element-aware call floors keep the absolute fallback when either element has no covalent radius.
+  The covalent driver reads non-contiguous coordinate views instead of treating them as empty.
+- Engine-specific ``CPMDC_CONFIG`` and ``NWCHEMC_CONFIG`` environment
+  variables now take precedence over the generic ``POTENTIAL_CONFIG``
+  fallback in ``examples/common/profile_engine.rs`` and
+  ``examples/water_hexamer.rs``, preventing ambient ``POTENTIAL_CONFIG``
+  values from shadowing generated engine decks.
+- Every search that reports a charge reads ``Ledger::charged`` and sets ``settled_beyond_cap`` through ``Outcome::carry_charge``, on the early returns as well as the last one.
+  ``gmin_hop::hop`` reported no charge when its opening quench was refused.
+  The DLS, lattice, bank, archive and binary outcomes report the overrun, and the record rows, the ledger's record time and the checkpoint's charged count read the charged total.
+  A held packing's record row names the hop it was found on.
+- Folding a rigid TIP4P rotation takes one step for any angle, and a rotation that is not finite is left as it was given.
+  A cycle move leaves coincident molecules alone, and a cluster search refuses a proposal that is not finite before the objective sees it.
+  ``cluster_search`` and the ``Config`` presets refuse a number of points whose state does not fit in a machine word, and raise ``MemoryError`` when the allocator refuses the first-hop working set.
+  ``global_optimize`` clips a finite ``x0`` start onto the box bounds.
+- Keep the checkout clean when Meson records the wrap checksum in the root
+  of an Anneal subproject. Generated headers remain in the build directory.
+- Meson and CMake track ``src/ffi.rs`` and generate ``anneal-core.h`` in
+  the build directory. Meson installs the same header that consumers use.
+- Meson installs the static archive with its link flags and builds the C and
+  C++ examples. CMake installs the Rust libraries. Both install the companion
+  C++ header alongside the generated C declarations.
+- On Linux, a shared library can hold ``libanneal_core.a`` from the Meson build and another static library written in Rust.
+  The linker stopped at the hidden symbol ``DW.ref.rust_eh_personality``.
+- Python searches raise an error that ``except Exception`` catches for every bad box, start, number and count.
+  An inverted box, a NaN step or a molecule group out of order ended in a ``PanicException``, an infinite bound was searched, and a budget of ``2**63`` aborted the interpreter.
+  ``Ledger.stop_below`` refuses a threshold that is not finite.
+- The C box search refuses a negative DLPack shape, misaligned data, an overflowing box width and a start that is not finite.
+  ``anneal_box_options_default`` writes only the bytes its caller names in ``struct_size``, so the caller sets ``struct_size`` first.
+  ``Config::validate`` reports a configuration the cluster search cannot run, and the search returns ``SearchError::InvalidConfig`` instead of panicking.
+  A NaN or infinite ``step0`` or ``grad_tol`` raises ``InvalidArgumentError``, and ``ras=True`` is refused for a ``Config`` with species or molecules.
+- The C header declares the Anneal interface without redeclaring imported
+  GPRidge functions. Both headers can be included in either order.
+- The CuH2 finite-difference check uses an operation-by-operation forward
+  error bound covering distance, cutoff shifts, exponentials, explicit
+  density powers, and reductions in ``rgpot_cuh2``, and the truncation
+  bound includes the noise in the measured gap.
+- The GFN2 covalent examples report an unconverged SCC cycle as ``RGPOT_SCC_NOT_CONVERGED`` and count every engine failure in ``scc_rejected``.
+  The handle guard and ``quench_is_sane`` use ``element_call_floor``, so a physical water O-H bond is called and a detached covalent atom is not a recordable minimum.
+  ``scripts/covalent_h2h/gfn2_crest.py`` keeps each run's final geometry under ``finals/`` and rescores it with standalone xtb.
+  A hit whose standalone SCC does not converge is recorded as a miss.
+  New rows go to ``rows-v2.csv``.
+- The Python stub and the export reference list the typed exceptions and ``make_bounds``.
+  The rgpot example helper compiles again after the SCC flag argument was added.
+- The climb stall arm clears the stall clock when it starts, including a gradient-free draw and a multi-species seat move.
+  An older C caller can end its box statistics partway through the coverage decision counters.
+- The generic packing probe relaxes its candidates as diagnostic quenches.
+  Through ``search_from`` it used the walk's own quench, whose surface portfolio counted each probe screening pass as a hop of the held block and each probe minimum as a block result.
+  That moved the block boundary and the reward of every later block, so the walk after the probe was not the walk without it.
+  Morse 55 at rho 14, seed 2001 under ``h2h_seed``, reached the reference at 884178 charged calls without the probe and missed it at 1000000 with it.
+  The ``search_from`` quench now honours ``Ledger::is_diagnostic_quench``: a diagnostic quench descends on the plain surface and leaves the portfolio and the local-step decision to the walk.
+  That seed now hits at 884563, the walk's 884178 plus the probe's 385 calls.
+- The generic packing probe's screen no longer drops a refused candidate.
+  Its credit for the descent a screening pass leaves undone is the upper decile of the walk's measured descents, an estimate, so a candidate whose full relaxation would beat the bar could be refused, and the catalogue is offered once, so a refused candidate was never seen again.
+  A refusal now defers the candidate, once per distinct placement, and the catalogue is offered a second time one ``Config::packing_deferral`` after the first.
+  That offer relaxes every deferred candidate in full, the one whose screening pass came closest to the bar that refused it first, and holds the lowest that beats the walk's best and the packing already held.
+  Its calls are charged like every other call.
+  A budget that ends during the audit, which has half the walk's remaining budget, leaves the candidate it cut short and the farther ones deferred, and the walk offers them again one ``Config::packing_deferral`` later until each has been relaxed in full or the walk ends.
+  A candidate cut short is relaxed again from its placement, so it is started only when the audit has more calls than the cut relaxation paid.
+  The probe screens with a copy of the walk's ``ScreenDescent``, whose window every full relaxation feeds, and the walk's own count and window are left alone.
+  A walk that runs past the audit with refusals waiting spends those calls, so its later hops can differ from the walk without the audit.
+- The native library archives on the GitHub release carry
+  ``include/dlpack/dlpack.h``. ``anneal-core.h`` includes ``<dlpack/dlpack.h>``,
+  and the archives held only the three anneal headers, so a C consumer of an
+  extracted archive failed to compile. The release job now compiles a consumer
+  against each archive before it uploads it.
+- ``Ledger::charge_many`` keeps ``Ledger::spent`` within the budget.
+  Settled evaluations that do not fit are counted by the new ``Ledger::settled_beyond_cap``, so ``spent`` plus ``settled_beyond_cap`` is every evaluation a side quench made, and no call goes uncounted.
+  ``Ledger::charged`` returns that sum, and ``Outcome::charged`` and the other reported charges read it, so the overrun is in the number a benchmark reads.
+  ``Outcome::settled_beyond_cap`` and the Python ``Ledger.settled_beyond_cap`` and ``Ledger.charged`` show the part that passed the budget.
+  ``Ledger::settle_child`` settles a sub-ledger with its own overrun, so the overrun reaches the top of the run.
+  The paired check example appends a ``beyond_cap`` column to its row.
+- ``Ledger::settle_child`` settles the units a child ledger priced through ``Ledger::charge_frac`` onto the parent's ``Ledger::priced``, together with its spend.
+  Work priced inside a stall branch, a side probe or a slice was in ``spent`` but missing from ``priced``, so a count of calls plus ``priced`` fell short of ``spent`` for a run that settled children.
+- ``check_molecular_groups`` and ``InvalidConfig``, the error of ``Config::validate``, can be named again from ``anneal_core::methods::cluster_hopping``.
+- ``global_optimize`` with ``replicas`` above 1 starts from ``x0``. It ignored the start before.
+- ``repr`` of a ``Config`` names the call that built it, such as ``Config.for_tip4p(3)``.
+  Three waters printed as ``Config.for_cluster(3)``.
+
+
 ## [0.16.0](https://github.com/HaoZeke/anneal/tree/v0.16.0) - 2026-12-26
 
 ### Added
