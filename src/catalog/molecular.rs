@@ -599,11 +599,11 @@ pub const RGPOT_VERSION: &str = "3.8.0";
 /// an SCC wavefunction is this engine, not the crate.
 pub const RGPOT_XTB_ENGINE_REV: &str = "8efdd246322d1f32bc1bcbd7e5dfdd7a4237960e";
 
-/// eindir-core checksum in `Cargo.lock`. The crate is registry 0.6.0.
-pub const EINDIR_REV: &str = "e330e3abad9c1a597b144d40eb4b07ab3511d79f7d2cdbbcb37a44662f974db0";
+/// eindir-core checksum in `Cargo.lock`. The crate is registry 0.8.1.
+pub const EINDIR_REV: &str = "37b2c15c07adbc9e24f961ea1542758d082da90664c36a0b017b12695681f875";
 
 /// eindir-core version this tree links.
-pub const EINDIR_VERSION: &str = "0.6.0";
+pub const EINDIR_VERSION: &str = "0.8.1";
 
 /// Isomer names the hexamer assignment knows.
 pub const WATER_ISOMER_NAMES: [&str; 6] = [
