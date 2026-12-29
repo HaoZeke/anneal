@@ -11,13 +11,13 @@ use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 
+use crate::InputError;
 use crate::potentials::{
-    BinaryLennardJones, COPPER_Z, GOLD_Z, GminTip4p, Gupta, PairKind, PairPotential, SuttonChen,
-    SuttonChenFamily, Tip4pCluster, block_from_interleaved_gmin, ccd_tip4p_minimum, energy_ohh,
-    gmin_tip4p_sites, interleaved_gmin_from_block, rigid_from_ohh,
+    BinaryLennardJones, COPPER_Z, GOLD_Z, GminTip4p, Gupta, PLATINUM_Z, PairKind, PairPotential,
+    SuttonChen, SuttonChenFamily, Tip4pCluster, ccd_tip4p_minimum, gmin_tip4p_sites,
+    try_block_from_interleaved_gmin, try_energy_ohh, try_interleaved_gmin_from_block,
+    try_rigid_from_ohh,
 };
-
-const PLATINUM_Z: u32 = 78;
 
 fn py_bounds_from(py: Python<'_>, bounds: &Bounds<f64>) -> PyResult<EindirPyBounds> {
     let low = PyArray1::from_slice(py, bounds.low.as_slice().unwrap_or(&[]));
@@ -39,22 +39,15 @@ fn to_py_objective(
     Ok(inst.cast_into::<PyObjective>()?.unbind())
 }
 
-fn check_len(slice: &[f64], expected: usize, label: &str) -> PyResult<()> {
-    if slice.len() != expected {
-        return Err(crate::python::errors::invalid_argument(format!(
-            "{label} requires a vector of length {expected}, got {}",
-            slice.len()
-        )));
-    }
-    Ok(())
-}
-
-/// Copy `x` and check its length. The kernel then runs without the GIL, so
+/// Energy and gradient of a copy of `x`. The kernel runs without the GIL, so
 /// it must not borrow the numpy array.
-fn owned_coords(x: &PyReadonlyArray1<'_, f64>, expected: usize, label: &str) -> PyResult<Vec<f64>> {
-    let slice = x.as_slice()?;
-    check_len(slice, expected, label)?;
-    Ok(slice.to_vec())
+fn evaluate(
+    py: Python<'_>,
+    x: &PyReadonlyArray1<'_, f64>,
+    kernel: impl FnOnce(ArrayView1<f64>) -> Result<(f64, Array1<f64>), InputError> + Send,
+) -> PyResult<(f64, Array1<f64>)> {
+    let owned = x.as_slice()?.to_vec();
+    Ok(py.detach(move || kernel(ArrayView1::from(&owned)))?)
 }
 
 /// Pairwise Lennard-Jones or Morse cluster potential over `n_points` atoms.
@@ -70,31 +63,14 @@ impl PyPairPotential {
     #[new]
     #[pyo3(signature = (n_points, rho = None, extent = None))]
     fn new(n_points: usize, rho: Option<f64>, extent: Option<f64>) -> PyResult<Self> {
-        if n_points < 2 {
-            return Err(crate::python::errors::invalid_argument(
-                "a pair potential needs at least two points",
-            ));
-        }
-        if let Some(r) = rho
-            && (!r.is_finite() || r <= 0.0)
-        {
-            return Err(crate::python::errors::invalid_argument(
-                "rho must be finite and positive",
-            ));
-        }
-        if let Some(ext) = extent
-            && (!ext.is_finite() || ext <= 0.0)
-        {
-            return Err(crate::python::errors::invalid_argument(
-                "extent must be finite and positive",
-            ));
-        }
         let inner = match (rho, extent) {
-            (None, None) => PairPotential::lennard_jones(n_points),
-            (Some(r), None) => PairPotential::morse(n_points, r),
-            (None, Some(ext)) => PairPotential::new(n_points, PairKind::LennardJones, ext),
-            (Some(r), Some(ext)) => PairPotential::new(n_points, PairKind::Morse { rho: r }, ext),
-        };
+            (None, None) => PairPotential::try_lennard_jones(n_points),
+            (Some(r), None) => PairPotential::try_morse(n_points, r),
+            (None, Some(ext)) => PairPotential::try_new(n_points, PairKind::LennardJones, ext),
+            (Some(rho), Some(ext)) => {
+                PairPotential::try_new(n_points, PairKind::Morse { rho }, ext)
+            }
+        }?;
         Ok(Self { inner })
     }
 
@@ -163,9 +139,8 @@ impl PyPairPotential {
     }
 
     fn eval(&self, py: Python<'_>, x: PyReadonlyArray1<'_, f64>) -> PyResult<f64> {
-        let owned = owned_coords(&x, 3 * self.inner.n_points, "PairPotential")?;
         let inner = &self.inner;
-        Ok(py.detach(move || Objective::eval(inner, ArrayView1::from(&owned))))
+        Ok(evaluate(py, &x, |x| inner.try_value_and_gradient(x))?.0)
     }
 
     fn grad<'py>(
@@ -173,9 +148,8 @@ impl PyPairPotential {
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-        let owned = owned_coords(&x, 3 * self.inner.n_points, "PairPotential")?;
         let inner = &self.inner;
-        let g = py.detach(move || Gradient::grad(inner, ArrayView1::from(&owned)));
+        let (_, g) = evaluate(py, &x, |x| inner.try_value_and_gradient(x))?;
         Ok(super::py_view1(py, g.view()))
     }
 
@@ -184,9 +158,8 @@ impl PyPairPotential {
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<(f64, Bound<'py, PyArray1<f64>>)> {
-        let owned = owned_coords(&x, 3 * self.inner.n_points, "PairPotential")?;
         let inner = &self.inner;
-        let (e, g) = py.detach(move || inner.value_and_gradient(ArrayView1::from(&owned)));
+        let (e, g) = evaluate(py, &x, |x| inner.try_value_and_gradient(x))?;
         Ok((e, super::py_view1(py, g.view())))
     }
 
@@ -252,25 +225,10 @@ impl PyBinaryLennardJones {
         sigma_ab: f64,
         sigma_bb: f64,
     ) -> PyResult<Self> {
-        if n_a + n_b < 2 {
-            return Err(crate::python::errors::invalid_argument(
-                "a binary cluster needs at least two atoms",
-            ));
-        }
-        if ![
-            epsilon_aa, epsilon_ab, epsilon_bb, sigma_aa, sigma_ab, sigma_bb,
-        ]
-        .iter()
-        .all(|v| v.is_finite() && *v > 0.0)
-        {
-            return Err(crate::python::errors::invalid_argument(
-                "Lennard-Jones parameters must be finite and positive",
-            ));
-        }
         Ok(Self {
-            inner: BinaryLennardJones::new(
+            inner: BinaryLennardJones::try_new(
                 n_a, n_b, epsilon_aa, epsilon_ab, epsilon_bb, sigma_aa, sigma_ab, sigma_bb,
-            ),
+            )?,
             n_a,
             n_b,
             epsilon_aa,
@@ -358,9 +316,8 @@ impl PyBinaryLennardJones {
     }
 
     fn eval(&self, py: Python<'_>, x: PyReadonlyArray1<'_, f64>) -> PyResult<f64> {
-        let owned = owned_coords(&x, 3 * self.inner.n_points(), "BinaryLennardJones")?;
         let inner = &self.inner;
-        Ok(py.detach(move || Objective::eval(inner, ArrayView1::from(&owned))))
+        Ok(evaluate(py, &x, |x| inner.try_value_and_gradient(x))?.0)
     }
 
     fn grad<'py>(
@@ -368,9 +325,8 @@ impl PyBinaryLennardJones {
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-        let owned = owned_coords(&x, 3 * self.inner.n_points(), "BinaryLennardJones")?;
         let inner = &self.inner;
-        let g = py.detach(move || Gradient::grad(inner, ArrayView1::from(&owned)));
+        let (_, g) = evaluate(py, &x, |x| inner.try_value_and_gradient(x))?;
         Ok(super::py_view1(py, g.view()))
     }
 
@@ -379,9 +335,8 @@ impl PyBinaryLennardJones {
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<(f64, Bound<'py, PyArray1<f64>>)> {
-        let owned = owned_coords(&x, 3 * self.inner.n_points(), "BinaryLennardJones")?;
         let inner = &self.inner;
-        let (e, g) = py.detach(move || inner.value_and_gradient(ArrayView1::from(&owned)));
+        let (e, g) = evaluate(py, &x, |x| inner.try_value_and_gradient(x))?;
         Ok((e, super::py_view1(py, g.view())))
     }
 
@@ -413,18 +368,13 @@ pub struct PySuttonChen {
 impl PySuttonChen {
     #[new]
     fn new(n_points: usize, family: &str) -> PyResult<Self> {
-        if n_points < 2 {
-            return Err(crate::python::errors::invalid_argument(
-                "a Sutton-Chen cluster needs at least two points",
-            ));
-        }
         let Some(fam) = SuttonChenFamily::parse(family) else {
             return Err(crate::python::errors::invalid_argument(format!(
                 "family must be \"12-6\", \"9-6\", or \"10-8\", got {family:?}"
             )));
         };
         Ok(Self {
-            inner: SuttonChen::new(n_points, fam),
+            inner: SuttonChen::try_new(n_points, fam)?,
         })
     }
 
@@ -484,9 +434,8 @@ impl PySuttonChen {
     }
 
     fn eval(&self, py: Python<'_>, x: PyReadonlyArray1<'_, f64>) -> PyResult<f64> {
-        let owned = owned_coords(&x, 3 * self.inner.n_points, "SuttonChen")?;
         let inner = &self.inner;
-        Ok(py.detach(move || Objective::eval(inner, ArrayView1::from(&owned))))
+        Ok(evaluate(py, &x, |x| inner.try_value_and_gradient(x))?.0)
     }
 
     fn grad<'py>(
@@ -494,9 +443,8 @@ impl PySuttonChen {
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-        let owned = owned_coords(&x, 3 * self.inner.n_points, "SuttonChen")?;
         let inner = &self.inner;
-        let g = py.detach(move || Gradient::grad(inner, ArrayView1::from(&owned)));
+        let (_, g) = evaluate(py, &x, |x| inner.try_value_and_gradient(x))?;
         Ok(super::py_view1(py, g.view()))
     }
 
@@ -505,9 +453,8 @@ impl PySuttonChen {
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<(f64, Bound<'py, PyArray1<f64>>)> {
-        let owned = owned_coords(&x, 3 * self.inner.n_points, "SuttonChen")?;
         let inner = &self.inner;
-        let (e, g) = py.detach(move || inner.value_and_gradient(ArrayView1::from(&owned)));
+        let (e, g) = evaluate(py, &x, |x| inner.try_value_and_gradient(x))?;
         Ok((e, super::py_view1(py, g.view())))
     }
 
@@ -540,77 +487,47 @@ pub struct PyGupta {
 impl PyGupta {
     #[staticmethod]
     fn zinc(n_points: usize) -> PyResult<Self> {
-        if n_points < 2 {
-            return Err(crate::python::errors::invalid_argument(
-                "a Gupta cluster needs at least two atoms",
-            ));
-        }
         Ok(Self {
-            inner: Gupta::zinc(n_points),
+            inner: Gupta::try_zinc(n_points)?,
         })
     }
 
     #[staticmethod]
     fn platinum(n_points: usize) -> PyResult<Self> {
-        if n_points < 2 {
-            return Err(crate::python::errors::invalid_argument(
-                "a Gupta cluster needs at least two atoms",
-            ));
-        }
         Ok(Self {
-            inner: Gupta::platinum(n_points),
+            inner: Gupta::try_platinum(n_points)?,
         })
     }
 
     #[staticmethod]
     fn copper_gold(n_copper: usize, n_gold: usize) -> PyResult<Self> {
-        if n_copper + n_gold < 2 {
-            return Err(crate::python::errors::invalid_argument(
-                "a Gupta cluster needs at least two atoms",
-            ));
-        }
         Ok(Self {
-            inner: Gupta::copper_gold(n_copper, n_gold),
+            inner: Gupta::try_copper_gold(n_copper, n_gold)?,
         })
     }
 
     #[staticmethod]
     fn platinum_copper(n_platinum: usize, n_copper: usize) -> PyResult<Self> {
-        if n_platinum + n_copper < 2 {
-            return Err(crate::python::errors::invalid_argument(
-                "a Gupta cluster needs at least two atoms",
-            ));
-        }
         Ok(Self {
-            inner: Gupta::platinum_copper(n_platinum, n_copper),
+            inner: Gupta::try_platinum_copper(n_platinum, n_copper)?,
         })
     }
 
     #[staticmethod]
     fn elements(labels: Vec<u32>) -> PyResult<Self> {
-        if labels.len() < 2 {
-            return Err(crate::python::errors::invalid_argument(
-                "a Gupta cluster needs at least two atoms",
-            ));
-        }
-        if !labels.iter().all(|&z| z == COPPER_Z || z == GOLD_Z) {
-            return Err(crate::python::errors::invalid_argument(
-                "Gupta.elements labels must be COPPER_Z (29) or GOLD_Z (79)",
-            ));
-        }
         Ok(Self {
-            inner: Gupta::elements(&labels),
+            inner: Gupta::try_elements(&labels)?,
         })
     }
 
     #[staticmethod]
-    fn copper_gold_species(n_copper: usize, n_gold: usize) -> Vec<u32> {
-        Gupta::copper_gold_species(n_copper, n_gold)
+    fn copper_gold_species(n_copper: usize, n_gold: usize) -> PyResult<Vec<u32>> {
+        Ok(Gupta::try_copper_gold_species(n_copper, n_gold)?)
     }
 
     #[staticmethod]
-    fn platinum_copper_species(n_platinum: usize, n_copper: usize) -> Vec<u32> {
-        Gupta::platinum_copper_species(n_platinum, n_copper)
+    fn platinum_copper_species(n_platinum: usize, n_copper: usize) -> PyResult<Vec<u32>> {
+        Ok(Gupta::try_platinum_copper_species(n_platinum, n_copper)?)
     }
 
     #[staticmethod]
@@ -634,12 +551,8 @@ impl PyGupta {
     }
 
     fn eval(&self, py: Python<'_>, x: PyReadonlyArray1<'_, f64>) -> PyResult<f64> {
-        if crate::potentials::cluster_kernels().is_none() {
-            return Err(PyRuntimeError::new_err("Gupta requires rgpot kernels"));
-        }
-        let owned = owned_coords(&x, 3 * self.inner.n_points(), "Gupta")?;
         let inner = &self.inner;
-        Ok(py.detach(move || Objective::eval(inner, ArrayView1::from(&owned))))
+        Ok(evaluate(py, &x, |x| inner.try_value_and_gradient(x))?.0)
     }
 
     fn grad<'py>(
@@ -647,12 +560,8 @@ impl PyGupta {
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-        if crate::potentials::cluster_kernels().is_none() {
-            return Err(PyRuntimeError::new_err("Gupta requires rgpot kernels"));
-        }
-        let owned = owned_coords(&x, 3 * self.inner.n_points(), "Gupta")?;
         let inner = &self.inner;
-        let g = py.detach(move || Gradient::grad(inner, ArrayView1::from(&owned)));
+        let (_, g) = evaluate(py, &x, |x| inner.try_value_and_gradient(x))?;
         Ok(super::py_view1(py, g.view()))
     }
 
@@ -661,12 +570,8 @@ impl PyGupta {
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<(f64, Bound<'py, PyArray1<f64>>)> {
-        if crate::potentials::cluster_kernels().is_none() {
-            return Err(PyRuntimeError::new_err("Gupta requires rgpot kernels"));
-        }
-        let owned = owned_coords(&x, 3 * self.inner.n_points(), "Gupta")?;
         let inner = &self.inner;
-        let (e, g) = py.detach(move || inner.value_and_gradient(ArrayView1::from(&owned)));
+        let (e, g) = evaluate(py, &x, |x| inner.try_value_and_gradient(x))?;
         Ok((e, super::py_view1(py, g.view())))
     }
 
@@ -695,13 +600,8 @@ pub struct PyTip4pCluster {
 impl PyTip4pCluster {
     #[new]
     fn new(n_molecules: usize) -> PyResult<Self> {
-        if n_molecules < 2 {
-            return Err(crate::python::errors::invalid_argument(
-                "a TIP4P cluster needs at least two molecules",
-            ));
-        }
         Ok(Self {
-            inner: Tip4pCluster::new(n_molecules),
+            inner: Tip4pCluster::try_new(n_molecules)?,
         })
     }
 
@@ -733,15 +633,8 @@ impl PyTip4pCluster {
         x: PyReadonlyArray1<'py, f64>,
         index: usize,
     ) -> PyResult<Bound<'py, PyArray2<f64>>> {
-        let slice = x.as_slice()?;
-        check_len(slice, 6 * self.inner.n_molecules, "Tip4pCluster")?;
-        if index >= self.inner.n_molecules {
-            return Err(crate::python::errors::invalid_argument(format!(
-                "molecule index {index} out of range for {} molecules",
-                self.inner.n_molecules
-            )));
-        }
-        let sites = self.inner.molecule_sites(ArrayView1::from(slice), index);
+        let state = ArrayView1::from(x.as_slice()?);
+        let sites = self.inner.try_molecule_sites(state, index)?;
         let flat: Vec<f64> = sites.iter().flatten().copied().collect();
         PyArray1::from_vec(py, flat).reshape([4, 3])
     }
@@ -752,17 +645,14 @@ impl PyTip4pCluster {
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-        let slice = x.as_slice()?;
-        check_len(slice, 6 * self.inner.n_molecules, "Tip4pCluster")?;
-        let mut folded = slice.to_vec();
-        self.inner.fold_rotations(&mut folded);
+        let mut folded = x.as_slice()?.to_vec();
+        self.inner.try_fold_rotations(&mut folded)?;
         Ok(PyArray1::from_vec(py, folded))
     }
 
     fn eval(&self, py: Python<'_>, x: PyReadonlyArray1<'_, f64>) -> PyResult<f64> {
-        let owned = owned_coords(&x, 6 * self.inner.n_molecules, "Tip4pCluster")?;
         let inner = &self.inner;
-        Ok(py.detach(move || Objective::eval(inner, ArrayView1::from(&owned))))
+        Ok(evaluate(py, &x, |x| inner.try_value_and_gradient(x))?.0)
     }
 
     fn grad<'py>(
@@ -770,9 +660,8 @@ impl PyTip4pCluster {
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-        let owned = owned_coords(&x, 6 * self.inner.n_molecules, "Tip4pCluster")?;
         let inner = &self.inner;
-        let g = py.detach(move || Gradient::grad(inner, ArrayView1::from(&owned)));
+        let (_, g) = evaluate(py, &x, |x| inner.try_value_and_gradient(x))?;
         Ok(super::py_view1(py, g.view()))
     }
 
@@ -781,9 +670,8 @@ impl PyTip4pCluster {
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<(f64, Bound<'py, PyArray1<f64>>)> {
-        let owned = owned_coords(&x, 6 * self.inner.n_molecules, "Tip4pCluster")?;
         let inner = &self.inner;
-        let (e, g) = py.detach(move || inner.value_and_gradient(ArrayView1::from(&owned)));
+        let (e, g) = evaluate(py, &x, |x| inner.try_value_and_gradient(x))?;
         Ok((e, super::py_view1(py, g.view())))
     }
 
@@ -812,13 +700,8 @@ pub struct PyGminTip4p {
 impl PyGminTip4p {
     #[new]
     fn new(n_molecules: usize) -> PyResult<Self> {
-        if n_molecules < 1 {
-            return Err(crate::python::errors::invalid_argument(
-                "TIP4P needs at least one molecule",
-            ));
-        }
         Ok(Self {
-            inner: GminTip4p::new(n_molecules),
+            inner: GminTip4p::try_new(n_molecules)?,
         })
     }
 
@@ -838,9 +721,8 @@ impl PyGminTip4p {
     }
 
     fn eval(&self, py: Python<'_>, x: PyReadonlyArray1<'_, f64>) -> PyResult<f64> {
-        let owned = owned_coords(&x, 6 * self.inner.n_molecules(), "GminTip4p")?;
         let inner = &self.inner;
-        Ok(py.detach(move || Objective::eval(inner, ArrayView1::from(&owned))))
+        Ok(evaluate(py, &x, |x| inner.try_value_and_gradient(x))?.0)
     }
 
     fn grad<'py>(
@@ -848,9 +730,8 @@ impl PyGminTip4p {
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-        let owned = owned_coords(&x, 6 * self.inner.n_molecules(), "GminTip4p")?;
         let inner = &self.inner;
-        let g = py.detach(move || Gradient::grad(inner, ArrayView1::from(&owned)));
+        let (_, g) = evaluate(py, &x, |x| inner.try_value_and_gradient(x))?;
         Ok(super::py_view1(py, g.view()))
     }
 
@@ -859,9 +740,8 @@ impl PyGminTip4p {
         py: Python<'py>,
         x: PyReadonlyArray1<'py, f64>,
     ) -> PyResult<(f64, Bound<'py, PyArray1<f64>>)> {
-        let owned = owned_coords(&x, 6 * self.inner.n_molecules(), "GminTip4p")?;
         let inner = &self.inner;
-        let (e, g) = py.detach(move || inner.value_and_gradient(ArrayView1::from(&owned)));
+        let (e, g) = evaluate(py, &x, |x| inner.try_value_and_gradient(x))?;
         Ok((e, super::py_view1(py, g.view())))
     }
 
@@ -888,12 +768,7 @@ fn py_rigid_from_ohh<'py>(
     cartesian: PyReadonlyArray1<'py, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let slice = cartesian.as_slice()?;
-    if slice.is_empty() || !slice.len().is_multiple_of(9) {
-        return Err(crate::python::errors::invalid_argument(
-            "OHH coordinates must have non-zero length divisible by 9",
-        ));
-    }
-    let state = rigid_from_ohh(slice);
+    let state = try_rigid_from_ohh(slice)?;
     Ok(super::py_view1(py, state.view()))
 }
 
@@ -903,12 +778,7 @@ fn py_rigid_from_ohh<'py>(
 #[pyfunction(name = "energy_ohh")]
 fn py_energy_ohh(cartesian: PyReadonlyArray1<'_, f64>) -> PyResult<f64> {
     let slice = cartesian.as_slice()?;
-    if slice.is_empty() || !slice.len().is_multiple_of(9) {
-        return Err(crate::python::errors::invalid_argument(
-            "OHH coordinates must have non-zero length divisible by 9",
-        ));
-    }
-    Ok(energy_ohh(slice))
+    Ok(try_energy_ohh(slice)?)
 }
 
 /// Reorder interleaved GMIN `(c, omega)` rows (`6 * n`) to block `(centres, omega)`.
@@ -920,12 +790,10 @@ fn py_block_from_interleaved_gmin<'py>(
     interleaved: PyReadonlyArray1<'py, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let slice = interleaved.as_slice()?;
-    if !slice.len().is_multiple_of(6) {
-        return Err(crate::python::errors::invalid_argument(
-            "interleaved TIP4P state must have length divisible by 6",
-        ));
-    }
-    Ok(PyArray1::from_vec(py, block_from_interleaved_gmin(slice)))
+    Ok(PyArray1::from_vec(
+        py,
+        try_block_from_interleaved_gmin(slice)?,
+    ))
 }
 
 /// Reorder block `(centres, omega)` (`6 * n`) to interleaved GMIN `(c, omega)` rows.
@@ -937,12 +805,10 @@ fn py_interleaved_gmin_from_block<'py>(
     block: PyReadonlyArray1<'py, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     let slice = block.as_slice()?;
-    if !slice.len().is_multiple_of(6) {
-        return Err(crate::python::errors::invalid_argument(
-            "block TIP4P state must have length divisible by 6",
-        ));
-    }
-    Ok(PyArray1::from_vec(py, interleaved_gmin_from_block(slice)))
+    Ok(PyArray1::from_vec(
+        py,
+        try_interleaved_gmin_from_block(slice)?,
+    ))
 }
 
 /// Reference `(4, 3)` body-frame site coordinates `(O, H, H, M)` in angstrom.

@@ -1,6 +1,7 @@
 //! Scale-aware cluster-search configuration and named presets.
 
 use super::preset::{LennardJonesPreset, MolecularPreset};
+use super::settings::{POSITIVE, diameters, one_per_point};
 use super::*;
 use crate::error::InputError;
 use crate::input;
@@ -316,6 +317,12 @@ impl std::error::Error for RemovedConfigKeyError {}
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct InvalidConfig(pub String);
+
+impl From<InvalidConfig> for InputError {
+    fn from(InvalidConfig(message): InvalidConfig) -> Self {
+        Self::Argument(message)
+    }
+}
 
 /// Check the rigid groups of a molecular move library over `n_atoms`
 /// atoms: each group names at least one atom, its indices strictly
@@ -2036,14 +2043,38 @@ impl Config {
     /// let lj = Config::recommended_for_pair(13, PairKind::LennardJones);
     /// assert_eq!(lj.length_scale, Config::recommended(13).length_scale);
     /// ```
+    ///
+    /// The range parameter of a Morse pair does not enter the preset, so one
+    /// that is no usable number passes. [`Self::try_recommended_for_pair`]
+    /// returns an error for it.
     pub fn recommended_for_pair(n_points: usize, kind: crate::potentials::PairKind) -> Self {
         Self::recommended_with_scales(n_points, kind.length_scale(), 1.0)
+    }
+
+    /// Checked form of [`Self::recommended_for_pair`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for a Morse `rho` that is not finite and
+    /// positive, and as [`Self::check_points`].
+    pub fn try_recommended_for_pair(
+        n_points: usize,
+        kind: crate::potentials::PairKind,
+    ) -> Result<Self, InputError> {
+        if let crate::potentials::PairKind::Morse { rho } = kind {
+            POSITIVE.check("rho", rho)?;
+        }
+        Self::try_for_points(n_points, |n| Self::recommended_for_pair(n, kind))
     }
 
     /// [`Config::recommended`] with the population search turned on.
     ///
     /// Two replicas on a non-reversible ladder whose top sits at twice the
     /// cold temperature. The single-chain preset does not call this.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::with_scales`]. [`Self::try_for_scales`] returns an error.
     pub fn recommended_adaptive_with_scales(
         n_points: usize,
         length_scale: f64,
@@ -2083,6 +2114,10 @@ impl Config {
     /// assert_eq!((cfg.length_scale, cfg.energy_scale), (1.0, 2.0));
     /// assert_eq!(cfg.relax_steps, 1000);
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::with_scales`]. [`Self::try_for_scales`] returns an error.
     pub fn recommended_with_scales(n_points: usize, length_scale: f64, energy_scale: f64) -> Self {
         let mut cfg = Self::screened_with_scales(n_points, length_scale, energy_scale);
         cfg.polish_on_improve = false;
@@ -2297,6 +2332,10 @@ impl Config {
     /// core, while changing the characteristic length and energy. It is the
     /// constructor for a non-Lennard-Jones potential benchmarked with the same
     /// search preset.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::with_scales`]. [`Self::try_for_scales`] returns an error.
     pub fn for_cluster_with_scales(n_points: usize, length_scale: f64, energy_scale: f64) -> Self {
         let mut cfg = Self::screened_with_scales(n_points, length_scale, energy_scale);
         // Arm 3: each orbit completion relaxes a shell-core candidate and a
@@ -2369,6 +2408,11 @@ impl Config {
     /// assert_eq!(cfg.n_points, 13);
     /// assert_eq!((cfg.length_scale, cfg.energy_scale), (1.5, 0.5));
     /// ```
+    ///
+    /// # Panics
+    ///
+    /// On a scale that is not finite and positive. [`Self::try_for_scales`]
+    /// returns an error.
     pub fn with_scales(n_points: usize, length_scale: f64, energy_scale: f64) -> Self {
         assert!(
             length_scale.is_finite() && length_scale > 0.0,
@@ -2627,6 +2671,11 @@ impl Config {
     /// Diameters, when present, widen the container and the neighbour cutoff
     /// by the largest one and set the minimum separation from the smallest,
     /// because a reduced-unit sphere built for `σ = 1` clips a larger species.
+    ///
+    /// # Panics
+    ///
+    /// When a list does not hold one entry for each point or a diameter is
+    /// not finite and positive. [`Self::try_with_species`] returns an error.
     pub fn with_species(mut self, species: Vec<u32>, sigma: Option<Vec<f64>>) -> Self {
         assert_eq!(
             species.len(),
@@ -2665,6 +2714,45 @@ impl Config {
         self
     }
 
+    /// Checked form of [`Self::with_species`].
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidConfig`] for a list that does not hold one entry for each
+    /// point, a diameter that is not finite and positive, and diameters so
+    /// large or so small that a setting made from them leaves its range.
+    ///
+    /// ```
+    /// use anneal_core::methods::cluster_hopping::Config;
+    /// let labels = |species| Config::for_cluster(2).try_with_species(species, None);
+    /// assert!(labels(vec![1, 8]).is_ok());
+    /// assert!(labels(vec![1]).is_err());
+    /// ```
+    pub fn try_with_species(
+        self,
+        species: Vec<u32>,
+        sigma: Option<Vec<f64>>,
+    ) -> Result<Self, InvalidConfig> {
+        let points = format!("n_points = {}", self.n_points);
+        self.with_species_named(species, sigma, &points)
+    }
+
+    /// [`Self::try_with_species`] with the caller's name for `n_points`.
+    pub(crate) fn with_species_named(
+        self,
+        species: Vec<u32>,
+        sigma: Option<Vec<f64>>,
+        points: &str,
+    ) -> Result<Self, InvalidConfig> {
+        one_per_point("species", species.len(), self.n_points, points)?;
+        if let Some(sigma) = &sigma {
+            diameters("sigmas", sigma, self.n_points, points)?;
+        }
+        let cfg = self.with_species(species, sigma);
+        cfg.check_settings()?;
+        Ok(cfg)
+    }
+
     /// Install a rigid centre-and-rotation chart on a preset.
     ///
     /// `n_points` is the number of bodies. The state the hop minimises is
@@ -2675,6 +2763,11 @@ impl Config {
     /// and tabu stay on the preset. The container grows to fit the
     /// body-frame site reach. The orientation cap is
     /// `RIGID_ORIENTATION_CAP`.
+    ///
+    /// # Panics
+    ///
+    /// On fewer than two bodies. [`Self::try_with_rigid_bodies`] returns an
+    /// error.
     pub fn with_rigid_bodies(mut self, geometry: crate::rigid_body::RigidBodyGeometry) -> Self {
         assert!(
             self.n_points >= 2,
@@ -2710,6 +2803,22 @@ impl Config {
         self.continuous_symmetry = ContinuousSymmetry::Off;
         self.rigid_body_geometry = Some(geometry);
         self
+    }
+
+    /// Checked form of [`Self::with_rigid_bodies`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::check_points`], and [`InputError::Argument`] for a geometry
+    /// so large that a setting made from it leaves its range.
+    pub fn try_with_rigid_bodies(
+        self,
+        geometry: crate::rigid_body::RigidBodyGeometry,
+    ) -> Result<Self, InputError> {
+        Self::check_points(self.n_points)?;
+        let cfg = self.with_rigid_bodies(geometry);
+        cfg.check_settings()?;
+        Ok(cfg)
     }
 
     /// [`Config::communicating`]'s search controls on [`Config::for_tip4p`].
@@ -2836,6 +2945,36 @@ impl Config {
     ) -> Result<Self, InputError> {
         Self::check_points(n)?;
         Ok(preset(n))
+    }
+
+    /// Checked form of the presets that take a length and an energy scale,
+    /// such as [`Self::with_scales`] and [`Self::recommended_with_scales`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for a scale that is not finite and positive
+    /// and for scales so large or so small that a setting made from them
+    /// leaves its range, and as [`Self::check_points`].
+    ///
+    /// ```
+    /// use anneal_core::methods::cluster_hopping::Config;
+    /// let scaled = |length| Config::try_for_scales(13, length, 1.0, Config::with_scales);
+    /// assert_eq!(scaled(1.5).unwrap().length_scale, 1.5);
+    /// for length in [0.0, -1.0, f64::NAN, 1e308] {
+    ///     assert!(scaled(length).is_err());
+    /// }
+    /// ```
+    pub fn try_for_scales(
+        n: usize,
+        length_scale: f64,
+        energy_scale: f64,
+        preset: impl FnOnce(usize, f64, f64) -> Self,
+    ) -> Result<Self, InputError> {
+        POSITIVE.check("length_scale", length_scale)?;
+        POSITIVE.check("energy_scale", energy_scale)?;
+        let cfg = Self::try_for_points(n, |n| preset(n, length_scale, energy_scale))?;
+        cfg.check_settings()?;
+        Ok(cfg)
     }
 
     /// Checked form of [`Self::for_molecular`].
@@ -3031,9 +3170,12 @@ impl Config {
     /// acceptance over a replica ladder, molecular groups that
     /// `check_molecular_groups` refuses for `n_points` atoms, a call
     /// floor that is not a positive distance or whose elements do not name
-    /// every point, a continuous-symmetry projection it cannot apply, and
-    /// shape keying without the `ira` feature. The search entry points
-    /// return [`super::SearchError::InvalidConfig`] for the same reasons.
+    /// every point, a continuous-symmetry projection it cannot apply,
+    /// shape keying without the `ira` feature, a setting that is NaN or
+    /// outside what the search can use, and a list or a nested configuration
+    /// made for another number of points. The search entry points return
+    /// [`super::SearchError::InvalidConfig`] for the same reasons.
+    /// [`Self::check_settings`] holds the settings to their documented ranges.
     ///
     /// ```
     /// use anneal_core::methods::cluster_hopping::Config;
@@ -3101,7 +3243,7 @@ impl Config {
                     .into(),
             ));
         }
-        Ok(())
+        self.check_searchable()
     }
 
     /// Radius of the preset's initial cluster sphere.

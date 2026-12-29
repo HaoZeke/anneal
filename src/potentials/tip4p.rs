@@ -22,6 +22,9 @@ use eindir_core::bounds::Bounds;
 use eindir_core::gradient::{DifferentiableObjective, Gradient};
 use ndarray::{Array1, ArrayView1};
 
+use crate::error::InputError;
+use crate::input::argument;
+
 /// O–H bond length, angstrom.
 pub const R_OH: f64 = 0.9572;
 /// H–O–H angle, degrees.
@@ -103,24 +106,37 @@ struct PlacedMolecule {
     jacobian_t: [[f64; 3]; 3],
 }
 
+const LABEL: &str = "Tip4pCluster";
+
 impl Tip4pCluster {
     /// A cluster of `n_molecules` rigid TIP4P waters.
+    ///
+    /// # Panics
+    ///
+    /// On fewer than two molecules and on more than the allocator can hold.
+    /// [`Self::try_new`] returns an error.
     pub fn new(n_molecules: usize) -> Self {
-        assert!(
-            n_molecules >= 2,
-            "a TIP4P cluster needs at least two molecules"
-        );
-        let dim = 6 * n_molecules;
-        let extent = 4.0 * SIGMA * (n_molecules as f64).cbrt();
-        Self {
+        super::built(Self::try_new(n_molecules))
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for fewer than two molecules and
+    /// [`InputError::Memory`] for more than the allocator can hold.
+    pub fn try_new(n_molecules: usize) -> Result<Self, InputError> {
+        crate::input::least(
             n_molecules,
-            bounds: Bounds::new(
-                Array1::from_elem(dim, -extent),
-                Array1::from_elem(dim, extent),
-                0.0,
-            ),
+            2,
+            "a TIP4P cluster needs at least two molecules",
+        )?;
+        let extent = 4.0 * SIGMA * (n_molecules as f64).cbrt();
+        Ok(Self {
+            n_molecules,
+            bounds: super::cluster_box(n_molecules, 6, extent)?,
             body: body_sites(),
-        }
+        })
     }
 
     /// Coordinate dimension: three centre-of-mass and three rotation numbers
@@ -144,11 +160,53 @@ impl Tip4pCluster {
     /// `R(ω)` is `2π`-periodic along a ray. Keeping the chart in the
     /// principal ball keeps the right Jacobian away from the singularities
     /// at `|ω| = 2π k`.
+    ///
+    /// # Panics
+    ///
+    /// When `x` is shorter than the state. [`Self::try_fold_rotations`]
+    /// returns an error.
     pub fn fold_rotations(&self, x: &mut [f64]) {
         fold_rotation_vectors(self.n_molecules, x);
     }
 
+    /// Checked form of [`Self::fold_rotations`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] when `x` has another length than the state.
+    pub fn try_fold_rotations(&self, x: &mut [f64]) -> Result<(), InputError> {
+        super::check_state(LABEL, x.len(), self.dim_coords())?;
+        self.fold_rotations(x);
+        Ok(())
+    }
+
+    /// Checked form of [`Self::molecule_sites`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] when `x` has another length than the state
+    /// and when there is no molecule `i`.
+    pub fn try_molecule_sites(
+        &self,
+        x: ArrayView1<f64>,
+        i: usize,
+    ) -> Result<[[f64; 3]; 4], InputError> {
+        super::check_state(LABEL, x.len(), self.dim_coords())?;
+        if i >= self.n_molecules {
+            return Err(argument(format!(
+                "molecule index {i} out of range for {} molecules",
+                self.n_molecules
+            )));
+        }
+        Ok(self.molecule_sites(x, i))
+    }
+
     /// Lab-frame sites for molecule `i`: O, H, H, M.
+    ///
+    /// # Panics
+    ///
+    /// When there is no molecule `i` or `x` is too short to hold it.
+    /// [`Self::try_molecule_sites`] returns an error.
     pub fn molecule_sites(&self, x: ArrayView1<f64>, i: usize) -> [[f64; 3]; 4] {
         let n = self.n_molecules;
         let com = [x[3 * i], x[3 * i + 1], x[3 * i + 2]];
@@ -162,7 +220,25 @@ impl Tip4pCluster {
         sites
     }
 
+    /// Checked form of [`Self::value_and_gradient`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] when `x` has another length than the state.
+    pub fn try_value_and_gradient(
+        &self,
+        x: ArrayView1<f64>,
+    ) -> Result<(f64, Array1<f64>), InputError> {
+        super::check_state(LABEL, x.len(), self.dim_coords())?;
+        Ok(self.value_and_gradient(x))
+    }
+
     /// Energy and rigid-body gradient in one pass.
+    ///
+    /// # Panics
+    ///
+    /// When `x` has another length than `6 * n_molecules`.
+    /// [`Self::try_value_and_gradient`] returns an error.
     pub fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
         let n = self.n_molecules;
         assert_eq!(x.len(), 6 * n, "TIP4P state is 6 coordinates per molecule");
@@ -396,6 +472,11 @@ fn min_new_site_separation(pot: &Tip4pCluster, x: ArrayView1<f64>, i: usize) -> 
 }
 
 /// Fold each exponential-map rotation vector into the ball of radius `π`.
+///
+/// # Panics
+///
+/// When `x` is shorter than `6 * n_molecules`.
+/// [`Tip4pCluster::try_fold_rotations`] returns an error.
 pub fn fold_rotation_vectors(n_molecules: usize, x: &mut [f64]) {
     fold_rotations(n_molecules, x);
 }

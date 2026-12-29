@@ -3644,53 +3644,57 @@ fn scaled_cluster_preset(
     derived: bool,
     communicating: bool,
     ras: bool,
-    has_custom_scales: bool,
-    scale: f64,
-    escale: f64,
-) -> crate::methods::cluster_hopping::Config {
+    scales: Option<(f64, f64)>,
+) -> Result<crate::methods::cluster_hopping::Config, crate::InputError> {
     use crate::methods::cluster_hopping::{Config, ContinuousSymmetry, OrbitCore};
     use crate::methods::minima_hopping::SharedVisitPolicy;
     use crate::methods::two_phase::TwoPhase;
 
-    if !has_custom_scales {
+    let Some((scale, escale)) = scales else {
+        return Config::try_for_points(
+            n,
+            if ras {
+                Config::recommended
+            } else if communicating {
+                Config::communicating
+            } else if derived {
+                Config::derived
+            } else if recommended {
+                Config::recommended
+            } else {
+                Config::for_cluster
+            },
+        );
+    };
+    Config::try_for_scales(n, scale, escale, |n, scale, escale| {
         if ras {
-            Config::recommended(n)
+            Config::recommended_with_scales(n, scale, escale)
         } else if communicating {
-            Config::communicating(n)
+            let mut cfg = Config::for_cluster_with_scales(n, scale, escale);
+            cfg.allocate_moves = true;
+            cfg.return_screen = true;
+            cfg.orbit_complete_on_new = true;
+            cfg.orbit_core = OrbitCore::Fraction;
+            cfg.shared_deposits = 0;
+            cfg.shared_visit_policy = SharedVisitPolicy::Recognition;
+            if n < 98 {
+                cfg.surfaces = vec![TwoPhase::relative(0.7, escale / scale.powi(4))];
+            }
+            cfg.continuous_symmetry = ContinuousSymmetry::Measure { interval: 10 };
+            cfg
         } else if derived {
-            Config::derived(n)
+            let mut cfg = Config::recommended_with_scales(n, scale, escale);
+            cfg.budget_window = true;
+            cfg.bayes_screen = true;
+            cfg.bayes_threshold =
+                crate::screen::cost_asymmetric_threshold(cfg.screen_steps, cfg.relax_steps);
+            cfg
         } else if recommended {
-            Config::recommended(n)
+            Config::recommended_with_scales(n, scale, escale)
         } else {
-            Config::for_cluster(n)
+            Config::for_cluster_with_scales(n, scale, escale)
         }
-    } else if ras {
-        Config::recommended_with_scales(n, scale, escale)
-    } else if communicating {
-        let mut cfg = Config::for_cluster_with_scales(n, scale, escale);
-        cfg.allocate_moves = true;
-        cfg.return_screen = true;
-        cfg.orbit_complete_on_new = true;
-        cfg.orbit_core = OrbitCore::Fraction;
-        cfg.shared_deposits = 0;
-        cfg.shared_visit_policy = SharedVisitPolicy::Recognition;
-        if n < 98 {
-            cfg.surfaces = vec![TwoPhase::relative(0.7, escale / scale.powi(4))];
-        }
-        cfg.continuous_symmetry = ContinuousSymmetry::Measure { interval: 10 };
-        cfg
-    } else if derived {
-        let mut cfg = Config::recommended_with_scales(n, scale, escale);
-        cfg.budget_window = true;
-        cfg.bayes_screen = true;
-        cfg.bayes_threshold =
-            crate::screen::cost_asymmetric_threshold(cfg.screen_steps, cfg.relax_steps);
-        cfg
-    } else if recommended {
-        Config::recommended_with_scales(n, scale, escale)
-    } else {
-        Config::for_cluster_with_scales(n, scale, escale)
-    }
+    })
 }
 
 fn scaled_water_geometry(scale: f64) -> PyResult<crate::rigid_body::RigidBodyGeometry> {
@@ -3978,20 +3982,12 @@ fn cluster_search(
     config: Option<PyRef<'_, PyClusterConfig>>,
     polish_on_improve: Option<bool>,
 ) -> PyResult<Py<PyDict>> {
-    use crate::methods::cluster_hopping::Config;
+    use crate::methods::cluster_hopping::{Config, settings};
     use crate::methods::tric_opt::LocalStep;
 
     if let Some(ref user_cfg) = config {
-        if n < 2 {
-            return Err(crate::python::errors::invalid_argument(
-                "n must be at least 2",
-            ));
-        }
-        if budget < 1 {
-            return Err(crate::python::errors::invalid_argument(
-                "budget must be positive",
-            ));
-        }
+        crate::input::least(n, 2, "n must be at least 2")?;
+        crate::input::at_least("budget", budget, 1)?;
         if user_cfg.inner.n_points != n {
             return Err(crate::python::errors::invalid_argument(format!(
                 "config.n_points = {} must match n = {n}",
@@ -4111,29 +4107,15 @@ fn cluster_search(
             ));
         }
     }
-    if n < 2 {
-        return Err(crate::python::errors::invalid_argument(
-            "n must be at least 2",
-        ));
-    }
-    if budget < 1 {
-        return Err(crate::python::errors::invalid_argument(
-            "budget must be positive",
-        ));
-    }
-    if let Some(scale) = length_scale
-        && (!scale.is_finite() || scale <= 0.0)
-    {
-        return Err(crate::python::errors::invalid_argument(
-            "length_scale must be finite and positive",
-        ));
-    }
-    if let Some(escale) = energy_scale
-        && (!escale.is_finite() || escale <= 0.0)
-    {
-        return Err(crate::python::errors::invalid_argument(
-            "energy_scale must be finite and positive",
-        ));
+    crate::input::least(n, 2, "n must be at least 2")?;
+    crate::input::at_least("budget", budget, 1)?;
+    for (name, scale) in [
+        ("length_scale", length_scale),
+        ("energy_scale", energy_scale),
+    ] {
+        if let Some(scale) = scale {
+            settings::POSITIVE.check(name, scale)?;
+        }
     }
     if bonds.is_some() && water_sites.is_none() {
         return Err(crate::python::errors::invalid_argument(
@@ -4150,26 +4132,12 @@ fn cluster_search(
             "sigmas require species",
         ));
     }
-    if let Some(labels) = species.as_ref()
-        && labels.len() != n
-    {
-        return Err(crate::python::errors::invalid_argument(format!(
-            "species length {} must match n ({n})",
-            labels.len()
-        )));
+    let points = format!("n ({n})");
+    if let Some(labels) = species.as_ref() {
+        settings::one_per_point("species", labels.len(), n, &points)?;
     }
-    if let Some(vals) = sigmas.as_ref() {
-        if vals.len() != n {
-            return Err(crate::python::errors::invalid_argument(format!(
-                "sigmas length {} must match n ({n})",
-                vals.len()
-            )));
-        }
-        if vals.iter().any(|v| !v.is_finite() || *v <= 0.0) {
-            return Err(crate::python::errors::invalid_argument(
-                "sigmas must be finite and positive",
-            ));
-        }
+    if let Some(sigmas) = sigmas.as_ref() {
+        settings::diameters("sigmas", sigmas, n, &points)?;
     }
     if layout != "block" && layout != "interleaved" {
         return Err(crate::python::errors::invalid_argument(
@@ -4248,24 +4216,9 @@ fn cluster_search(
     let interleaved = (rigid || user_rigid) && layout == "interleaved";
     let dim = state_length(n, if rigid_chart { 6 } else { 3 })?;
     reserve_working_set_for(n, dim)?;
-    let start = match start {
-        Some(start) => {
-            let sl = start.as_slice()?;
-            if sl.len() != dim {
-                return Err(crate::python::errors::invalid_argument(format!(
-                    "start length {} must be {} = {}",
-                    sl.len(),
-                    if rigid_chart { "6*n" } else { "3*n" },
-                    dim
-                )));
-            }
-            Some(Array1::from_vec(sl.to_vec()))
-        }
-        None => None,
-    };
     let scale = length_scale.unwrap_or(1.0);
     let escale = energy_scale.unwrap_or(1.0);
-    let has_custom_scales = length_scale.is_some() || energy_scale.is_some();
+    let scales = (length_scale.is_some() || energy_scale.is_some()).then_some((scale, escale));
     let molecular = groups.is_some()
         || config
             .as_ref()
@@ -4311,25 +4264,24 @@ fn cluster_search(
         cfg.rigid_body_geometry = Some(geometry);
         cfg
     } else {
-        scaled_cluster_preset(
-            n,
-            recommended,
-            derived,
-            communicating,
-            ras,
-            has_custom_scales,
-            scale,
-            escale,
-        )
+        scaled_cluster_preset(n, recommended, derived, communicating, ras, scales)?
     };
     if !has_water && stock {
         if rigid {
-            cfg = cfg.with_rigid_bodies(scaled_water_geometry(scale)?);
+            cfg = cfg.try_with_rigid_bodies(scaled_water_geometry(scale)?)?;
         }
         if let Some(labels) = species {
-            cfg = cfg.with_species(labels, sigmas);
+            cfg = cfg.with_species_named(labels, sigmas, &points)?;
         }
     }
+    let start = match start {
+        Some(start) => {
+            let start = start.as_slice()?;
+            cfg.check_start(start.len())?;
+            Some(Array1::from_vec(start.to_vec()))
+        }
+        None => None,
+    };
     // The keyword is the preset path's switch. A config already carries
     // the flag, and the default false leaves that choice in place.
     if !from_config || branch_on_stall {
@@ -4343,12 +4295,9 @@ fn cluster_search(
     let mut ledger =
         crate::methods::cluster_hopping::Ledger::with_stop(budget, errors.abort_flag());
     if let Some(limit) = target {
-        if !limit.is_finite() {
-            return Err(crate::python::errors::invalid_argument(
-                "target must be finite",
-            ));
-        }
-        ledger.stop_below(limit);
+        ledger
+            .try_stop_below(limit)
+            .map_err(|_| crate::python::errors::invalid_argument("target must be finite"))?;
     }
     let potential_calls = std::sync::Arc::new(PythonCallCounts::default());
     let mut probe_unbacked = 0usize;
@@ -4376,12 +4325,7 @@ fn cluster_search(
                 pot.n_points()
             )));
         }
-        if Objective::dim(&pot) != dim {
-            return Err(crate::python::errors::invalid_argument(format!(
-                "potential dimension {} does not match state dimension {dim}",
-                Objective::dim(&pot)
-            )));
-        }
+        cfg.check_potential(Objective::dim(&pot))?;
         Some(pot)
     } else {
         None

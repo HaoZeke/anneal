@@ -3,6 +3,9 @@
 
 use num_traits::Float;
 
+use crate::error::InputError;
+use crate::input;
+
 /// A cooling schedule: maps an epoch index to a positive temperature.
 ///
 /// The IISE manuscript law L4 requires the schedule to be non-increasing in
@@ -33,10 +36,29 @@ pub struct LogCool<T: Float> {
 
 impl<T: Float> LogCool<T> {
     /// Constructs a `LogCool` schedule. Requires t_init > 0 and k0 > 1.
+    ///
+    /// # Panics
+    ///
+    /// Unless `t_init > 0` and `k0 > 1`. An infinite value passes.
+    /// [`Self::try_new`] returns an error for both.
     pub fn new(t_init: T, k0: T) -> Self {
         assert!(t_init > T::zero(), "t_init must be positive");
         assert!(k0 > T::one(), "k0 must be > 1");
         Self { t_init, k0 }
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `t_init` is finite and positive and `k0` is
+    /// finite and greater than 1.
+    pub fn try_new(t_init: T, k0: T) -> Result<Self, InputError> {
+        input::positive_and_finite("t_init", t_init)?;
+        if !(k0.is_finite() && k0 > T::one()) {
+            return Err(input::argument("k0 must be finite and greater than 1"));
+        }
+        Ok(Self::new(t_init, k0))
     }
 }
 
@@ -63,9 +85,24 @@ pub struct ReciprocalCool<T: Float> {
 
 impl<T: Float> ReciprocalCool<T> {
     /// Constructs a `ReciprocalCool` schedule. Requires t_init > 0.
+    ///
+    /// # Panics
+    ///
+    /// Unless `t_init > 0`. An infinite value passes.
+    /// [`Self::try_new`] returns an error for both.
     pub fn new(t_init: T) -> Self {
         assert!(t_init > T::zero(), "t_init must be positive");
         Self { t_init }
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `t_init` is finite and positive.
+    pub fn try_new(t_init: T) -> Result<Self, InputError> {
+        input::positive_and_finite("t_init", t_init)?;
+        Ok(Self::new(t_init))
     }
 }
 
@@ -96,11 +133,28 @@ pub struct TsallisCool<T: Float> {
 
 impl<T: Float> TsallisCool<T> {
     /// Constructs a `TsallisCool` schedule. Requires t_init > 0.
+    ///
+    /// # Panics
+    ///
+    /// Unless `t_init > 0` and `1 < q_v < 3`. An infinite value passes.
+    /// [`Self::try_new`] returns an error for both.
     pub fn new(t_init: T, q_v: T) -> Self {
         assert!(t_init > T::zero(), "t_init must be positive");
         let three = T::one() + T::one() + T::one();
         assert!(q_v > T::one() && q_v < three, "q_v must lie in (1, 3)");
         Self { t_init, q_v }
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `t_init` is finite and positive and `q_v`
+    /// lies in (1, 3).
+    pub fn try_new(t_init: T, q_v: T) -> Result<Self, InputError> {
+        input::positive_and_finite("t_init", t_init)?;
+        input::visiting_index(q_v.to_f64().unwrap_or(f64::NAN))?;
+        Ok(Self::new(t_init, q_v))
     }
 }
 

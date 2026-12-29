@@ -114,6 +114,7 @@ pub mod fingerprint;
 mod general;
 mod moves;
 mod preset;
+pub(crate) mod settings;
 mod stall_bridge;
 mod torsion;
 pub(crate) use torsion::HeldHands;
@@ -528,8 +529,8 @@ impl QuenchBoundary {
 /// first-encounter statistic the list exists to report.
 const IMPROVEMENT_CAP: usize = 512;
 
-/// A search stopped because no initial quench was finite, or because the
-/// ledger already held an unnamed charge.
+/// A search stopped because no initial quench was finite, because the ledger
+/// already held an unnamed charge, or because it refused its input.
 ///
 /// A later release may add a reason, so a `match` outside this crate needs
 /// a wildcard arm.
@@ -553,6 +554,10 @@ pub enum SearchError {
     /// The configuration cannot be searched as given.
     #[error("{0}")]
     InvalidConfig(String),
+    /// The start or the potential does not have the length of a state of the
+    /// configuration.
+    #[error(transparent)]
+    InvalidInput(#[from] crate::InputError),
 }
 
 /// Why a search returned an [`Outcome`].
@@ -7288,6 +7293,7 @@ where
     let relax: Relax<'_> = &mut floored;
     cfg.validate()
         .map_err(|err| SearchError::InvalidConfig(err.0))?;
+    cfg.check_start(start.len())?;
     if let Some(floor) = cfg.call_floor {
         assert!(
             floor.is_finite() && floor > 0.0,
