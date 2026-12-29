@@ -628,9 +628,10 @@ fn native_release_compiles_a_consumer_against_the_archive() {
         assert_eq!(include_dirs, ["consumer/include"], "{}", lines[compile]);
     }
 
-    // The pkg-config builds take every flag from the archive's .pc file:
-    // no -I, -L or -l of their own, and the search path is the extracted
-    // archive's alone.
+    // The pkg-config builds take every anneal-core flag from the archive's
+    // .pc file: no -I, -L or -l of their own beyond -lm for tests/ffi_smoke.c's
+    // own cos/sin callbacks, and the search path is the extracted archive's
+    // alone.
     // The flags reach the compiler as quoted arrays that read fills from
     // pkg-config's output, never as an unquoted $(pkg-config ...), which
     // the shell would also glob. Each assignment stands alone, so a failing
@@ -663,6 +664,9 @@ fn native_release_compiles_a_consumer_against_the_archive() {
             lines[compile]
         );
         for word in &words {
+            if compile == pc_link && *word == "-lm" {
+                continue;
+            }
             assert!(
                 !word.starts_with("-I") && !word.starts_with("-L") && !word.starts_with("-l"),
                 "{} adds {word} by hand",
@@ -676,6 +680,13 @@ fn native_release_compiles_a_consumer_against_the_archive() {
             .split_whitespace()
             .any(|word| word == libs_words)
     );
+    for compile in [link, pc_link] {
+        assert!(
+            lines[compile].split_whitespace().any(|word| word == "-lm"),
+            "{} omits -lm for tests/ffi_smoke.c math callbacks",
+            lines[compile]
+        );
+    }
     for line in &lines {
         for name in [
             "PKG_CONFIG_LIBDIR",

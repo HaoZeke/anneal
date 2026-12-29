@@ -203,11 +203,11 @@ jobs:
           cc -std=c99 -Wall -Wextra -fsyntax-only "${cflags[@]}" tests/ffi_smoke.c
           if [[ "${{ matrix.os }}" == linux ]]; then
             ${{ matrix.consumer_cc }} -std=c99 -Wall -Wextra -Iconsumer/include tests/ffi_smoke.c \
-              -Lconsumer/lib -lanneal_core -Wl,-rpath,"$PWD/consumer/lib" \
+              -Lconsumer/lib -lanneal_core -lm -Wl,-rpath,"$PWD/consumer/lib" \
               -o consumer/ffi_smoke
             ${{ matrix.emulator }} ./consumer/ffi_smoke
             ${{ matrix.consumer_cc }} -std=c99 -Wall -Wextra "${cflags[@]}" tests/ffi_smoke.c \
-              "${libs[@]}" -Wl,-rpath,"$PWD/consumer/lib" \
+              "${libs[@]}" -lm -Wl,-rpath,"$PWD/consumer/lib" \
               -o consumer/ffi_pkgconfig
             test "$(${{ matrix.emulator }} ./consumer/ffi_pkgconfig)" = "$(pkg-config --modversion anneal-core)"
           fi
