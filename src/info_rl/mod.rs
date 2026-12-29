@@ -5,19 +5,19 @@
 //! scales with four mathematically grounded components whose key theorems are
 //! formally machine-checked in Lean 4 (`proofs/lean/info_rl/`):
 //!
-//! - [`gibbs_kl`](crate::info_rl::gibbs_kl): Gibbs--KL variational temperature control (exact affine
+//! - [`gibbs_kl`]: Gibbs--KL variational temperature control (exact affine
 //!   energy-scale invariance).
-//! - [`cids`](crate::info_rl::cids): Contextual Cost-Aware Information-Directed Sampling (exact
+//! - [`cids`]: Contextual Cost-Aware Information-Directed Sampling (exact
 //!   2-arm rational information-ratio minimization and budget-regret bound).
-//! - [`renyi_bias`](crate::info_rl::renyi_bias): Scale-free Rényi-2 descriptor repulsion, Good--Turing
+//! - [`renyi_bias`]: Scale-free Rényi-2 descriptor repulsion, Good--Turing
 //!   novelty estimation, and Schur-complement GP mutual information archive
 //!   (with optional `gpr_optim` `GprScalarSurrogate` backend).
-//! - [`voi_screen`](crate::info_rl::voi_screen): Online conjugate Normal--Inverse-Gamma regression with
+//! - [`voi_screen`]: Online conjugate Normal--Inverse-Gamma regression with
 //!   exact Student-t Expected Value of Quench Continuation (`EVQC_nu`).
-//! - [`descriptor`](crate::info_rl::descriptor): Fast scale-free point-cloud / rigid-body invariants plus
+//! - [`descriptor`]: Fast scale-free point-cloud / rigid-body invariants plus
 //!   a bridge to any [`crate::descriptor_space::DescriptorSpace`] (including
 //!   PET-MAD internal neural representations).
-//! - [`generic_moves`](crate::info_rl::generic_moves): Seven purely geometric, zero-chemistry move arms
+//! - [`generic_moves`]: Seven purely geometric, zero-chemistry move arms
 //!   operating uniformly on `3N` point clouds and `6M` rigid-body ensembles.
 
 pub mod cids;
