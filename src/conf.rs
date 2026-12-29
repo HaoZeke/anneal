@@ -3,7 +3,7 @@
 //! The canonical profile resolves `[descriptor.soap]` and `[soap]` onto the
 //! same keys. A key is copied only when rgconf marks it explicitly set (or
 //! a later user layer). Schema defaults stay out, so an omitted field keeps
-//! [`SoapSpec::default`](crate::soap::SoapSpec::default) or the value already stored on the spec.
+//! [`SoapSpec::default`] or the value already stored on the spec.
 
 use crate::soap::SoapSpec;
 use rgconf::{ConfigLayer, ParamValue, Profile, Resolution, Resolver, ValueStatus};

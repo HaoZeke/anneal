@@ -1,7 +1,7 @@
 //! Lattice-searching chains that pool their funnel bottoms in one bank.
 //!
 //! Each chain owns an equal share of the force budget on its own
-//! [`Ledger`](crate::methods::cluster_hopping::Ledger) and spends it one trial
+//! [`Ledger`] and spends it one trial
 //! at a time. A trial starts from a random cluster, from a bank member with a
 //! few surface atoms placed on vacant hollow sites, or from a cut-and-splice of
 //! two members (Deaven and Ho, Phys. Rev. Lett. 75, 288 (1995)). It is
@@ -13,11 +13,11 @@
 //! the member it resembles when it is lower, and otherwise displaces the
 //! highest member when it resembles none and is lower than that member.
 //!
-//! [`Sharing::Shared`](crate::methods::lattice_ensemble::Sharing::Shared)
+//! [`Sharing::Shared`]
 //! gives the chains one bank of `chains * slots` members, so a funnel any
 //! chain enters is refined by every chain and splices mix structures found by
 //! different chains.
-//! [`Sharing::Private`](crate::methods::lattice_ensemble::Sharing::Private)
+//! [`Sharing::Private`]
 //! gives each chain a bank of `slots` members, with the same trial rules,
 //! budget shares and stream seeds. Splicing needs a second member to donate
 //! the other half: [`choose`](crate::methods::lattice_ensemble) draws a splice
@@ -52,7 +52,7 @@
 //! Parents are drawn least-used first, and a member that improves is fresh
 //! again, so the effort follows the funnels that are still descending. A
 //! member drawn
-//! [`Plan::retire`](crate::methods::lattice_ensemble::Plan::retire) times
+//! [`Plan::retire`] times
 //! without improving gives its slot to the next random start that resembles
 //! no member, whatever that start's energy. Without it, a bank whose members
 //! have all stopped descending rejects every start higher than its worst
@@ -63,7 +63,7 @@
 //! and the counted accounting are this work's. Retirement of zero, the shell
 //! histogram, the fixed-ratio cutoff and a run with the bank switched off are
 //! the published choices those four replace, selected per arm.
-//! [`Plan::banked`](crate::methods::lattice_ensemble::Plan::banked) false is
+//! [`Plan::banked`] false is
 //! the dynamic lattice search of Shao, Cheng and Cai on its own: every trial
 //! is a fresh cluster, quenched and taken down the lattice, and nothing is
 //! spliced or stored. The bank rule, cut-and-splice and the lattice search
