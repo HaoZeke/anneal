@@ -1915,6 +1915,8 @@ fn the_native_archive_ships_a_prefix_relative_pkg_config_file() {
     assert_binding(list);
     assert_eq!(list["shell"].as_str(), Some("bash"));
     assert!(build_at < list_at && list_at < package_at);
+    // sed reads the note of rustc, and escape codes would hide it.
+    assert_eq!(list["env"]["CARGO_TERM_COLOR"].as_str(), Some("never"));
 
     // The list comes from rustc for the same crate, target and features the
     // build used, and an empty list fails the step.

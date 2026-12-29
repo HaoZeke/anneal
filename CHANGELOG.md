@@ -47,6 +47,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Developer
 
+- The release workflow reads the libraries that the static archive needs from uncoloured cargo output.
+  The toolchain action turns colours on, and the step then found no list and failed.
 - A CPMD profile session accepts the Potentials file id without the
   0x prefix. When libcpmdc.so is present, one water gradient is
   compared with a central difference. The deck sets ``CONVERGENCE

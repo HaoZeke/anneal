@@ -136,8 +136,12 @@ jobs:
       # rustc names the system libraries a static anneal_core needs. They go
       # into the .pc file as Libs.private. This rebuilds the library with
       # that flag, so the archive holds this build and not the one above.
+      # The toolchain action turns cargo's colours on, and sed does not find
+      # a coloured note.
       - name: List the libraries the static library needs
         shell: bash
+        env:
+          CARGO_TERM_COLOR: never
         run: |
           cargo rustc --release --features capi --target ${{ matrix.target }} --target-dir target --lib -- --print native-static-libs 2>&1 | tee rustc-native-libs.log
           sed -n 's/^note: native-static-libs: //p' rustc-native-libs.log | tail -n 1 > native-static-libs.txt
