@@ -32,7 +32,7 @@ impl std::fmt::Display for SizeError {
         match self {
             Self::Overflow => f.write_str("the length does not fit in a machine word"),
             Self::Unavailable { bytes } => {
-                write!(f, "the allocator would not give {bytes} bytes")
+                write!(f, "{bytes} bytes are more than this machine can give")
             }
         }
     }

@@ -164,7 +164,7 @@ fn reserve_working_set_for(n: usize, len: usize) -> PyResult<()> {
             "n = {n} is too large: its working set does not fit in a machine word"
         )),
         SizeError::Unavailable { bytes } => pyo3::exceptions::PyMemoryError::new_err(format!(
-            "n = {n} needs a working set of {bytes} bytes and the allocator refused it"
+            "n = {n} needs a working set of {bytes} bytes, more than this machine can give"
         )),
     })
 }
