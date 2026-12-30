@@ -587,11 +587,11 @@ pub const PETMAD_MODEL_NAME: &str = "pet-mad-xs-v1.5.0.pt";
 /// Device recorded for the PET-MAD force call.
 pub const PETMAD_DEVICE: &str = "cpu";
 
-/// rgpot-core checksum in `Cargo.lock`. The crate is registry 4.1.0.
-pub const RGPOT_REV: &str = "185da55a181ebe4a32616421345d5570b543db266551132c34bf09027f88f177";
+/// Checksum of the registry package for [`RGPOT_VERSION`] in `Cargo.lock`.
+pub const RGPOT_REV: &str = "edb4e0a55e3f7441ea361a9ce1e1db21277962867caf32f7115862c82b896373";
 
 /// rgpot-core version this tree links.
-pub const RGPOT_VERSION: &str = "4.1.0";
+pub const RGPOT_VERSION: &str = "4.1.1";
 
 /// rgpot commit of the GFN2 engine (`libxtb_engine.so`).
 ///
@@ -599,7 +599,7 @@ pub const RGPOT_VERSION: &str = "4.1.0";
 /// an SCC wavefunction is this engine, not the crate.
 pub const RGPOT_XTB_ENGINE_REV: &str = "8efdd246322d1f32bc1bcbd7e5dfdd7a4237960e";
 
-/// eindir-core checksum in `Cargo.lock`. The crate is registry 0.8.1.
+/// Checksum of the registry package for [`EINDIR_VERSION`] in `Cargo.lock`.
 pub const EINDIR_REV: &str = "37b2c15c07adbc9e24f961ea1542758d082da90664c36a0b017b12695681f875";
 
 /// eindir-core version this tree links.
