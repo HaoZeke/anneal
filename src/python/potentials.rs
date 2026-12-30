@@ -22,8 +22,7 @@ use crate::potentials::{
 fn py_bounds_from(py: Python<'_>, bounds: &Bounds<f64>) -> PyResult<EindirPyBounds> {
     let low = PyArray1::from_slice(py, bounds.low.as_slice().unwrap_or(&[]));
     let high = PyArray1::from_slice(py, bounds.high.as_slice().unwrap_or(&[]));
-    let cls = py.get_type::<EindirPyBounds>();
-    cls.call1((low, high, bounds.slack))?.extract()
+    super::eindir_box(py, (low, high, bounds.slack))?.extract()
 }
 
 fn to_py_objective(

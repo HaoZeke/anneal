@@ -50,6 +50,14 @@ def test_bounds_constructor_refuses_a_box_that_is_empty_or_not_finite(low, high,
         anneal.Bounds(np.array(low), np.array(high), slack)
 
 
+def test_a_potential_whose_box_overflows_raises_bounds_error():
+    pot = anneal.BinaryLennardJones(2, 2, sigma_aa=1e308, sigma_ab=1e308, sigma_bb=1e308)
+    with pytest.raises(anneal.BoundsError, match="finite"):
+        _ = pot.bounds
+    with pytest.raises(anneal.BoundsError, match="finite"):
+        pot.to_objective()
+
+
 def test_config_reports_its_fields():
     cfg = anneal.Config.recommended(4)
     names = anneal.Config.field_names()

@@ -20,6 +20,7 @@
 
 use ndarray::{Array1, ArrayView1};
 use numpy::{PyArray1, PyReadonlyArray1};
+use pyo3::call::PyCallArgs;
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyFloat};
@@ -70,16 +71,19 @@ fn make_bounds<'py>(
         Array1::from_iter(high_view.as_array().iter().copied()),
         slack,
     )?;
-    // The class refuses more than `try_bounds`: an infinite side, an empty box.
-    py.get_type::<EindirPyBounds>()
-        .call1((low, high, slack))
-        .map_err(|err| {
-            if err.is_instance_of::<PyValueError>(py) {
-                errors::bounds_error(err.value(py).to_string())
-            } else {
-                err
-            }
-        })
+    eindir_box(py, (low, high, slack))
+}
+
+/// Build the box class of `eindir-core`. It refuses more than `try_bounds`
+/// does, an infinite side and an empty box, with a plain `ValueError`.
+fn eindir_box<'py>(py: Python<'py>, args: impl PyCallArgs<'py>) -> PyResult<Bound<'py, PyAny>> {
+    py.get_type::<EindirPyBounds>().call1(args).map_err(|err| {
+        if err.is_instance_of::<PyValueError>(py) {
+            errors::bounds_error(err.value(py).to_string())
+        } else {
+            err
+        }
+    })
 }
 
 fn owned(values: &PyReadonlyArray1<'_, f64>) -> PyResult<Array1<f64>> {
