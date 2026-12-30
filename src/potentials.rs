@@ -1,23 +1,11 @@
 //! Cluster potentials as objectives.
 //!
-//! A cluster example that defines its own energy and gradient as loose
-//! functions makes the potential an implementation detail of a
-//! demonstration: not reusable, not tested, and not the potential any
-//! consumer of this crate would actually run. A campaign reported against a
-//! potential written inside its own example is reporting on something no one
-//! else can obtain.
-//!
-//! These are [`Objective`] and [`Gradient`] implementations instead, so the
-//! cluster driver takes them by the same trait it takes anything else, and
-//! [`crate::methods::cluster_search`] can be handed a potential from rgpot
-//! without knowing the difference.
-//!
-//! They are reference implementations. rgpot is where potentials belong, and it
-//! reaches this crate as an `eindir_objective_t`; what these are for is to be a
-//! second implementation of the same functions, so the two can be checked
-//! against each other. Two independent implementations agreeing to six decimals
-//! says more about both than either says alone.
+//! Each objective uses the rgpot pair kernels for the energy and Cartesian
+//! gradient. A state holds the coordinates in atom order, with three values
+//! per atom. Contiguous views pass through by reference. A strided view is
+//! packed once, in logical order, before the same kernel call.
 
+use std::borrow::Cow;
 use eindir_core::Objective;
 use eindir_core::bounds::Bounds;
 use eindir_core::gradient::{DifferentiableObjective, Gradient};
@@ -29,13 +17,8 @@ use crate::input::argument;
 
 /// The rgpot free-cluster kernels, in the signatures of `rgpot_pair`.
 ///
-/// The standalone library takes the kernels at run time. The wheel and
-/// the test harness link the same release of `rgpot_pair`.
-/// Every binary in this repository installs them with
-/// [install_rgpot_kernels!](crate::install_rgpot_kernels); the wheel
-/// installs them when the module loads. Without them, Lennard-Jones and
-/// Morse run the pair loop in [`PairPotential::value_and_gradient`] and
-/// [`gupta::Gupta`] refuses to evaluate.
+/// The library and the Python wheel both use [cluster defaults](Self::RGPOT).
+/// Use [install_cluster_kernels] to supply a process-wide table.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct ClusterKernels {
@@ -54,6 +37,14 @@ pub struct ClusterKernels {
 }
 
 impl ClusterKernels {
+    /// Shared Lennard-Jones, Morse, Gupta and binary Lennard-Jones kernels.
+    pub const RGPOT: Self = Self::new(
+        rgpot_pair::cluster_lj,
+        rgpot_pair::cambridge_morse,
+        rgpot_pair::gupta,
+        rgpot_pair::binary_lj,
+    );
+
     /// Builds one installable kernel table.
     pub const fn new(
         cluster_lj: fn(&[f64], &mut f64, &mut [f64]),
@@ -88,29 +79,28 @@ pub fn install_cluster_kernels(kernels: ClusterKernels) {
     let _ = CLUSTER_KERNELS.set(kernels);
 }
 
-/// The installed kernels, if any. The crate's own tests take `rgpot_pair`.
+/// The explicit kernel override, if the caller installed one.
 pub fn cluster_kernels() -> Option<&'static ClusterKernels> {
-    #[cfg(test)]
-    install_cluster_kernels(ClusterKernels::new(
-        rgpot_pair::cluster_lj,
-        rgpot_pair::cambridge_morse,
-        rgpot_pair::gupta,
-        rgpot_pair::binary_lj,
-    ));
     CLUSTER_KERNELS.get()
 }
 
-/// Install the kernels of `rgpot_pair`, a dependency of the calling crate.
+fn kernels() -> &'static ClusterKernels {
+    cluster_kernels().unwrap_or(&ClusterKernels::RGPOT)
+}
+
+/// Fix the process-wide table to the built-in rgpot kernels.
 #[macro_export]
 macro_rules! install_rgpot_kernels {
     () => {{
-        $crate::potentials::install_cluster_kernels($crate::potentials::ClusterKernels::new(
-            ::rgpot_pair::cluster_lj,
-            ::rgpot_pair::cambridge_morse,
-            ::rgpot_pair::gupta,
-            ::rgpot_pair::binary_lj,
-        ));
+        $crate::potentials::install_cluster_kernels($crate::potentials::ClusterKernels::RGPOT);
     }};
+}
+
+fn coordinates<'a>(x: &'a ArrayView1<'_, f64>) -> Cow<'a, [f64]> {
+    match x.as_slice() {
+        Some(slice) => Cow::Borrowed(slice),
+        None => Cow::Owned(x.to_vec()),
+    }
 }
 
 /// The box `[-extent, extent]` with `per_point` numbers for each of `n` points.
@@ -196,16 +186,15 @@ pub enum PairKind {
     },
 }
 
-/// The value and the Hessian share the radial derivative. The cluster
-/// kernel uses the same exponential for its energy and forces.
-#[inline]
-fn morse_terms(rho: f64, r2: f64) -> (f64, f64) {
-    let r = r2.sqrt();
-    let a = rgsafemath_core::exp_certified(rho * (1.0 - r));
-    (a, 2.0 * rho * (a - a * a) / r)
-}
-
 impl PairKind {
+    #[inline]
+    fn terms(&self, r2: f64) -> (f64, f64, f64) {
+        match *self {
+            Self::LennardJones => rgpot_pair::lj_unit(r2),
+            Self::Morse { rho } => rgpot_pair::morse_unit(rho, r2),
+        }
+    }
+
     /// Separation at the pair minimum, which sets the natural length scale.
     pub fn r_min(&self) -> f64 {
         match self {
@@ -240,20 +229,8 @@ impl PairKind {
     /// square root in the Lennard-Jones case entirely.
     #[inline]
     pub fn pair(&self, r2: f64) -> (f64, f64) {
-        match self {
-            PairKind::LennardJones => {
-                let inv2 = 1.0 / r2;
-                let inv6 = inv2 * inv2 * inv2;
-                let inv12 = inv6 * inv6;
-                (4.0 * (inv12 - inv6), -24.0 * inv2 * (2.0 * inv12 - inv6))
-            }
-            PairKind::Morse { rho } => {
-                let (a, radial) = morse_terms(*rho, r2);
-                // V = a^2 - 2a and dV/dr = 2 rho (a - a^2), which vanishes at
-                // r = 1 where a = 1.
-                (a * (a - 2.0), radial)
-            }
-        }
+        let (energy, radial, _) = self.terms(r2);
+        (energy, radial)
     }
 
     /// `d2V/dr2` and `(dV/dr) / r` at squared separation `r2`.
@@ -276,21 +253,8 @@ impl PairKind {
     /// Morse: with `a = e^{rho (1 - r)}`, `V'' = 2 rho^2 (2 a^2 - a)`.
     #[inline]
     pub fn pair_curvature(&self, r2: f64) -> (f64, f64) {
-        match self {
-            PairKind::LennardJones => {
-                let inv2 = 1.0 / r2;
-                let inv6 = inv2 * inv2 * inv2;
-                let inv12 = inv6 * inv6;
-                (
-                    inv2 * (624.0 * inv12 - 168.0 * inv6),
-                    -24.0 * inv2 * (2.0 * inv12 - inv6),
-                )
-            }
-            PairKind::Morse { rho } => {
-                let (a, radial) = morse_terms(*rho, r2);
-                (2.0 * rho * rho * (2.0 * a * a - a), radial)
-            }
-        }
+        let (_, radial, curvature) = self.terms(r2);
+        (curvature, radial)
     }
 }
 
@@ -443,11 +407,7 @@ impl PairPotential {
 
     /// Energy and gradient in one pass.
     ///
-    /// Fused because a cluster search spends its budget here: the pair loop is
-    /// the same for both, so computing them separately doubles the cost of
-    /// every relaxation step. A contiguous cluster uses the rgpot all-pairs
-    /// kernel, which is that walk with no cutoff, when [`ClusterKernels`]
-    /// are installed.
+    /// The rgpot kernel visits each pair once, with no cutoff.
     ///
     /// # Panics
     ///
@@ -462,46 +422,19 @@ impl PairPotential {
             3 * n,
             x.len()
         );
-        let mut e = 0.0;
-        let mut g = Array1::zeros(x.len());
-        if let Some(coordinates) = x.as_slice()
-            && coordinates.len() == 3 * n
-            && let Some(kernels) = cluster_kernels()
-        {
-            let mut energy = 0.0;
-            let mut gradient = vec![0.0; 3 * n];
-            // The slice is exactly 3n coordinates. The kernel writes one
-            // energy and 3n force slots.
-            match self.kind {
-                PairKind::LennardJones => {
-                    (kernels.cluster_lj)(coordinates, &mut energy, &mut gradient);
-                }
-                PairKind::Morse { rho } => {
-                    (kernels.cambridge_morse)(coordinates, rho, &mut energy, &mut gradient);
-                }
+        let points = coordinates(&x);
+        let mut energy = 0.0;
+        let mut gradient = vec![0.0; x.len()];
+        let table = kernels();
+        match self.kind {
+            PairKind::LennardJones => {
+                (table.cluster_lj)(&points, &mut energy, &mut gradient);
             }
-            return (energy, Array1::from_vec(gradient));
-        }
-        for i in 0..n {
-            for j in (i + 1)..n {
-                let d = [
-                    x[3 * i] - x[3 * j],
-                    x[3 * i + 1] - x[3 * j + 1],
-                    x[3 * i + 2] - x[3 * j + 2],
-                ];
-                let r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-                if r2 <= 0.0 {
-                    continue;
-                }
-                let (v, coef) = self.kind.pair(r2);
-                e += v;
-                for k in 0..3 {
-                    g[3 * i + k] = coef.mul_add(d[k], g[3 * i + k]);
-                    g[3 * j + k] = (-coef).mul_add(d[k], g[3 * j + k]);
-                }
+            PairKind::Morse { rho } => {
+                (table.cambridge_morse)(&points, rho, &mut energy, &mut gradient);
             }
         }
-        (e, g)
+        (energy, Array1::from_vec(gradient))
     }
 }
 

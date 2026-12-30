@@ -32,10 +32,6 @@ pub enum InputError {
     /// from it. The same call can succeed on a larger machine.
     #[error("{0}")]
     Memory(String),
-    /// The potential runs on the rgpot kernels and none are installed. See
-    /// [`install_rgpot_kernels!`](crate::install_rgpot_kernels).
-    #[error("{0}")]
-    MissingKernels(String),
 }
 
 impl From<InputError> for Error {

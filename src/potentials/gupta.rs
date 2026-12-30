@@ -126,8 +126,12 @@ pub struct Gupta {
     /// Species slot of each atom, in `0..n_species`.
     slot: Vec<u8>,
     n_species: usize,
-    /// Row-major `n_species * n_species` pair table.
-    pairs: Vec<GuptaPair>,
+    /// Each row-major species table passes directly to the rgpot kernel.
+    a: Box<[f64]>,
+    xi: Box<[f64]>,
+    p: Box<[f64]>,
+    q: Box<[f64]>,
+    r0: Box<[f64]>,
     bounds: Bounds<f64>,
 }
 
@@ -357,7 +361,11 @@ impl Gupta {
             n_points,
             slot,
             n_species,
-            pairs,
+            a: pairs.iter().map(|pair| pair.a).collect(),
+            xi: pairs.iter().map(|pair| pair.xi).collect(),
+            p: pairs.iter().map(|pair| pair.p).collect(),
+            q: pairs.iter().map(|pair| pair.q).collect(),
+            r0: pairs.iter().map(|pair| pair.r0).collect(),
             bounds: super::cluster_box(n_points, 3, extent)?,
         })
     }
@@ -371,18 +379,11 @@ impl Gupta {
     ///
     /// # Errors
     ///
-    /// [`InputError::MissingKernels`] before
-    /// [`install_rgpot_kernels!`](crate::install_rgpot_kernels) has run, and
     /// [`InputError::Argument`] when `x` has another length than the state.
     pub fn try_value_and_gradient(
         &self,
         x: ArrayView1<f64>,
     ) -> Result<(f64, Array1<f64>), InputError> {
-        if super::cluster_kernels().is_none() {
-            return Err(InputError::MissingKernels(
-                "Gupta requires rgpot kernels".into(),
-            ));
-        }
         super::check_state("Gupta", x.len(), 3 * self.n_points)?;
         Ok(self.value_and_gradient(x))
     }
@@ -394,48 +395,23 @@ impl Gupta {
     ///
     /// # Panics
     ///
-    /// When `x` has another length than `3 * n_points`, and when no kernels
-    /// are installed. [`Self::try_value_and_gradient`] returns an error.
+    /// When `x` has another length than `3 * n_points`.
+    /// [`Self::try_value_and_gradient`] returns an error.
     pub fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
         let n = self.n_points;
         assert_eq!(x.len(), 3 * n, "Gupta state is 3 coordinates per atom");
-        let owned;
-        let coordinates = match x.as_slice() {
-            Some(slice) => slice,
-            None => {
-                owned = x.to_vec();
-                &owned
-            }
-        };
-        let ns = self.n_species;
-        let mut aa = vec![0.0; ns * ns];
-        let mut xi = vec![0.0; ns * ns];
-        let mut pp = vec![0.0; ns * ns];
-        let mut qq = vec![0.0; ns * ns];
-        let mut r0 = vec![0.0; ns * ns];
-        for (index, pair) in self.pairs.iter().enumerate() {
-            aa[index] = pair.a;
-            xi[index] = pair.xi;
-            pp[index] = pair.p;
-            qq[index] = pair.q;
-            r0[index] = pair.r0;
-        }
+        let coordinates = super::coordinates(&x);
         let mut energy = 0.0;
-        let mut gradient = vec![0.0; 3 * n];
-        // `slot` is one species index per atom and the parameter rows are
-        // the square table. The kernel writes one energy and 3n forces.
-        let kernels = super::cluster_kernels().unwrap_or_else(|| {
-            panic!("Gupta needs the rgpot kernels: call anneal_core::install_rgpot_kernels!()")
-        });
-        (kernels.gupta)(
-            coordinates,
+        let mut gradient = vec![0.0; x.len()];
+        (super::kernels().gupta)(
+            &coordinates,
             &self.slot,
-            ns,
-            &aa,
-            &xi,
-            &pp,
-            &qq,
-            &r0,
+            self.n_species,
+            &self.a,
+            &self.xi,
+            &self.p,
+            &self.q,
+            &self.r0,
             &mut energy,
             &mut gradient,
         );

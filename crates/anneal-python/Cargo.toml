@@ -3,7 +3,7 @@ name = "anneal-python"
 version.workspace = true
 edition = "2024"
 rust-version = "1.89"
-description = "The anneal._core extension module, with the rgpot cluster kernels installed"
+description = "The anneal._core extension module, with the anneal-core cluster potentials"
 license = "MIT"
 publish = false
 
@@ -28,4 +28,3 @@ graphkey = ["anneal-core/graphkey"]
 [dependencies]
 anneal-core = { version = "0.17.2", path = "../..", default-features = false, features = ["python-host"] }
 pyo3 = { version = "0.26", features = ["extension-module", "abi3-py310"] }
-rgpot-pair = "3.8.0"

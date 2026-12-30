@@ -77,7 +77,6 @@ impl From<InputError> for PyErr {
             InputError::Bounds(message) => bounds_error(message),
             InputError::Argument(message) => invalid_argument(message),
             InputError::Memory(message) => PyMemoryError::new_err(message),
-            InputError::MissingKernels(message) => PyRuntimeError::new_err(message),
         }
     }
 }

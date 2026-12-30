@@ -8,7 +8,6 @@ use eindir_core::gradient::{DifferentiableObjective, Gradient};
 use eindir_core::py_objective::{PyBounds as EindirPyBounds, PyObjective};
 use ndarray::{Array1, ArrayView1};
 use numpy::{PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1};
-use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 
 use crate::InputError;
@@ -843,9 +842,6 @@ impl NativePotential {
             return Ok(Some(Self::SuttonChen(p.inner.clone())));
         }
         if let Ok(p) = obj.extract::<PyRef<'_, PyGupta>>() {
-            if crate::potentials::cluster_kernels().is_none() {
-                return Err(PyRuntimeError::new_err("Gupta requires rgpot kernels"));
-            }
             return Ok(Some(Self::Gupta(p.inner.clone())));
         }
         if let Ok(p) = obj.extract::<PyRef<'_, PyTip4pCluster>>() {

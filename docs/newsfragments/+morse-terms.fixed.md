@@ -1,2 +1,3 @@
-The Morse energy, gradient and Hessian use the rgsafemath exponential.
-The standalone pair calculation shares one expression for the radial derivative.
+The Rust library and Python wheel use rgpot for Lennard-Jones, Morse and Gupta clusters, including strided coordinate views.
+The Morse energy, gradient and Hessian share the rgsafemath exponential.
+Gupta assembles the species tables once per cluster.
