@@ -102,6 +102,9 @@ def test_with_scales_defaults_match_rust_config_exactly():
     assert cfg.symmetrise_patience == 2_000
     assert cfg.tabu_on_stall is False
     assert cfg.tabu_capacity == 8
+    assert cfg.stall_count == "empty_funnel"
+    assert cfg.gradient_free_climb == "fallthrough"
+    assert cfg.plateau_climb == "directed"
     assert cfg.angular_moves is False
     assert cfg.angular_target == 0.5
     assert cfg.restart_on_stall is False
@@ -769,6 +772,12 @@ def _nondefault_candidates(field: str, current: object, n: int) -> list[object]:
         if current:
             return [current * 0.5, current * 1.25, current + 0.25]
         return [0.4, 0.5, 1.25]
+    if field == "stall_count":
+        return ["longer", "empty_funnel", "step"]
+    if field == "gradient_free_climb":
+        return ["enter", "yield", "fallthrough"]
+    if field == "plateau_climb":
+        return ["follow", "directed"]
     if isinstance(current, str):
         return [item for item in _STRING_ALTS if item != current]
     if current is None:
@@ -805,8 +814,25 @@ def _nondefault_candidates(field: str, current: object, n: int) -> list[object]:
 
 
 def _set_nondefault(cfg: anneal.Config, field: str, current: object) -> bool:
-    """Store a legal value other than ``current`` and read it back."""
-    for cand in _nondefault_candidates(field, current, cfg.n_points):
+    """Store a legal value other than ``current`` and read it back.
+
+    The first success returns.
+    ``stall_count``, ``gradient_free_climb`` and ``plateau_climb`` are the
+    exception: each candidate is stored and read back, so a first-success
+    return cannot skip a later name.
+    """
+    candidates = _nondefault_candidates(field, current, cfg.n_points)
+    if field in {"stall_count", "gradient_free_climb", "plateau_climb"}:
+        seen = []
+        for cand in candidates:
+            setattr(cfg, field, cand)
+            got = getattr(cfg, field)
+            if got != cand:
+                return False
+            seen.append(got)
+        return seen == list(candidates)
+
+    for cand in candidates:
         try:
             setattr(cfg, field, cand)
         except (TypeError, ValueError):
@@ -823,6 +849,57 @@ def _set_nondefault(cfg: anneal.Config, field: str, current: object) -> bool:
             continue
         return True
     return False
+
+
+def test_stall_count_round_trips_every_choice_and_rejects_unknown_names():
+    cfg = anneal.Config.with_scales(13, 1.0, 1.0)
+    assert cfg.stall_count == "empty_funnel"
+    for name in ("union", "longer", "empty_funnel", "step"):
+        cfg.stall_count = name
+        assert cfg.stall_count == name
+    cfg.stall_count = "union"
+    for bad in ("", "Union", "longer ", "shelf", "merge"):
+        with pytest.raises(anneal.InvalidArgumentError, match="stall_count"):
+            cfg.stall_count = bad
+        assert cfg.stall_count == "union"
+    for bad in (1, None, b"union", ["union"]):
+        with pytest.raises(TypeError):
+            cfg.stall_count = bad
+        assert cfg.stall_count == "union"
+
+
+def test_gradient_free_climb_round_trips_every_choice_and_rejects_unknown_names():
+    cfg = anneal.Config.with_scales(13, 1.0, 1.0)
+    assert cfg.gradient_free_climb == "fallthrough"
+    for name in ("fallthrough", "enter", "yield"):
+        cfg.gradient_free_climb = name
+        assert cfg.gradient_free_climb == name
+    cfg.gradient_free_climb = "enter"
+    for bad in ("", "Enter", "yield ", "hold", "skip"):
+        with pytest.raises(anneal.InvalidArgumentError, match="gradient_free_climb"):
+            cfg.gradient_free_climb = bad
+        assert cfg.gradient_free_climb == "enter"
+    for bad in (1, None, b"enter", ["enter"]):
+        with pytest.raises(TypeError):
+            cfg.gradient_free_climb = bad
+        assert cfg.gradient_free_climb == "enter"
+
+
+def test_plateau_climb_round_trips_every_choice_and_rejects_unknown_names():
+    cfg = anneal.Config.with_scales(13, 1.0, 1.0)
+    assert cfg.plateau_climb == "directed"
+    for name in ("directed", "follow"):
+        cfg.plateau_climb = name
+        assert cfg.plateau_climb == name
+    cfg.plateau_climb = "follow"
+    for bad in ("", "Follow", "directed ", "plateau", "leave"):
+        with pytest.raises(anneal.InvalidArgumentError, match="plateau_climb"):
+            cfg.plateau_climb = bad
+        assert cfg.plateau_climb == "follow"
+    for bad in (1, None, b"follow", ["follow"]):
+        with pytest.raises(TypeError):
+            cfg.plateau_climb = bad
+        assert cfg.plateau_climb == "follow"
 
 
 def test_config_exposes_every_rust_struct_field():

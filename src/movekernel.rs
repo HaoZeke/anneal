@@ -6,6 +6,8 @@ use num_traits::Float;
 use rand::Rng;
 use rand_distr::{Cauchy as CauchyDist, Distribution, Normal as NormalDist};
 
+use crate::error::InputError;
+use crate::input;
 use crate::neigh::{BoxConstrained, ContinuousR_n, Neighborhood};
 
 /// A temperature-indexed proposal kernel.
@@ -44,9 +46,24 @@ pub struct Gaussian {
 
 impl Gaussian {
     /// Constructs a Gaussian kernel. Asserts `sigma > 0`.
+    ///
+    /// # Panics
+    ///
+    /// Unless `sigma > 0`. An infinite value passes.
+    /// [`Self::try_new`] returns an error for both.
     pub fn new(sigma: f64) -> Self {
         assert!(sigma > 0.0, "sigma must be positive");
         Self { sigma }
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `sigma` is finite and positive.
+    pub fn try_new(sigma: f64) -> Result<Self, InputError> {
+        input::positive_and_finite("sigma", sigma)?;
+        Ok(Self::new(sigma))
     }
 
     fn step<R: Rng + ?Sized>(&self, dim: usize, rng: &mut R) -> Array1<f64> {
@@ -90,9 +107,24 @@ pub struct Cauchy {
 
 impl Cauchy {
     /// Constructs a Cauchy kernel. Asserts `gamma > 0`.
+    ///
+    /// # Panics
+    ///
+    /// Unless `gamma > 0`. An infinite value passes.
+    /// [`Self::try_new`] returns an error for both.
     pub fn new(gamma: f64) -> Self {
         assert!(gamma > 0.0, "gamma must be positive");
         Self { gamma }
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `gamma` is finite and positive.
+    pub fn try_new(gamma: f64) -> Result<Self, InputError> {
+        input::positive_and_finite("gamma", gamma)?;
+        Ok(Self::new(gamma))
     }
 
     fn step<R: Rng + ?Sized>(&self, dim: usize, rng: &mut R) -> Array1<f64> {
@@ -194,9 +226,23 @@ pub struct TsallisVisitParameters {
 
 impl TsallisVisit {
     /// Constructs a Tsallis visit kernel. Asserts `1 < q_v < 3`.
+    ///
+    /// # Panics
+    ///
+    /// Unless `1 < q_v < 3`. [`Self::try_new`] returns an error.
     pub fn new(q_v: f64) -> Self {
         assert!(q_v > 1.0 && q_v < 3.0, "q_v must lie in (1, 3)");
         Self { q_v }
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `q_v` lies in (1, 3).
+    pub fn try_new(q_v: f64) -> Result<Self, InputError> {
+        input::visiting_index(q_v)?;
+        Ok(Self::new(q_v))
     }
 
     /// `ln sigma(T, q_v)` of the visiting scale. Near `q_v = 3` the scale

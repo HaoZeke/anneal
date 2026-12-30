@@ -2,6 +2,9 @@
 
 use num_traits::Float;
 
+use crate::error::InputError;
+use crate::input;
+
 /// Elementwise arithmetic for one acceptance rule on scalars or device arrays.
 ///
 /// Backends preserve their value shape and storage location. Only scalar policy
@@ -178,9 +181,22 @@ pub struct TsallisAccept<T: Float> {
 }
 
 impl<T: Float> TsallisAccept<T> {
-    /// Constructs a Tsallis acceptance rule.
+    /// Constructs a Tsallis acceptance rule. Takes any number, also NaN.
+    /// [`Self::try_new`] returns an error for one that is not finite.
     pub fn new(q_a: T) -> Self {
         Self { q_a }
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `q_a` is finite.
+    pub fn try_new(q_a: T) -> Result<Self, InputError> {
+        if !q_a.is_finite() {
+            return Err(input::argument("q_a must be finite"));
+        }
+        Ok(Self::new(q_a))
     }
 
     /// Evaluate the native rule with backend-owned scalar or array arithmetic.

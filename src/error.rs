@@ -28,10 +28,14 @@ pub enum InputError {
     /// A start, a number or a count that the call cannot use.
     #[error("{0}")]
     Argument(String),
-    /// The input is valid and the allocator refused what the call builds
+    /// The input is valid and the machine cannot hold what the call builds
     /// from it. The same call can succeed on a larger machine.
     #[error("{0}")]
     Memory(String),
+    /// The potential runs on the rgpot kernels and none are installed. See
+    /// [`install_rgpot_kernels!`](crate::install_rgpot_kernels).
+    #[error("{0}")]
+    MissingKernels(String),
 }
 
 impl From<InputError> for Error {

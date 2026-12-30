@@ -24,6 +24,9 @@ use eindir_core::gradient::{DifferentiableObjective, Gradient};
 use ndarray::{Array1, ArrayView1};
 use std::sync::OnceLock;
 
+use crate::error::InputError;
+use crate::input::argument;
+
 /// The rgpot free-cluster kernels, in the signatures of `rgpot_pair`.
 ///
 /// The standalone library takes the kernels at run time. The wheel and
@@ -108,6 +111,61 @@ macro_rules! install_rgpot_kernels {
             ::rgpot_pair::binary_lj,
         ));
     }};
+}
+
+/// The box `[-extent, extent]` with `per_point` numbers for each of `n` points.
+fn cluster_box(n: usize, per_point: usize, extent: f64) -> Result<Bounds<f64>, InputError> {
+    state_memory(n, 2 * per_point)?;
+    let dim = per_point * n;
+    Ok(Bounds::new(
+        Array1::from_elem(dim, -extent),
+        Array1::from_elem(dim, extent),
+        0.0,
+    ))
+}
+
+/// Ask the allocator for `numbers` floats for each of `n` points.
+fn state_memory(n: usize, numbers: usize) -> Result<(), InputError> {
+    let len = crate::memory::state_len(n, numbers).map_err(|_| {
+        argument(format!(
+            "n = {n} is too large: {numbers}*n does not fit in a machine word"
+        ))
+    })?;
+    crate::memory::reserve_vectors(len, 1)
+        .map_err(|err| InputError::Memory(format!("n = {n} needs {len} numbers: {err}")))
+}
+
+/// Points of a cluster made of two kinds.
+fn total(first: usize, second: usize) -> Result<usize, InputError> {
+    first.checked_add(second).ok_or_else(|| {
+        argument(format!(
+            "{first} + {second} points do not fit in a machine word"
+        ))
+    })
+}
+
+fn check_rho(kind: PairKind) -> Result<(), InputError> {
+    match kind {
+        PairKind::Morse { rho } if !(rho.is_finite() && rho > 0.0) => {
+            Err(argument("rho must be finite and positive"))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn check_state(label: &str, len: usize, expected: usize) -> Result<(), InputError> {
+    if len == expected {
+        return Ok(());
+    }
+    Err(argument(format!(
+        "{label} requires a vector of length {expected}, got {len}"
+    )))
+}
+
+/// The value of a checked constructor for its panicking form.
+#[track_caller]
+fn built<T>(checked: Result<T, InputError>) -> T {
+    checked.unwrap_or_else(|err| panic!("{err}"))
 }
 
 /// A pairwise cluster potential over `n` free points in three dimensions.
@@ -243,21 +301,56 @@ impl PairPotential {
     /// container: a cluster is unbounded, and what keeps it together is the
     /// potential. They are set wide enough that a compact structure never
     /// touches them.
+    ///
+    /// # Panics
+    ///
+    /// On fewer than two points, on more than the allocator can hold and on a
+    /// negative `extent`. A `rho` or an `extent` that is no usable number is
+    /// taken as it is. [`Self::try_new`] returns an error for all of these.
     pub fn new(n_points: usize, kind: PairKind, extent: f64) -> Self {
-        assert!(n_points >= 2, "a pair potential needs at least two points");
-        let dim = 3 * n_points;
-        Self {
+        built(Self::build(n_points, kind, extent))
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for fewer than two points or for a `rho` or an
+    /// `extent` that is not finite and positive, and [`InputError::Memory`]
+    /// for more points than the allocator can hold.
+    ///
+    /// ```
+    /// use anneal_core::InputError;
+    /// use anneal_core::potentials::{PairKind, PairPotential};
+    /// assert!(PairPotential::try_new(13, PairKind::LennardJones, 9.0).is_ok());
+    /// let refused = PairPotential::try_new(13, PairKind::LennardJones, f64::NAN);
+    /// assert!(matches!(refused, Err(InputError::Argument(_))));
+    /// ```
+    pub fn try_new(n_points: usize, kind: PairKind, extent: f64) -> Result<Self, InputError> {
+        crate::input::least(n_points, 2, Self::TOO_FEW)?;
+        check_rho(kind)?;
+        if !(extent.is_finite() && extent > 0.0) {
+            return Err(argument("extent must be finite and positive"));
+        }
+        Self::build(n_points, kind, extent)
+    }
+
+    const TOO_FEW: &str = "a pair potential needs at least two points";
+
+    fn build(n_points: usize, kind: PairKind, extent: f64) -> Result<Self, InputError> {
+        crate::input::least(n_points, 2, Self::TOO_FEW)?;
+        Ok(Self {
             n_points,
             kind,
-            bounds: Bounds::new(
-                Array1::from_elem(dim, -extent),
-                Array1::from_elem(dim, extent),
-                0.0,
-            ),
-        }
+            bounds: cluster_box(n_points, 3, extent)?,
+        })
     }
 
     /// Lennard-Jones over `n_points`, with a domain scaled to the size.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::new`]. [`Self::try_lennard_jones`] returns an error.
     pub fn lennard_jones(n_points: usize) -> Self {
         Self::new(
             n_points,
@@ -266,7 +359,32 @@ impl PairPotential {
         )
     }
 
+    /// Checked form of [`Self::lennard_jones`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::try_new`].
+    pub fn try_lennard_jones(n_points: usize) -> Result<Self, InputError> {
+        let kind = PairKind::LennardJones;
+        Self::try_new(n_points, kind, Self::extent_for(n_points, kind))
+    }
+
+    /// Checked form of [`Self::morse`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::try_new`].
+    pub fn try_morse(n_points: usize, rho: f64) -> Result<Self, InputError> {
+        let kind = PairKind::Morse { rho };
+        Self::try_new(n_points, kind, Self::extent_for(n_points, kind))
+    }
+
     /// Morse over `n_points` at range `rho`.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::new`]. [`Self::try_morse`] returns an error, also for a
+    /// `rho` that is not finite and positive.
     pub fn morse(n_points: usize, rho: f64) -> Self {
         let kind = PairKind::Morse { rho };
         Self::new(n_points, kind, Self::extent_for(n_points, kind))
@@ -310,6 +428,19 @@ impl PairPotential {
         self.kind
     }
 
+    /// Checked form of [`Self::value_and_gradient`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] when `x` has another length than the state.
+    pub fn try_value_and_gradient(
+        &self,
+        x: ArrayView1<f64>,
+    ) -> Result<(f64, Array1<f64>), InputError> {
+        check_state("PairPotential", x.len(), 3 * self.n_points)?;
+        Ok(self.value_and_gradient(x))
+    }
+
     /// Energy and gradient in one pass.
     ///
     /// Fused because a cluster search spends its budget here: the pair loop is
@@ -317,6 +448,11 @@ impl PairPotential {
     /// every relaxation step. A contiguous cluster uses the rgpot all-pairs
     /// kernel, which is that walk with no cutoff, when [`ClusterKernels`]
     /// are installed.
+    ///
+    /// # Panics
+    ///
+    /// When `x` has another length than `3 * n_points`.
+    /// [`Self::try_value_and_gradient`] returns an error.
     pub fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
         let n = self.n_points;
         assert_eq!(
@@ -409,9 +545,10 @@ pub use gmin_tip4p::{
     C6 as GMIN_TIP4P_C6, C12 as GMIN_TIP4P_C12, COULOMB as GMIN_TIP4P_COULOMB, GminAngleAxisFile,
     GminTip4p, block_from_gmin_file, block_from_interleaved_gmin, energy_ohh, gmin_coords_text,
     gmin_water_geometry, interleaved_gmin_from_block, kj_per_kcal,
-    reference_sites as gmin_tip4p_sites, rigid_from_ohh,
+    reference_sites as gmin_tip4p_sites, rigid_from_ohh, try_block_from_interleaved_gmin,
+    try_energy_ohh, try_interleaved_gmin_from_block, try_rigid_from_ohh,
 };
-pub use gupta::{COPPER_Z, GOLD_Z, Gupta};
+pub use gupta::{COPPER_Z, GOLD_Z, Gupta, PLATINUM_Z};
 pub use sutton_chen::{SuttonChen, SuttonChenFamily};
 // The rigid orientation move composes through this name. The helper
 // stays on the chart so that move and the potential share one Rodrigues

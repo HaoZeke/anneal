@@ -32,6 +32,9 @@ use eindir_core::bounds::Bounds;
 use eindir_core::gradient::{DifferentiableObjective, Gradient};
 use ndarray::{Array1, ArrayView1};
 
+use crate::error::InputError;
+use crate::input::argument;
+
 use super::tip4p::{cross, left_jacobian_t, mat_vec, rotation_matrix, rotation_vector};
 
 /// Thermochemical kilojoules per kilocalorie.
@@ -80,19 +83,29 @@ pub struct GminTip4p {
 
 impl GminTip4p {
     /// A cluster of `n_molecules` rigid waters.
+    ///
+    /// # Panics
+    ///
+    /// On no molecule and on more than the allocator can hold.
+    /// [`Self::try_new`] returns an error.
     pub fn new(n_molecules: usize) -> Self {
-        assert!(n_molecules >= 1, "TIP4P needs at least one molecule");
-        let dim = 6 * n_molecules;
+        super::built(Self::try_new(n_molecules))
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for no molecule and [`InputError::Memory`]
+    /// for more than the allocator can hold.
+    pub fn try_new(n_molecules: usize) -> Result<Self, InputError> {
+        crate::input::least(n_molecules, 1, "TIP4P needs at least one molecule")?;
         let extent = 8.0 * (n_molecules as f64).cbrt().max(1.0);
-        Self {
+        Ok(Self {
             n_molecules,
             body: reference_sites(),
-            bounds: Bounds::new(
-                Array1::from_elem(dim, -extent),
-                Array1::from_elem(dim, extent),
-                0.0,
-            ),
-        }
+            bounds: super::cluster_box(n_molecules, 6, extent)?,
+        })
     }
 
     /// Molecules in the cluster.
@@ -100,7 +113,25 @@ impl GminTip4p {
         self.n_molecules
     }
 
+    /// Checked form of [`Self::value_and_gradient`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] when `x` has another length than the state.
+    pub fn try_value_and_gradient(
+        &self,
+        x: ArrayView1<f64>,
+    ) -> Result<(f64, Array1<f64>), InputError> {
+        super::check_state("GminTip4p", x.len(), 6 * self.n_molecules)?;
+        Ok(self.value_and_gradient(x))
+    }
+
     /// Energy and rigid-body gradient. Centres occupy the first `3 n` entries.
+    ///
+    /// # Panics
+    ///
+    /// When `x` has another length than `6 * n_molecules`.
+    /// [`Self::try_value_and_gradient`] returns an error.
     pub fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
         let n = self.n_molecules;
         assert_eq!(x.len(), 6 * n, "TIP4P state is 6 coordinates per molecule");
@@ -213,7 +244,71 @@ pub fn gmin_water_geometry() -> crate::rigid_body::RigidBodyGeometry {
     .unwrap_or_else(|err| panic!("water O-H-H geometry is finite: {err}"))
 }
 
+fn check_ohh(cartesian: &[f64]) -> Result<(), InputError> {
+    if !cartesian.is_empty() && cartesian.len().is_multiple_of(9) {
+        return Ok(());
+    }
+    Err(argument(
+        "OHH coordinates must have non-zero length divisible by 9",
+    ))
+}
+
+fn check_rows(order: &str, state: &[f64]) -> Result<(), InputError> {
+    if state.len().is_multiple_of(6) {
+        return Ok(());
+    }
+    Err(argument(format!(
+        "{order} TIP4P state must have length divisible by 6"
+    )))
+}
+
+/// Checked form of [`rigid_from_ohh`].
+///
+/// # Errors
+///
+/// [`InputError::Argument`] when `cartesian` is empty or its length is not
+/// divisible by 9.
+pub fn try_rigid_from_ohh(cartesian: &[f64]) -> Result<Array1<f64>, InputError> {
+    check_ohh(cartesian)?;
+    Ok(rigid_from_ohh(cartesian))
+}
+
+/// Checked form of [`energy_ohh`].
+///
+/// # Errors
+///
+/// As [`try_rigid_from_ohh`].
+pub fn try_energy_ohh(cartesian: &[f64]) -> Result<f64, InputError> {
+    check_ohh(cartesian)?;
+    Ok(energy_ohh(cartesian))
+}
+
+/// Checked form of [`block_from_interleaved_gmin`].
+///
+/// # Errors
+///
+/// [`InputError::Argument`] when the length is not divisible by 6.
+pub fn try_block_from_interleaved_gmin(interleaved: &[f64]) -> Result<Vec<f64>, InputError> {
+    check_rows("interleaved", interleaved)?;
+    Ok(block_from_interleaved_gmin(interleaved))
+}
+
+/// Checked form of [`interleaved_gmin_from_block`].
+///
+/// # Errors
+///
+/// [`InputError::Argument`] when the length is not divisible by 6.
+pub fn try_interleaved_gmin_from_block(block: &[f64]) -> Result<Vec<f64>, InputError> {
+    check_rows("block", block)?;
+    Ok(interleaved_gmin_from_block(block))
+}
+
 /// Block Rodrigues coordinates from Cartesian O, H, H triples.
+///
+/// # Panics
+///
+/// When `cartesian` is empty or its length is not divisible by 9.
+/// [`try_rigid_from_ohh`] returns an error.
 pub fn rigid_from_ohh(cartesian: &[f64]) -> Array1<f64> {
     assert!(
         cartesian.len().is_multiple_of(9) && !cartesian.is_empty(),
@@ -260,12 +355,21 @@ pub fn rigid_from_ohh(cartesian: &[f64]) -> Array1<f64> {
 }
 
 /// Energy of Cartesian O, H, H water, with M placed on the bisector.
+///
+/// # Panics
+///
+/// As [`rigid_from_ohh`]. [`try_energy_ohh`] returns an error.
 pub fn energy_ohh(cartesian: &[f64]) -> f64 {
     let placed = sites_from_ohh(cartesian);
     site_energy_forces(&placed).0
 }
 
 /// Interleaved GMIN angle-axis `(c, ω)` rows to the block `(centres, ω)`.
+///
+/// # Panics
+///
+/// When the length is not divisible by 6.
+/// [`try_block_from_interleaved_gmin`] returns an error.
 pub fn block_from_interleaved_gmin(interleaved: &[f64]) -> Vec<f64> {
     assert!(
         interleaved.len().is_multiple_of(6),
@@ -283,6 +387,11 @@ pub fn block_from_interleaved_gmin(interleaved: &[f64]) -> Vec<f64> {
 }
 
 /// Block `(centres, ω)` to interleaved GMIN angle-axis `(c, ω)` rows.
+///
+/// # Panics
+///
+/// When the length is not divisible by 6.
+/// [`try_interleaved_gmin_from_block`] returns an error.
 pub fn interleaved_gmin_from_block(block: &[f64]) -> Vec<f64> {
     assert!(
         block.len().is_multiple_of(6),

@@ -17,6 +17,8 @@ use eindir_core::bounds::Bounds;
 use eindir_core::gradient::{DifferentiableObjective, Gradient};
 use ndarray::{Array1, ArrayView1};
 
+use crate::error::InputError;
+
 /// Which Sutton-Chen parameter row a cluster is bound by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SuttonChenFamily {
@@ -100,29 +102,63 @@ pub struct SuttonChen {
 
 impl SuttonChen {
     /// Potential over `n_points` in a box wide enough for a compact cluster.
+    ///
+    /// # Panics
+    ///
+    /// On fewer than two points and on more than the allocator can hold.
+    /// [`Self::try_new`] returns an error.
     pub fn new(n_points: usize, family: SuttonChenFamily) -> Self {
-        assert!(
-            n_points >= 2,
-            "a Sutton-Chen cluster needs at least two points"
-        );
-        let dim = 3 * n_points;
+        super::built(Self::try_new(n_points, family))
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for fewer than two points and
+    /// [`InputError::Memory`] for more than the allocator can hold.
+    pub fn try_new(n_points: usize, family: SuttonChenFamily) -> Result<Self, InputError> {
+        crate::input::least(
+            n_points,
+            2,
+            "a Sutton-Chen cluster needs at least two points",
+        )?;
         // Bulk nearest-neighbour distance at lattice constant a = 1 is 1/sqrt(2).
         let nn = std::f64::consts::FRAC_1_SQRT_2;
         let extent = BOX_EXTENT * nn * (n_points as f64).cbrt();
-        Self {
+        Ok(Self {
             n_points,
             family,
-            bounds: Bounds::new(
-                Array1::from_elem(dim, -extent),
-                Array1::from_elem(dim, extent),
-                0.0,
-            ),
-        }
+            bounds: super::cluster_box(n_points, 3, extent)?,
+        })
     }
 
     /// The parameter row.
     pub fn family(&self) -> SuttonChenFamily {
         self.family
+    }
+
+    /// Checked form of [`Self::value_and_gradient`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] when `x` has another length than the state, and
+    /// [`InputError::Memory`] when the allocator cannot hold one record for
+    /// each pair of points.
+    pub fn try_value_and_gradient(
+        &self,
+        x: ArrayView1<f64>,
+    ) -> Result<(f64, Array1<f64>), InputError> {
+        super::check_state("SuttonChen", x.len(), 3 * self.n_points)?;
+        crate::memory::pair_count(self.n_points)
+            .and_then(|pairs| crate::memory::reserve_vectors(pairs, BOND_NUMBERS))
+            .map_err(|err| {
+                InputError::Memory(format!(
+                    "a Sutton-Chen cluster of {} points keeps every pair: {err}",
+                    self.n_points
+                ))
+            })?;
+        Ok(self.value_and_gradient(x))
     }
 
     /// Energy and Cartesian gradient.
@@ -131,6 +167,11 @@ impl SuttonChen {
     /// Wales's global minimisation program (GMIN): the pair term contributes
     /// `-n V_ij (x_i - x_j) / r^2` and the embedding term
     /// `m c phi_ij (rho_i^{-1/2} + rho_j^{-1/2}) / 2 * (x_i - x_j) / r^2`.
+    ///
+    /// # Panics
+    ///
+    /// When `x` has another length than `3 * n_points`.
+    /// [`Self::try_value_and_gradient`] returns an error.
     pub fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
         let n = self.n_points;
         assert_eq!(
@@ -213,6 +254,9 @@ struct Bond {
     dz: f64,
     inv_r2: f64,
 }
+
+/// Numbers of eight bytes in one [`Bond`].
+const BOND_NUMBERS: usize = size_of::<Bond>() / size_of::<f64>();
 
 /// `(r^{-n}, r^{-m})` at squared separation `r2`, with `a = 1`.
 fn reduced_powers(r2: f64, n_exp: i32, m_exp: i32) -> (f64, f64) {

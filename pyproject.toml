@@ -83,6 +83,10 @@ include       = [
 ]
 
 [tool.pytest.ini_options]
+# Checkout root, so `experiments` imports under `pytest` and under
+# `python -m pytest`. `python/` is not on this path: the sdist job
+# imports the installed package.
+pythonpath = ["."]
 markers = [
     "gpu: tests requiring a CUDA array backend",
 ]

@@ -779,7 +779,7 @@ unsafe fn minimize_core(
         }
     };
     let replica_states = ensemble.replicas.checked_mul(dim);
-    if !replica_states.is_some_and(|n| Vec::<f64>::new().try_reserve_exact(n).is_ok()) {
+    if !replica_states.is_some_and(|n| crate::memory::reserve_vectors(n, 1).is_ok()) {
         set_last_error(&format!(
             "{name}: {} replicas of dimension {dim} are too many to allocate",
             ensemble.replicas
