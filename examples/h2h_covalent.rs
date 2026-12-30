@@ -309,7 +309,6 @@ fn general(n: usize, length: f64, energy: f64) -> Config {
 }
 
 fn main() {
-    anneal_core::install_rgpot_kernels!();
     if let Err(err) = Config::check_removed_env() {
         eprintln!("{err}");
         std::process::exit(2);

@@ -49,7 +49,6 @@ struct Tally {
 }
 
 fn walk(cfg: &Config, n: usize, seed: u64, budget: usize, stop: bool) -> Tally {
-    anneal_core::install_rgpot_kernels!();
     let potential = PairPotential::lennard_jones(n);
     let mut rng = StdRng::seed_from_u64(seed);
     let start = random_cluster_in_radius(n, cfg.start_radius(), cfg.min_separation, &mut rng);

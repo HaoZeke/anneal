@@ -72,7 +72,6 @@ struct Campaign {
 }
 
 fn main() {
-    anneal_core::install_rgpot_kernels!();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let system = args.first().map(String::as_str).unwrap_or("lj38");
     let arm_name = args.get(1).map(String::as_str).unwrap_or("recommended");
@@ -542,7 +541,6 @@ mod tests {
     /// walk the plain surface on the same seed and budget.
     #[test]
     fn recommended_hop_arms_read_surface_presets() {
-        anneal_core::install_rgpot_kernels!();
         const BUDGET: usize = 80_000;
         const SEED: u64 = 2000;
         let lj75 = campaign("lj75").unwrap();

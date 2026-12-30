@@ -49,7 +49,6 @@ struct Walk {
 }
 
 fn walk(cfg: &Config, atoms: usize, reference: f64) -> Walk {
-    anneal_core::install_rgpot_kernels!();
     let potential = PairPotential::lennard_jones(atoms);
     let mut rng = StdRng::seed_from_u64(SEED);
     let start = random_cluster_in_radius(atoms, cfg.start_radius(), cfg.min_separation, &mut rng);

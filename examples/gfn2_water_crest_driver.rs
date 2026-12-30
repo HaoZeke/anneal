@@ -331,7 +331,6 @@ fn call(socket: &Path) -> i32 {
 }
 
 fn main() {
-    anneal_core::install_rgpot_kernels!();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("serve") => {

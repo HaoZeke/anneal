@@ -271,7 +271,6 @@ fn walk_hash(
 
 #[test]
 fn shell_core_candidates_match_develop() {
-    anneal_core::install_rgpot_kernels!();
     let first = completions(shells);
     let second = completions(shells);
     assert_eq!(first, second, "shell completion is not repeatable");
@@ -289,7 +288,6 @@ fn shell_core_candidates_match_develop() {
 
 #[test]
 fn dual_core_candidates_match_develop() {
-    anneal_core::install_rgpot_kernels!();
     let shell_lists = completions(shells);
     let both_lists = completions(both);
     assert_eq!(shell_lists.len(), both_lists.len());
@@ -321,7 +319,6 @@ fn dual_core_candidates_match_develop() {
 
 #[test]
 fn shell_core_walk_matches_develop() {
-    anneal_core::install_rgpot_kernels!();
     let (hash, orbits) = walk_hash(38, 11, 6_000, shells);
     assert!(orbits > 0, "the walk completed no orbit");
     assert_eq!(
@@ -332,7 +329,6 @@ fn shell_core_walk_matches_develop() {
 
 #[test]
 fn dual_core_walk_matches_develop() {
-    anneal_core::install_rgpot_kernels!();
     let (hash, orbits) = walk_hash(38, 11, 6_000, both);
     assert!(orbits > 0, "the walk completed no orbit");
     assert_eq!(

@@ -27,7 +27,6 @@ use ndarray::ArrayView1;
 const HIT_TOL: f64 = anneal_core::DEFAULT_HIT_TOL;
 
 fn main() {
-    anneal_core::install_rgpot_kernels!();
     if host_label::read_host_label().as_deref() != Some("bench") {
         eprintln!("uts hostname is not bench");
         std::process::exit(2);

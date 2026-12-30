@@ -480,7 +480,6 @@ fn configure(species: &[u32], island: &[usize], base: &Array1<f64>, arm: &str) -
 }
 
 fn main() {
-    anneal_core::install_rgpot_kernels!();
     #[cfg(not(all(feature = "rgsaddle", feature = "catalog")))]
     {
         eprintln!("pt111_heptamer requires the rgsaddle and catalog features");

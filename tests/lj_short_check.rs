@@ -60,7 +60,6 @@ const fn case(
 
 #[test]
 fn lj38_and_lj98_short_searches_stay_put() {
-    anneal_core::install_rgpot_kernels!();
     // The walk is (hops, converged, capped).
     let cases = [
         case(38, 1, None, -173.252_378_399_038_12, (31, 26, 24)),
@@ -68,7 +67,6 @@ fn lj38_and_lj98_short_searches_stay_put() {
         case(38, 1, Some(0), -173.928_426_584_850_03, (14, 23, 17)),
         case(98, 7, Some(0), -531.883_176_996_307_8, (5, 12, 14)),
     ];
-    anneal_core::install_rgpot_kernels!();
     let mut records = Vec::new();
     for Case {
         n,

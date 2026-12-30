@@ -95,7 +95,6 @@ fn trajectory_hash(packing_deferral: Option<usize>) -> String {
 /// develop pins.
 #[test]
 fn recommended_lj98_seed_2000_keeps_its_short_trajectory() {
-    anneal_core::install_rgpot_kernels!();
     let hash = trajectory_hash(None);
     // The flag-off trajectory from the base is deterministic on every build.
     let expected = "d975e9235782e198d947feb0026b817528f904289de999205048a9127f09440d";
@@ -109,7 +108,6 @@ fn recommended_lj98_seed_2000_keeps_its_short_trajectory() {
 /// was first pinned as `c3a56765…`.
 #[test]
 fn recommended_lj98_seed_2000_with_the_probe_at_hop_zero_keeps_its_trajectory() {
-    anneal_core::install_rgpot_kernels!();
     let hash = trajectory_hash(Some(0));
     let expected = "09395371a3d435aabebaaa103b1d60892c465703c61ef054b02c8f263850945c";
     assert_eq!(hash, expected, "trajectory hash changed: {hash}");

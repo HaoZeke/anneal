@@ -226,7 +226,6 @@ fn first_hop_peak(case: &Case, n: usize) -> usize {
 
 #[test]
 fn the_estimate_is_at_least_what_the_first_hop_holds() {
-    anneal_core::install_rgpot_kernels!();
     let cases = [
         Case::Atoms("recommended", Config::recommended),
         Case::Atoms("for_cluster", Config::for_cluster),

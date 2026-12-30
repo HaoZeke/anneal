@@ -35,7 +35,6 @@ use std::time::Instant;
 const HIT_TOL: f64 = anneal_core::DEFAULT_HIT_TOL;
 
 fn main() {
-    anneal_core::install_rgpot_kernels!();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("run");
     let status = match cmd {
@@ -400,7 +399,6 @@ mod tests {
 
     #[test]
     fn two_gold_atoms_sit_at_the_gupta_dimer_energy() {
-        anneal_core::install_rgpot_kernels!();
         let spec = super::Spec {
             n: 2,
             budget: 1,

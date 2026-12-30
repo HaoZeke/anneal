@@ -82,7 +82,6 @@ fn plateau_config(cap_twist: bool) -> Config {
 
 #[test]
 fn a_chain_that_asks_for_the_cap_turn_leaves_plateaus_through_it() {
-    anneal_core::install_rgpot_kernels!();
     // A turn that finds no axis is redrawn as a climb, and all ten cap
     // draws in this seed's first 80k calls find none.
     let outcome = run(&plateau_config(true), 160_000, 2003);
@@ -104,7 +103,6 @@ fn a_chain_that_asks_for_the_cap_turn_leaves_plateaus_through_it() {
 
 #[test]
 fn the_cap_turn_is_off_unless_asked_for() {
-    anneal_core::install_rgpot_kernels!();
     let off = run(&plateau_config(false), 80_000, 2003);
     assert_eq!(off.cap_escapes, 0);
     assert!(off.stall_escapes > 0, "the plateau leave still runs");

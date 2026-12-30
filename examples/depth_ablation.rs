@@ -26,7 +26,6 @@ use std::time::Instant;
 const HIT_TOL: f64 = anneal_core::DEFAULT_HIT_TOL;
 
 fn main() {
-    anneal_core::install_rgpot_kernels!();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let status = match run(&args) {
         Ok(status) => status,

@@ -230,7 +230,6 @@ fn rec_off(species: Vec<u32>, groups: Vec<Vec<usize>>) -> Config {
 
 #[test]
 fn soap_on_vs_off_water4() {
-    anneal_core::install_rgpot_kernels!();
     const M: usize = 4;
     // Either arm reaches the deepest structure from one start in eight. At
     // that rate these seeds resolve a difference of 0.26 between the arms.
@@ -317,7 +316,6 @@ fn soap_on_vs_off_water4() {
 
 #[test]
 fn soap_on_vs_off_slab_water4() {
-    anneal_core::install_rgpot_kernels!();
     // Either arm reaches the deepest structure from one start in seven. At
     // that rate these seeds resolve a difference of 0.14 between the arms.
     const SEEDS: u64 = 128;
@@ -412,7 +410,6 @@ fn rec_cluster(n: usize, soap: bool) -> Config {
 
 #[test]
 fn soap_on_vs_off_lj38() {
-    anneal_core::install_rgpot_kernels!();
     const N: usize = 38;
     // Over 2400 seeds the search reaches the truncated octahedron from
     // 10.3 % of the starts with the proposal and from 13.4 % without it, a

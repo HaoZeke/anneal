@@ -1,6 +1,29 @@
 #+TITLE: Search Morse Clusters
 #+OPTIONS: toc:nil todo:nil num:nil author:nil title:nil ^:nil
 
+* Evaluate a cluster
+
+Take two atoms at =(0, 0, 0)= and =(1, 0, 0)= in reduced units.
+The state holds six coordinates in atom order.
+At this separation a Morse pair has energy -1 and all six gradient components vanish.
+
+#+begin_src rust
+use anneal_core::potentials::PairPotential;
+use ndarray::array;
+
+let atoms = array![0.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+let pair = PairPotential::morse(2, 6.0);
+let (energy, gradient) = pair.value_and_gradient(atoms.view());
+assert_eq!(energy, -1.0);
+assert_eq!(gradient.len(), atoms.len());
+assert!(gradient.iter().all(|&g| g == 0.0));
+#+end_src
+
+The library calls =rgpot-pair= directly.
+A contiguous view borrows the coordinates.
+For a strided view the library copies the selected coordinates in logical order and passes them to the same kernel.
+The Morse energy, gradient and radial curvature share the exponential from =rgsafemath-core=.
+
 * Scale the preset to the pair
 
 =Config::recommended= is written in Lennard-Jones diameters, with the pair minimum at 2^(1/6).

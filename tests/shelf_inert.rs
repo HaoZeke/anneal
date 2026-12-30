@@ -13,7 +13,6 @@ use anneal_core::potentials::PairPotential;
 
 #[test]
 fn lj13_before_a_call_plateau_keeps_the_walk_without_a_shelf() {
-    anneal_core::install_rgpot_kernels!();
     let n = 13usize;
     let budget = 1500usize;
     let cfg = Config::recommended(n);

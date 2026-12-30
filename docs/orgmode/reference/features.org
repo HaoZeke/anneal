@@ -133,7 +133,9 @@ maturin develop
 
 * =python-host=
 
-The crate that links this one supplies the =anneal._core= entry point. =crates/anneal-python= does, after it installs the rgpot kernels.
+The wheel supplies the =anneal._core= entry point through =crates/anneal-python=.
+The wheel and Rust library both use =rgpot-pair= for Lennard-Jones, binary Lennard-Jones, Morse and Gupta clusters.
+These kernels are available with default features disabled.
 
 #+begin_src sh
 cargo check --locked --features python-host
@@ -141,7 +143,8 @@ cargo check --locked --features python-host
 
 * =rgpot-ex=
 
-Examples that use an in-process rgpot eindir handle. The library does not link rgpot. The molecular-cluster example is the consumer.
+The molecular-cluster example uses an in-process eindir handle from =rgpot-core=.
+Its engine loader is separate from the pair kernels in =anneal-core=.
 
 The example requires =rgpot-ex=, =featomic=, and =bank-rpc=.
 Naming only =rgpot-ex= does not turn the other two on, and a bare

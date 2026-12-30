@@ -41,7 +41,6 @@ fn reference(n: usize) -> Option<f64> {
 }
 
 fn main() {
-    anneal_core::install_rgpot_kernels!();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (Some(arm), Some(n), Some(seed), Some(budget)) = (
         args.first(),

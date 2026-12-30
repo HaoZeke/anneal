@@ -219,7 +219,6 @@ fn a_redrawn_stall_that_exhausts_budget_keeps_finite_final_energy() {
 
 #[test]
 fn a_redrawn_climb_that_exhausts_budget_keeps_finite_final_energy() {
-    anneal_core::install_rgpot_kernels!();
     use anneal_core::methods::cluster_search::search_from;
     use anneal_core::potentials::PairPotential;
     use eindir_core::Objective;

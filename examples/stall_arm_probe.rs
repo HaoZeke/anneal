@@ -81,7 +81,6 @@ fn flag(name: &str, cfg_flag: &mut bool) {
 }
 
 fn main() {
-    anneal_core::install_rgpot_kernels!();
     let args: Vec<String> = env::args().skip(1).collect();
     assert_eq!(
         args.len(),
