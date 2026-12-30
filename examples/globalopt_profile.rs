@@ -553,26 +553,19 @@ fn tip4p_lengths(
             }
         }
     }
-    let mut shortest = f64::INFINITY;
-    for left in 0..molecules {
-        for right in (left + 1)..molecules {
-            for left_site in 0..4 {
-                for right_site in 0..4 {
-                    let mut square = 0.0;
-                    for axis in 0..3 {
-                        let delta = placed[left][left_site][axis] - placed[right][right_site][axis];
-                        square += delta * delta;
-                    }
-                    shortest = shortest.min(square.sqrt());
-                }
+    let mut square = [0.0; 4];
+    let mut nearest = f64::INFINITY;
+    for (i, left) in placed.iter().enumerate() {
+        for right in &placed[i + 1..] {
+            for &site in left {
+                rgsafemath_core::batchgeom::open_dist2_many(site, right, &mut square);
+                nearest = square.into_iter().fold(nearest, f64::min);
             }
         }
     }
-    let mut arm = 0.0_f64;
-    for site in body {
-        let square = site[0] * site[0] + site[1] * site[1] + site[2] * site[2];
-        arm = arm.max(square.sqrt());
-    }
+    let shortest = rgsafemath_core::siam::sqrt_f64(nearest);
+    rgsafemath_core::batchgeom::open_dist2_many([0.0; 3], body, &mut square);
+    let arm = rgsafemath_core::siam::sqrt_f64(square.into_iter().fold(0.0, f64::max));
     if !shortest.is_finite()
         || shortest <= 0.0
         || !matches!(arm.partial_cmp(&0.0), Some(std::cmp::Ordering::Greater))
@@ -597,6 +590,23 @@ fn tip4p_lengths(
 #[cfg(test)]
 mod tests {
     use super::{Config, GradientFreeClimb, PlateauClimb, StallCount, apply_profile_set};
+
+    #[test]
+    fn step_lengths_use_the_nearest_intermolecular_pair_and_longest_arm() {
+        let body = [
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+        ];
+        let mut pose = [0.0; 12];
+        assert!(super::tip4p_lengths(&body, &pose).is_err());
+        pose[3] = 5.0;
+        let (lengths, limits) = super::tip4p_lengths(&body, &pose).unwrap();
+        assert_eq!(&lengths[..6], &[3.0; 6]);
+        assert_eq!(&lengths[6..], &[1.5; 6]);
+        assert_eq!(lengths, limits);
+    }
 
     #[test]
     fn profile_set_names_stall_count_and_gradient_free_climb() {
