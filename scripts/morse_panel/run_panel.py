@@ -507,7 +507,10 @@ def main(
             rows.append(row)
     write_rows(seeds_path, rows)
 
-    toolchain = "/usr/local/rustup/toolchains/1.89.0-x86_64-unknown-linux-gnu/bin"
+    rust = subprocess.check_output(
+        ["bash", root / "scripts/rust-version.sh"], text=True
+    ).strip()
+    toolchain = f"/usr/local/rustup/toolchains/{rust}-x86_64-unknown-linux-gnu/bin"
     target = work / "target"
     env = os.environ.copy()
     env["PATH"] = toolchain + os.pathsep + env.get("PATH", "")
@@ -515,10 +518,7 @@ def main(
     env["CARGO_TARGET_DIR"] = str(target)
     env["TMPDIR"] = str(work / "rustc-tmp")
     (work / "rustc-tmp").mkdir(parents=True, exist_ok=True)
-    cargo = env.get(
-        "CARGO",
-        "/usr/local/rustup/toolchains/1.89.0-x86_64-unknown-linux-gnu/bin/cargo",
-    )
+    cargo = env.get("CARGO", f"{toolchain}/cargo")
     subprocess.run(
         [
             cargo,

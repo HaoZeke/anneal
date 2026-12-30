@@ -9,6 +9,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+anneal_rust=$(bash "$ROOT/scripts/rust-version.sh") || exit 1
 REV=${PAPER_REV:-07f89cadbd9ccd8386e92408a8ff0e8153b180e3}
 WORK=/work/paper-0120
 OUT=${PAPER_0120_OUT:-/work/paper-0120/output}
@@ -32,7 +33,7 @@ build() {
     cd "$src"
     CARGO_TARGET_DIR=$target TMPDIR=$WORK/rustc-tmp \
       RUSTFLAGS="--remap-path-prefix=${src}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo" \
-      cargo +1.89.0 build --release --locked "$@" -j 4
+      cargo +"$anneal_rust" build --release --locked "$@" -j 4
   )
 }
 

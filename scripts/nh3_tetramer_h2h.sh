@@ -6,6 +6,7 @@
 # GFN2 relaxation of the published cyclic tetramer, plus 1e-6 Eh.
 set -u
 SCRIPTS_DIR=$(cd "$(dirname "$0")" && pwd)
+anneal_rust=$(bash "$SCRIPTS_DIR/rust-version.sh") || exit 1
 BIN=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 START_ROOT=${2:?start root}
 OUT=${3:?output root}
@@ -21,9 +22,9 @@ MOLECULES=4
 BUDGET=4000
 REFERENCE=-17.729616186942
 case "$(rustc -V)" in
-  "rustc 1.89.0 "*) ;;
+  "rustc ${anneal_rust} "*) ;;
   *)
-    echo "rustc is not the Cargo.toml pin of 1.89.0" >&2
+    echo "rustc is not the Cargo.toml pin of ${anneal_rust}" >&2
     exit 1
     ;;
 esac

@@ -6,6 +6,7 @@
 # Seeds 15000-15005, serial, one thread, cap 280305.
 set -u
 SCRIPTS_DIR=$(cd "$(dirname "$0")" && pwd)
+anneal_rust=$(bash "$SCRIPTS_DIR/rust-version.sh") || exit 1
 BIN=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 START_ROOT=${2:?start root}
 OUT=${3:?output root}
@@ -25,9 +26,9 @@ MOLECULES=16
 BUDGET=280305
 REFERENCE=-81.396292669509
 case "$(rustc -V)" in
-  "rustc 1.89.0 "*) ;;
+  "rustc ${anneal_rust} "*) ;;
   *)
-    echo "rustc is not the Cargo.toml pin of 1.89.0" >&2
+    echo "rustc is not the Cargo.toml pin of ${anneal_rust}" >&2
     rustc -V >&2
     exit 1
     ;;

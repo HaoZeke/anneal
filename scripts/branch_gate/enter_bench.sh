@@ -11,6 +11,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+anneal_rust=$(bash "$ROOT/scripts/rust-version.sh") || exit 1
 DEVELOP=${DEVELOP_REV:-c2de652dca0bc75e2b0cb4afffac91fd656404e4}
 BRANCH=${BRANCH_REV:-$(git -C "$ROOT" rev-parse HEAD)}
 WORK=/work/branch-gate
@@ -35,7 +36,7 @@ build() {
     cd "$src"
     CARGO_TARGET_DIR=$target TMPDIR=$WORK/rustc-tmp \
       RUSTFLAGS="--remap-path-prefix=${src}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo" \
-      cargo +1.89.0 build --release --locked "$@" -j 4
+      cargo +"$anneal_rust" build --release --locked "$@" -j 4
   )
 }
 

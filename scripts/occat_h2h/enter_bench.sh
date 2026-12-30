@@ -5,6 +5,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+anneal_rust=$(bash "$ROOT/scripts/rust-version.sh") || exit 1
 WORK=/work/occat-h2h
 
 if [[ ! -d /work ]]; then
@@ -24,7 +25,7 @@ if [[ ! -x $WORK/target/release/examples/h2h_gmin_proof || ! -x $WORK/target/rel
     cd "$ROOT"
     export CARGO_TARGET_DIR=$WORK/target
     export TMPDIR=$WORK/rustc-tmp
-    cargo +1.89.0 build --release --locked --example h2h_gmin_proof --example h2h_metal -j 1
+    cargo +"$anneal_rust" build --release --locked --example h2h_gmin_proof --example h2h_metal -j 1
   )
 fi
 

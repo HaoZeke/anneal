@@ -71,8 +71,13 @@ def lock_versions(path: Path) -> dict[str, str]:
     return versions
 
 
+def toolchain() -> str:
+    script = Path(__file__).resolve().parents[2] / "scripts/rust-version.sh"
+    return "+" + subprocess.check_output(["bash", script], text=True).strip()
+
+
 def cargo(root: Path, args: list[str], capture: bool) -> subprocess.CompletedProcess[str]:
-    command = ["cargo", "+1.89.0", *args, "--manifest-path", str(root / "Cargo.toml")]
+    command = ["cargo", toolchain(), *args, "--manifest-path", str(root / "Cargo.toml")]
     if capture:
         return subprocess.run(command, cwd=root, text=True, capture_output=True)
     return subprocess.run(command, cwd=root)
@@ -147,7 +152,7 @@ def main() -> int:
             return pinned
         command = [
             "cargo",
-            "+1.89.0",
+            toolchain(),
             "run",
             "--locked",
             "--manifest-path",

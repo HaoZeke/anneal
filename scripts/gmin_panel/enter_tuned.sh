@@ -6,6 +6,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+anneal_rust=$(bash "$ROOT/scripts/rust-version.sh") || exit 1
 WORK=${GMIN_TUNED_WORK:?set GMIN_TUNED_WORK}
 BASE=5eb79cdcb0a986984dc7b487e5a3cc93224246f9
 EXPECT=9cbec1a446352bc9ef064bd2b1a5767194655919
@@ -36,7 +37,7 @@ cargo_home=${CARGO_HOME:-$HOME/.cargo}
   cd "$WORK/anneal-src"
   CARGO_TARGET_DIR="$WORK/target" TMPDIR="$WORK/rustc-tmp" \
     RUSTFLAGS="--remap-path-prefix=${WORK}/anneal-src=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo" \
-    cargo +1.89.0 build --release --locked \
+    cargo +"$anneal_rust" build --release --locked \
       --example h2h_gmin_proof --example h2h_morse --example h2h_metal --example h2h_seed -j 4
 )
 for example in h2h_gmin_proof h2h_morse h2h_metal h2h_seed; do
@@ -49,7 +50,7 @@ done
   echo "panel_svnrev=aac1548a8aec13b53ad12a8d6904625081685d2e"
   echo "cmake=-DWITH_ALIGN=OFF -DWITH_MPI=OFF -DWITH_OPENMP=OFF -DWITH_SPARSE=OFF -DWITH_PYTHON=OFF -DWITH_MYBLAS=OFF -DWITH_MYLAPACK=OFF"
   echo "gfortran=$(gfortran -dumpfullversion)"
-  echo "rustc=$(rustup run 1.89.0 rustc --version)"
+  echo "rustc=$(rustup run "$anneal_rust" rustc --version)"
   echo "anneal_commit=$BASE"
   echo "anneal_tree=$(git -C "$ROOT" rev-parse "${BASE}^{tree}")"
   echo "gmin_binary_sha256=$(sha256sum "$WORK/bin/GMIN" | cut -d' ' -f1)"

@@ -9,6 +9,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+anneal_rust=$(bash "$ROOT/scripts/rust-version.sh") || exit 1
 PREFIX=${OPENCONF_H2H_ENV:-/work/env}
 BIN=/work/openconf-h2h/bin
 CREST_SRC=${CREST_SRC:-/work/crest-src}
@@ -19,7 +20,7 @@ export PATH=$PREFIX/bin:$PATH
 
 (
   cd "$ROOT"
-  CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/work/target-py} RUSTUP_TOOLCHAIN=1.89.0 \
+  CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-/work/target-py} RUSTUP_TOOLCHAIN=${anneal_rust} \
     maturin build --release --locked -i "$PREFIX/bin/python" -j 4
   "$PREFIX/bin/pip" install -q --force-reinstall --no-deps \
     "${CARGO_TARGET_DIR:-/work/target-py}"/wheels/anneal-*.whl
@@ -34,7 +35,7 @@ if [[ -n ${OPENCONF_H2H_BASELINE:-} ]]; then
   git -C "$ROOT" archive "$OPENCONF_H2H_BASELINE" | tar -x -C "$src"
   (
     cd "$src"
-    CARGO_TARGET_DIR=$target RUSTUP_TOOLCHAIN=1.89.0 \
+    CARGO_TARGET_DIR=$target RUSTUP_TOOLCHAIN=${anneal_rust} \
       maturin build --release --locked -i "$PREFIX/bin/python" -j 4
   )
   "$PREFIX/bin/pip" install -q --no-deps --target /work/openconf-h2h/baseline "$target"/wheels/anneal-*.whl

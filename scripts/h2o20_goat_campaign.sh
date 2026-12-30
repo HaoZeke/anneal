@@ -15,6 +15,7 @@
 # refuses to time a seed without it.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+anneal_rust=$(bash "$ROOT/scripts/rust-version.sh") || exit 1
 REF=$ROOT/bench/water-h2o20-goat/reference.csv
 OUT_CSV=${H2O_OUT_CSV:-$ROOT/bench/water-h2o20-goat/results.csv}
 BIN=${ANNEAL_BIN:-/work/gfn2_water_h2h}
@@ -43,10 +44,10 @@ for need in "$BIN" "$CREST" "$XTB" "$ENGINE"; do
     exit 1
   fi
 done
-case "$(rustc +1.89.0 -V 2>/dev/null || rustc -V)" in
-  "rustc 1.89.0 "*) ;;
+case "$(rustc +"$anneal_rust" -V 2>/dev/null || rustc -V)" in
+  "rustc ${anneal_rust} "*) ;;
   *)
-    echo "rustc is not the Cargo.toml pin of 1.89.0" >&2
+    echo "rustc is not the Cargo.toml pin of ${anneal_rust}" >&2
     rustc -V >&2
     exit 1
     ;;

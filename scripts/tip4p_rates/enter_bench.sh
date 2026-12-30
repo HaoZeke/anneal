@@ -10,6 +10,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+anneal_rust=$(bash "$ROOT/scripts/rust-version.sh") || exit 1
 WORK=/work/tip4p-rates
 BUDGET=500000
 # 0.001 kcal/mol times the library kcal-to-kJ factor.
@@ -33,7 +34,7 @@ fi
 
 mkdir -p "$WORK/bin" "$WORK/logs" "$WORK/home" "$WORK/tmp" /work/target /work/rustc-tmp
 cargo_home=${CARGO_HOME:-/usr/local/cargo}
-build_line="cd ${ROOT} && CARGO_TARGET_DIR=/work/target TMPDIR=/work/rustc-tmp RUSTFLAGS='--remap-path-prefix=${ROOT}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo' cargo +1.89.0 build --release --locked --example h2h_seed -j 4"
+build_line="cd ${ROOT} && CARGO_TARGET_DIR=/work/target TMPDIR=/work/rustc-tmp RUSTFLAGS='--remap-path-prefix=${ROOT}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo' cargo +${anneal_rust} build --release --locked --example h2h_seed -j 4"
 printf '%s\n' "$build_line" > "$WORK/build-command.txt"
 bash -c "$build_line"
 cp -f /work/target/release/examples/h2h_seed "$WORK/bin/h2h_seed"

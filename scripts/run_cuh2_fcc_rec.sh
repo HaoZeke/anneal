@@ -6,13 +6,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 unset CARGO_TARGET_DIR
-msrv=$(awk -F'"' '/^rust-version = / { print $2; exit }' Cargo.toml)
-case $msrv in
-  *.*.*) tool=$msrv ;;
-  *.*) tool=${msrv}.0 ;;
-  *) echo "Cargo.toml has no rust-version" >&2; exit 1 ;;
-esac
-export RUSTUP_TOOLCHAIN=$tool
+RUSTUP_TOOLCHAIN=$(bash scripts/rust-version.sh)
+export RUSTUP_TOOLCHAIN
 lib=${1:-engines/librgpot_cuh2.so}
 con=examples/fixtures/cuh2_fcc_slab.con
 outdir=${CUH2_FCC_REC_OUTPUT:-/work/cuh2-fcc-rec}

@@ -14,6 +14,7 @@ set -euo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+anneal_rust=$(bash "$ROOT/scripts/rust-version.sh") || exit 1
 OUT=$ROOT/bench/covalent-h2h/gfn2
 WORK=${GFN2_WORK:-/work/covalent-h2h/gfn2}
 CREST=${CREST_BIN:-/work/crest/crest/crest}
@@ -41,7 +42,7 @@ for need in "$CREST" "$XTB" "$ENGINE"; do
     exit 1
   fi
 done
-(cd "$ROOT" && CARGO_TARGET_DIR=$TARGET cargo +1.89.0 build --release --features rgpot-ex \
+(cd "$ROOT" && CARGO_TARGET_DIR=$TARGET cargo +"$anneal_rust" build --release --features rgpot-ex \
   --example gfn2_covalent_h2h)
 
 mkdir -p "$WORK/bin" "$WORK/home" "$WORK/tmp" "$(dirname "$ROWS")" "$(dirname "$SUMMARY")" \

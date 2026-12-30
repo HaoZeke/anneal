@@ -6,13 +6,14 @@
 set -u
 
 root=$(cd "$(dirname "$0")/.." && pwd)
+anneal_rust=$(bash "$root/scripts/rust-version.sh") || exit 1
 bin=/work/lj_board_row
 log_root=/work/v33/logs
 script_path=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 
 build_line() {
   local cargo_home="${CARGO_HOME-}"
-  printf '%s\n' "cd ${root} && CARGO_TARGET_DIR=/work/target TMPDIR=/work/rustc-tmp RUSTFLAGS='--remap-path-prefix=${root}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo' cargo +1.89.0 build --release --locked --example lj_board_row -j 4"
+  printf '%s\n' "cd ${root} && CARGO_TARGET_DIR=/work/target TMPDIR=/work/rustc-tmp RUSTFLAGS='--remap-path-prefix=${root}=/src --remap-path-prefix=${HOME}=/user --remap-path-prefix=${cargo_home}=/cargo' cargo +${anneal_rust} build --release --locked --example lj_board_row -j 4"
 }
 
 do_build() {
