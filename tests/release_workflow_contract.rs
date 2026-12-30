@@ -342,7 +342,6 @@ fn every_dependency_of_the_published_crate_names_a_registry_version() {
     let workflow = include_str!("../.github/workflows/ci.yml");
 
     assert!(!manifest.contains("git ="));
-    assert!(manifest.contains("rgpot-pair = \"3.8.0\""));
     assert!(manifest.contains("rgpot-core = \"4.1.0\""));
     assert!(manifest.contains("linkcell    = { version = \"0.8.7\", default-features = false }"));
     assert!(manifest.contains("eindir-core = { version = \"0.8.1\", features = [\"capi\"] }"));
@@ -1405,47 +1404,28 @@ fn the_installed_c_header_compiles_without_a_warning() {
     assert!(run.contains("cc -std=c99 -Wall -Wextra -Werror"), "{run}");
 }
 
+/// The wheel gets its cluster kernels through the same core library.
 #[test]
-fn rgpot_pair_stays_out_of_the_published_dependencies() {
-    let manifest = source_manifest();
-    let dependencies = manifest
-        .split("\n[dependencies]\n")
-        .nth(1)
-        .and_then(|rest| rest.split("\n[").next())
-        .expect("[dependencies] table");
-    assert!(!dependencies.contains("rgpot-pair"));
-    assert!(manifest.contains("members = [\"crates/anneal-python\"]"));
-    let pyproject = include_str!("../pyproject.toml");
-    assert!(pyproject.contains("manifest-path = \"crates/anneal-python/Cargo.toml\""));
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let wheel_path = root.join("crates/anneal-python/src/lib.rs");
-    if root.join("Cargo.toml.orig").is_file() && !wheel_path.is_file() {
-        use std::io::Write;
-        let msg = "warning: skipped subcheck crates/anneal-python/src/lib.rs in release_workflow_contract::rgpot_pair_stays_out_of_the_published_dependencies: Cargo omits nested subpackage directories from packaged .crate archives\n";
-        let _ = std::io::stderr().write_all(msg.as_bytes());
-    } else {
-        let wheel = std::fs::read_to_string(&wheel_path)
-            .unwrap_or_else(|err| panic!("failed to read {}: {err}", wheel_path.display()));
-        assert!(wheel.contains("anneal_core::install_rgpot_kernels!();"));
-    }
+fn wheel_uses_the_workspace_library() {
+    let root: toml::Table = source_manifest().parse().expect("root manifest");
+    let project: toml::Table = include_str!("../pyproject.toml").parse().expect("pyproject");
+    let members = root["workspace"]["members"].as_array().expect("members");
+    assert!(members.iter().any(|m| m.as_str() == Some("crates/anneal-python")));
+    assert_eq!(
+        project["tool"]["maturin"]["manifest-path"].as_str(),
+        Some("crates/anneal-python/Cargo.toml")
+    );
 }
 
-/// The development dependency of the root crate, the wheel crate's
-/// dependency and the lockfile entry must name one rgpot-pair. Cargo
-/// accepts two incompatible versions side by side, which links two copies
-/// of the kernels, and a lockfile that disagrees with a manifest fails
-/// `--locked`.
+/// Cargo can link two incompatible versions of the same kernels.
 #[test]
 fn one_rgpot_pair_is_linked() {
-    let version_of = |manifest: &toml::Table, table: &str| -> String {
-        manifest[table]["rgpot-pair"]
-            .as_str()
-            .expect("a registry version")
-            .to_owned()
-    };
     let root: toml::Table = source_manifest().parse().expect("root manifest");
     let lock: toml::Table = include_str!("../Cargo.lock").parse().expect("Cargo.lock");
-    let version = version_of(&root, "dev-dependencies");
+    let version = root["dependencies"]["rgpot-pair"]
+        .as_str()
+        .expect("the library links the registry kernels");
+    assert_eq!(version, "4.1.1");
 
     let entries: Vec<&toml::Value> = lock["package"]
         .as_array()
@@ -1459,19 +1439,18 @@ fn one_rgpot_pair_is_linked() {
         Some("registry+https://github.com/rust-lang/crates.io-index")
     );
 
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let wheel_path = root.join("crates/anneal-python/Cargo.toml");
-    if root.join("Cargo.toml.orig").is_file() && !wheel_path.is_file() {
-        use std::io::Write;
-        let msg = "warning: skipped wheel manifest subcheck in packaged release contract: Cargo omits nested subpackage directories\n";
-        let _ = std::io::stderr().write_all(msg.as_bytes());
-        return;
+    assert_eq!(entries[0]["version"].as_str(), Some(version));
+    let packages = lock["package"].as_array().expect("locked packages");
+    let core = packages
+        .iter()
+        .find(|p| p["name"].as_str() == Some("anneal-core"))
+        .expect("locked library");
+    let deps = core["dependencies"].as_array().expect("dependencies");
+    assert!(deps.iter().any(|dep| dep.as_str() == Some("rgpot-pair")));
+    for wheel in packages.iter().filter(|p| p["name"].as_str() == Some("anneal-python")) {
+        let deps = wheel["dependencies"].as_array().expect("wheel dependencies");
+        assert!(deps.iter().any(|dep| dep.as_str() == Some("anneal-core")));
     }
-    let wheel: toml::Table = std::fs::read_to_string(&wheel_path)
-        .unwrap_or_else(|err| panic!("failed to read {}: {err}", wheel_path.display()))
-        .parse()
-        .expect("wheel manifest");
-    assert_eq!(version_of(&wheel, "dependencies"), version);
 }
 
 #[test]
@@ -1498,35 +1477,6 @@ fn wheel_crate_depends_on_anneal_core_at_the_workspace_version() {
 
     assert_eq!(core["version"].as_str(), Some(workspace_version));
     assert_eq!(core["path"].as_str(), Some("../.."));
-}
-
-// An example that skips the installation runs Lennard-Jones and Morse on the
-// pair loop and cannot evaluate Gupta.
-#[test]
-fn every_example_installs_the_rgpot_kernels() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
-    let mut mains = 0;
-    for entry in std::fs::read_dir(dir).expect("examples") {
-        let path = entry.expect("entry").path();
-        if path.extension().is_none_or(|ext| ext != "rs") {
-            continue;
-        }
-        let source = std::fs::read_to_string(&path).expect("example source");
-        let lines: Vec<&str> = source.lines().collect();
-        for (i, line) in lines.iter().enumerate() {
-            if line.starts_with("fn main(") {
-                mains += 1;
-                assert_eq!(
-                    lines.get(i + 1).map(|next| next.trim()),
-                    Some("anneal_core::install_rgpot_kernels!();"),
-                    "{} line {}",
-                    path.display(),
-                    i + 1
-                );
-            }
-        }
-    }
-    assert!(mains > 0);
 }
 
 // pip builds the sdist from its own files. cargo resolves every path the
