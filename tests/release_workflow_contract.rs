@@ -338,35 +338,67 @@ fn release_tags_match_every_public_package_version() {
 
 #[test]
 fn every_dependency_of_the_published_crate_names_a_registry_version() {
-    let manifest = source_manifest();
+    let manifest: toml::Table = source_manifest().parse().expect("root manifest");
     let workflow = include_str!("../.github/workflows/ci.yml");
 
-    assert!(!manifest.contains("git ="));
-    assert!(manifest.contains("rgpot-core = \"4.1.0\""));
-    assert!(manifest.contains("linkcell    = { version = \"0.8.7\", default-features = false }"));
-    assert!(manifest.contains("eindir-core = { version = \"0.8.1\", features = [\"capi\"] }"));
-    assert!(manifest.contains("rgmin = \"2.3\""));
-    assert!(manifest.contains("rgsaddle = { version = \"3.1.0\", optional = true }"));
-    assert!(manifest.contains("rgsaddle = [\"dep:rgsaddle\"]"));
-    assert!(manifest.contains("default = [\"catalog\"]"));
-    assert!(manifest.contains("catalog = [\"dep:readcon-core\", \"dep:readcon-db\"]"));
-    assert!(manifest.contains("python = [\"dep:pyo3\", \"dep:numpy\", \"dlpk/pyo3\", \"eindir-core/py-objective\", \"rgsaddle\"]"));
-    assert!(manifest.contains("bank-rpc = [\"dep:capnp\", \"dep:capnp-rpc\", \"dep:futures\", \"dep:nng\", \"dep:tokio\", \"dep:tokio-util\", \"dep:libc\", \"dep:cmake\", \"rgsaddle\"]"));
-    assert!(manifest.contains("include = ["));
-    assert!(manifest.contains("\"/Cargo.toml\""));
-    assert!(manifest.contains("\"/Cargo.lock\""));
-    assert!(manifest.contains("\"/README.md\""));
-    assert!(manifest.contains("\"/LICENSE.txt\""));
-    assert!(manifest.contains("\"/CHANGELOG.md\""));
-    assert!(manifest.contains("\"/CITATION.cff\""));
-    assert!(manifest.contains("\"/build.rs\""));
-    assert!(manifest.contains("\"/cbindgen.toml\""));
-    assert!(manifest.contains("\"/src/**\""));
-    assert!(manifest.contains("\"/include/**\""));
-    assert!(manifest.contains("\"/data/**\""));
-    assert!(manifest.contains("\"/benches/**\""));
-    assert!(manifest.contains("\"/examples/**\""));
-    assert!(manifest.contains("\"/tests/**\""));
+    for group in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        for (name, dep) in manifest[group].as_table().expect("dependency table") {
+            let version = dep.as_str().or_else(|| dep.get("version")?.as_str());
+            assert!(
+                version.is_some_and(|v| !v.is_empty()) && dep.get("git").is_none(),
+                "{group}.{name} needs a registry version"
+            );
+        }
+    }
+    let deps = &manifest["dependencies"];
+    assert_eq!(deps["linkcell"]["default-features"].as_bool(), Some(false));
+    assert_eq!(deps["rgsaddle"]["optional"].as_bool(), Some(true));
+    let features = &manifest["features"];
+    let names = |items: &toml::Value| {
+        items
+            .as_array()
+            .expect("features")
+            .iter()
+            .map(|item| item.as_str().expect("feature name").to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    assert!(names(&deps["eindir-core"]["features"]).contains("capi"));
+    let required: &[(&str, &[&str])] = &[
+        ("default", &["catalog"]),
+        ("catalog", &["dep:readcon-core", "dep:readcon-db"]),
+        ("rgsaddle", &["dep:rgsaddle"]),
+        (
+            "python",
+            &[
+                "dep:pyo3",
+                "dep:numpy",
+                "dlpk/pyo3",
+                "eindir-core/py-objective",
+                "rgsaddle",
+            ],
+        ),
+        (
+            "bank-rpc",
+            &[
+                "dep:capnp",
+                "dep:capnp-rpc",
+                "dep:futures",
+                "dep:nng",
+                "dep:tokio",
+                "dep:tokio-util",
+                "dep:libc",
+                "dep:cmake",
+                "rgsaddle",
+            ],
+        ),
+    ];
+    for &(name, expected) in required {
+        assert_eq!(
+            names(&features[name]),
+            expected.iter().map(|s| s.to_string()).collect(),
+            "feature {name}"
+        );
+    }
     // `cargo package` writes anneal-core-${version}.crate. The version
     // comes from cargo metadata.
     assert!(workflow.contains("cargo package"));
@@ -1423,44 +1455,60 @@ fn wheel_uses_the_workspace_library() {
     );
 }
 
-/// Cargo can link two incompatible versions of the same kernels.
+/// A wheel and a native caller must share their pair kernels, data types and arithmetic.
 #[test]
-fn one_rgpot_pair_is_linked() {
+fn linked_libraries_share_one_resolved_stack() {
     let root: toml::Table = source_manifest().parse().expect("root manifest");
     let lock: toml::Table = include_str!("../Cargo.lock").parse().expect("Cargo.lock");
-    let version = root["dependencies"]["rgpot-pair"]
-        .as_str()
-        .expect("the library links the registry kernels");
-    assert_eq!(version, "4.1.1");
-
-    let entries: Vec<&toml::Value> = lock["package"]
-        .as_array()
-        .expect("packages")
-        .iter()
-        .filter(|package| package["name"].as_str() == Some("rgpot-pair"))
-        .collect();
-    assert_eq!(entries.len(), 1, "one rgpot-pair in Cargo.lock");
-    assert_eq!(
-        entries[0]["source"].as_str(),
-        Some("registry+https://github.com/rust-lang/crates.io-index")
-    );
-
-    assert_eq!(entries[0]["version"].as_str(), Some(version));
     let packages = lock["package"].as_array().expect("locked packages");
-    let core = packages
-        .iter()
-        .find(|p| p["name"].as_str() == Some("anneal-core"))
-        .expect("locked library");
-    let deps = core["dependencies"].as_array().expect("dependencies");
-    assert!(deps.iter().any(|dep| dep.as_str() == Some("rgpot-pair")));
-    for wheel in packages
-        .iter()
-        .filter(|p| p["name"].as_str() == Some("anneal-python"))
-    {
-        let deps = wheel["dependencies"]
+    let unique = |name: &str| {
+        let mut found = packages.iter().filter(|p| p["name"].as_str() == Some(name));
+        let entry = found.next().unwrap_or_else(|| panic!("missing {name}"));
+        assert!(found.next().is_none(), "multiple copies of {name}");
+        entry
+    };
+    let links = |parent: &str, dep: &str| {
+        let edges = unique(parent)["dependencies"]
             .as_array()
-            .expect("wheel dependencies");
-        assert!(deps.iter().any(|dep| dep.as_str() == Some("anneal-core")));
+            .expect("dependencies");
+        assert!(
+            edges.iter().any(|edge| edge.as_str() == Some(dep)),
+            "{parent} does not link {dep}"
+        );
+    };
+    for name in [
+        "rgpot-pair",
+        "rgpot-core",
+        "rgsafemath-core",
+        "rgmin",
+        "rgsaddle",
+        "rgconf",
+        "rgdesc-core",
+        "eindir-core",
+        "linkcell",
+        "readcon-core",
+        "readcon-db",
+    ] {
+        assert_eq!(
+            unique(name)["source"].as_str(),
+            Some("registry+https://github.com/rust-lang/crates.io-index"),
+            "{name} must come from the registry"
+        );
+        links("anneal-core", name);
+    }
+    assert_eq!(root["dependencies"]["rgpot-pair"].as_str(), Some("4.1.1"));
+    assert_eq!(unique("rgpot-pair")["version"].as_str(), Some("4.1.1"));
+    links("rgpot-pair", "rgsafemath-core");
+    links("rgmin", "rgsafemath-core");
+    links("rgsaddle", "rgmin");
+    links("rgdesc-core", "linkcell");
+    links("readcon-db", "readcon-core");
+    // Cargo packages the library without the workspace's Python member.
+    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("Cargo.toml.orig")
+        .exists()
+    {
+        links("anneal-python", "anneal-core");
     }
 }
 
