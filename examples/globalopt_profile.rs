@@ -563,9 +563,9 @@ fn tip4p_lengths(
             }
         }
     }
-    let shortest = rgsafemath_core::siam::sqrt_f64(nearest);
+    let shortest = nearest.sqrt();
     rgsafemath_core::batchgeom::open_dist2_many([0.0; 3], body, &mut square);
-    let arm = rgsafemath_core::siam::sqrt_f64(square.into_iter().fold(0.0, f64::max));
+    let arm = square.into_iter().fold(0.0, f64::max).sqrt();
     if !shortest.is_finite()
         || shortest <= 0.0
         || !matches!(arm.partial_cmp(&0.0), Some(std::cmp::Ordering::Greater))
