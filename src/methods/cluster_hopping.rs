@@ -15847,17 +15847,10 @@ mod tests {
     #[test]
     fn the_packing_screen_keeps_the_lj38_and_m38_solutions_and_skips_the_rest() {
         use crate::potentials::PairPotential;
-        // The spends of the open, the solving and the fully refused
-        // catalogues, and of the refused catalogue's audit, counted at the
-        // potential. Morse calls the exponential of the host's math library,
-        // which macOS and glibc round differently in the last bit, so its
-        // quenches take a different number of steps on each. Lennard-Jones
-        // has no such call and spends the same everywhere.
-        let morse = if cfg!(target_os = "macos") {
-            (1139, 446, 297, 1095)
-        } else {
-            (1014, 389, 297, 970)
-        };
+        // Count open, screened and refused catalogue calls, followed by
+        // the audit of rejected candidates. All targets use the same
+        // certified exponential for Morse energies and forces.
+        let morse = (1095, 394, 297, 1051);
         for (label, potential, reference, pinned) in [
             (
                 "lj38",

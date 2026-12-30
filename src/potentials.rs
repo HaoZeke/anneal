@@ -575,6 +575,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn morse_value_force_and_curvature_match_the_installed_kernel() {
+        for rho in [3.0, 6.0, 10.0, 14.0] {
+            let kind = PairKind::Morse { rho };
+            for step in 1..=1024 {
+                let r = f64::from(step) / 256.0;
+                let r2 = r * r;
+                let (energy, radial, curvature) = rgpot_pair::morse_unit(rho, r2);
+                let (value, gradient) = kind.pair(r2);
+                let (second, first) = kind.pair_curvature(r2);
+                assert_eq!(
+                    [value, gradient, second, first].map(f64::to_bits),
+                    [energy, radial, curvature, radial].map(f64::to_bits),
+                    "rho={rho}, r={r}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn contiguous_pair_kernel_matches_the_ordered_reference_bit_for_bit() {
         fn reference(potential: &PairPotential, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
             let mut energy = 0.0;
