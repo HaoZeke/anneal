@@ -36,6 +36,20 @@ def test_bounds_constructor_refuses_an_inverted_pair():
     assert box.dims == 2
 
 
+@pytest.mark.parametrize(
+    "low, high, slack, message",
+    [
+        ([0.0], [np.inf], 1e-6, "finite"),
+        ([-np.inf], [1.0], 1e-6, "finite"),
+        ([], [], 1e-6, "at least one dimension"),
+        ([0.0], [1.0], np.inf, "slack"),
+    ],
+)
+def test_bounds_constructor_refuses_a_box_that_is_empty_or_not_finite(low, high, slack, message):
+    with pytest.raises(anneal.BoundsError, match=message):
+        anneal.Bounds(np.array(low), np.array(high), slack)
+
+
 def test_config_reports_its_fields():
     cfg = anneal.Config.recommended(4)
     names = anneal.Config.field_names()

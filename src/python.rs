@@ -20,7 +20,7 @@
 
 use ndarray::{Array1, ArrayView1};
 use numpy::{PyArray1, PyReadonlyArray1};
-use pyo3::exceptions::{PyRuntimeError, PyTypeError};
+use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyFloat};
 use rand::SeedableRng;
@@ -54,7 +54,7 @@ where
 
 /// Build an `eindir-core` box after checking its arrays and slack.
 ///
-/// Raises `BoundsError` for sides or a `slack` that make no box.
+/// Raises `BoundsError` for sides or a `slack` that make no finite box.
 #[pyfunction]
 #[pyo3(signature = (low, high, slack=1e-6))]
 fn make_bounds<'py>(
@@ -70,7 +70,16 @@ fn make_bounds<'py>(
         Array1::from_iter(high_view.as_array().iter().copied()),
         slack,
     )?;
-    py.get_type::<EindirPyBounds>().call1((low, high, slack))
+    // The class refuses more than `try_bounds`: an infinite side, an empty box.
+    py.get_type::<EindirPyBounds>()
+        .call1((low, high, slack))
+        .map_err(|err| {
+            if err.is_instance_of::<PyValueError>(py) {
+                errors::bounds_error(err.value(py).to_string())
+            } else {
+                err
+            }
+        })
 }
 
 fn owned(values: &PyReadonlyArray1<'_, f64>) -> PyResult<Array1<f64>> {

@@ -31,7 +31,7 @@ pyo3::create_exception!(
     anneal,
     BoundsError,
     InvalidArgumentError,
-    "The box is empty, has sides of different lengths, has a bound that is not a number, not finite or not ordered, or has a negative or NaN slack."
+    "The box is empty, has sides of different lengths, has a bound that is not a number, not finite or not ordered, or has a slack that is negative or not finite."
 );
 pyo3::create_exception!(
     anneal,
