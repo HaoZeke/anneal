@@ -1507,7 +1507,10 @@ fn linked_libraries_share_one_resolved_stack() {
         assert_eq!(package["checksum"].as_str(), Some(checksum), "{name}");
     }
     assert_eq!(root["dependencies"]["rgpot-pair"].as_str(), Some("4.1.1"));
-    assert_eq!(unique("rgpot-pair")["version"].as_str(), Some(RGPOT_VERSION));
+    assert_eq!(
+        unique("rgpot-pair")["version"].as_str(),
+        Some(RGPOT_VERSION)
+    );
     links("rgpot-core", "linkcell");
     links("rgpot-pair", "rgsafemath-core");
     links("rgmin", "rgsafemath-core");
