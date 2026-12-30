@@ -63,12 +63,13 @@ fn workflow_maturin_overrides(name: &str, workflow: &Value) -> Vec<String> {
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or("(unnamed)");
-            if let Some(run) = step.get("run").and_then(Value::as_str) {
-                if run.contains("maturin") && run.contains("--features") {
-                    hits.push(format!(
-                        "{name} job {job_name} step {label} passes --features"
-                    ));
-                }
+            if let Some(run) = step.get("run").and_then(Value::as_str)
+                && run.contains("maturin")
+                && run.contains("--features")
+            {
+                hits.push(format!(
+                    "{name} job {job_name} step {label} passes --features"
+                ));
             }
             let uses = step.get("uses").and_then(Value::as_str).unwrap_or("");
             if uses.contains("maturin-action") {
