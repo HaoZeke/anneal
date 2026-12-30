@@ -5,11 +5,11 @@
 //! per atom. Contiguous views pass through by reference. A strided view is
 //! packed once, in logical order, before the same kernel call.
 
-use std::borrow::Cow;
 use eindir_core::Objective;
 use eindir_core::bounds::Bounds;
 use eindir_core::gradient::{DifferentiableObjective, Gradient};
 use ndarray::{Array1, ArrayView1};
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 use crate::error::InputError;
