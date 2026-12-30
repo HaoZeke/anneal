@@ -1408,9 +1408,15 @@ fn the_installed_c_header_compiles_without_a_warning() {
 #[test]
 fn wheel_uses_the_workspace_library() {
     let root: toml::Table = source_manifest().parse().expect("root manifest");
-    let project: toml::Table = include_str!("../pyproject.toml").parse().expect("pyproject");
+    let project: toml::Table = include_str!("../pyproject.toml")
+        .parse()
+        .expect("pyproject");
     let members = root["workspace"]["members"].as_array().expect("members");
-    assert!(members.iter().any(|m| m.as_str() == Some("crates/anneal-python")));
+    assert!(
+        members
+            .iter()
+            .any(|m| m.as_str() == Some("crates/anneal-python"))
+    );
     assert_eq!(
         project["tool"]["maturin"]["manifest-path"].as_str(),
         Some("crates/anneal-python/Cargo.toml")
@@ -1447,8 +1453,13 @@ fn one_rgpot_pair_is_linked() {
         .expect("locked library");
     let deps = core["dependencies"].as_array().expect("dependencies");
     assert!(deps.iter().any(|dep| dep.as_str() == Some("rgpot-pair")));
-    for wheel in packages.iter().filter(|p| p["name"].as_str() == Some("anneal-python")) {
-        let deps = wheel["dependencies"].as_array().expect("wheel dependencies");
+    for wheel in packages
+        .iter()
+        .filter(|p| p["name"].as_str() == Some("anneal-python"))
+    {
+        let deps = wheel["dependencies"]
+            .as_array()
+            .expect("wheel dependencies");
         assert!(deps.iter().any(|dep| dep.as_str() == Some("anneal-core")));
     }
 }
