@@ -13,4 +13,3 @@ anneal-core = { path = "../../..", features = ["rgsaddle"] }
 eindir-core = { version = "0.8.1", features = ["capi"] }
 ndarray = "0.17"
 rand = "0.9"
-rgpot-pair = "3.8.0"

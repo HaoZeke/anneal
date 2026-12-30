@@ -109,7 +109,6 @@ where
 }
 
 fn main() {
-    anneal_core::install_rgpot_kernels!();
     let core = affinity();
     if core != "0" {
         eprintln!("affinity {core}");

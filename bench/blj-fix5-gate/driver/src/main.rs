@@ -38,31 +38,20 @@ fn timed_binary_lj(
     gradient: &mut [f64],
 ) -> f64 {
     let mark = Instant::now();
-    let energy = ::rgpot_pair::binary_lj(n_a, eps, sig, cutoff, positions, gradient);
+    let energy = (anneal_core::potentials::ClusterKernels::RGPOT.binary_lj)(
+        n_a, eps, sig, cutoff, positions, gradient,
+    );
     HOOK_POT_NS.fetch_add(mark.elapsed().as_nanos() as u64, Ordering::Relaxed);
     energy
 }
 
-fn install_kernels() {
+fn main() {
     #[cfg(feature = "hook-binary-lj")]
     {
-        anneal_core::potentials::install_cluster_kernels(
-            anneal_core::potentials::ClusterKernels::new(
-                ::rgpot_pair::cluster_lj,
-                ::rgpot_pair::cambridge_morse,
-                ::rgpot_pair::gupta,
-                timed_binary_lj,
-            ),
-        );
+        let mut kernels = anneal_core::potentials::ClusterKernels::RGPOT;
+        kernels.binary_lj = timed_binary_lj;
+        anneal_core::potentials::install_cluster_kernels(kernels);
     }
-    #[cfg(not(feature = "hook-binary-lj"))]
-    {
-        anneal_core::install_rgpot_kernels!();
-    }
-}
-
-fn main() {
-    install_kernels();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().map(String::as_str).unwrap_or("");
     let status = match cmd {

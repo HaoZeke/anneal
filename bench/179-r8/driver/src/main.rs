@@ -354,7 +354,6 @@ fn cmd_probe() -> i32 {
 }
 
 fn main() {
-    anneal_core::install_rgpot_kernels!();
     let args: Vec<String> = std::env::args().skip(1).collect();
     #[cfg(feature = "placement-pad")]
     {

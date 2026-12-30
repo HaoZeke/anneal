@@ -955,11 +955,6 @@ fn run_cell(spec: &CellSpec, seed: u64, budget: usize) -> Result<RunMetrics, Str
 
 fn main() {
     std::hint::black_box(padding::touch_padding());
-    anneal_core::install_rgpot_kernels!();
-    assert!(
-        anneal_core::potentials::cluster_kernels().is_some(),
-        "rgpot cluster kernels failed to install"
-    );
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() != 2 {
