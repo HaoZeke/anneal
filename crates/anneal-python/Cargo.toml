@@ -2,7 +2,7 @@
 name = "anneal-python"
 version.workspace = true
 edition = "2024"
-rust-version = "1.89"
+rust-version.workspace = true
 description = "The anneal._core extension module, with the anneal-core cluster potentials"
 license = "MIT"
 publish = false

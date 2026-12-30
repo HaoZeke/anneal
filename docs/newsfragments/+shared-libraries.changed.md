@@ -1,0 +1,1 @@
+The library and the Python extension require Rust 1.91.1. They share the pair kernels in `rgpot-pair`, the neighbor lists in `linkcell` and the arithmetic in `rgsafemath-core`. The descriptor, database and saddle features use the same versions of their shared types.

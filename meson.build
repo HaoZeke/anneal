@@ -24,8 +24,8 @@ project(
 # Sanity checks
 cc = meson.get_compiler('c')
 rc = meson.get_compiler('rust')
-if rc.version().version_compare('< 1.89.0')
-    error('anneal-core requires Rust 1.89.0')
+if rc.version().version_compare('< 1.91.1')
+    error('anneal-core requires Rust 1.91.1')
 endif
 
 cbindgen_prog = find_program('cbindgen', version: '>=0.29.0', required: true)
