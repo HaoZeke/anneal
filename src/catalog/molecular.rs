@@ -1565,10 +1565,7 @@ mod water_hexamer_tests {
     }
 
     #[test]
-    fn engine_pins_match_the_lockfile() {
-        let lock = include_str!("../../Cargo.lock");
-        assert!(lock.contains(RGPOT_REV));
-        assert!(lock.contains(EINDIR_REV));
+    fn hexamer_engine_and_search_parameters_match_the_catalog() {
         assert_eq!(
             RGPOT_XTB_ENGINE_REV,
             "8efdd246322d1f32bc1bcbd7e5dfdd7a4237960e"

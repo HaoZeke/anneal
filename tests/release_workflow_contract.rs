@@ -1458,6 +1458,8 @@ fn wheel_uses_the_workspace_library() {
 /// A wheel and a native caller must share their pair kernels, data types and arithmetic.
 #[test]
 fn linked_libraries_share_one_resolved_stack() {
+    use anneal_core::catalog::molecular::{EINDIR_REV, EINDIR_VERSION, RGPOT_REV, RGPOT_VERSION};
+
     let root: toml::Table = source_manifest().parse().expect("root manifest");
     let lock: toml::Table = include_str!("../Cargo.lock").parse().expect("Cargo.lock");
     let packages = lock["package"].as_array().expect("locked packages");
@@ -1496,8 +1498,17 @@ fn linked_libraries_share_one_resolved_stack() {
         );
         links("anneal-core", name);
     }
+    for (name, version, checksum) in [
+        ("rgpot-core", RGPOT_VERSION, RGPOT_REV),
+        ("eindir-core", EINDIR_VERSION, EINDIR_REV),
+    ] {
+        let package = unique(name);
+        assert_eq!(package["version"].as_str(), Some(version), "{name}");
+        assert_eq!(package["checksum"].as_str(), Some(checksum), "{name}");
+    }
     assert_eq!(root["dependencies"]["rgpot-pair"].as_str(), Some("4.1.1"));
-    assert_eq!(unique("rgpot-pair")["version"].as_str(), Some("4.1.1"));
+    assert_eq!(unique("rgpot-pair")["version"].as_str(), Some(RGPOT_VERSION));
+    links("rgpot-core", "linkcell");
     links("rgpot-pair", "rgsafemath-core");
     links("rgmin", "rgsafemath-core");
     links("rgsaddle", "rgmin");
