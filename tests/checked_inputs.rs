@@ -273,14 +273,13 @@ fn drivers() -> Vec<Driver> {
             starts: true,
             |o, x| anneal_core::try_hmc_sa(o.clone(), o, 1.0, 0.1, 5, 1.0, 4, 10, 1, x).map(best),
             |o, x| {
-                use anneal_core::hmc::{GaussianMomentum, HmcSaSampler, OmelyanIntegrator};
+                use anneal_core::hmc::{HmcSaSampler, HmcTrajectory};
                 let cool = anneal_core::cool::LogCool::new(1.0, 2.0);
-                let mut sampler = HmcSaSampler::with_momentum(
-                    o.clone(), o, cool.clone(), GaussianMomentum,
-                    OmelyanIntegrator::new(0.1, 5, 1.0),
-                );
+                let trajectory = HmcTrajectory::omelyan(0.1, 5, 1.0).unwrap();
+                let mut sampler =
+                    HmcSaSampler::new(o.clone(), o, cool.clone(), trajectory).unwrap();
                 if let Some(x) = x {
-                    sampler = sampler.with_initial_pos(x);
+                    sampler = sampler.with_initial_pos(x).unwrap();
                 }
                 best(anneal_core::run_rs(sampler, &cool, 4, 10, 1))
             },

@@ -46,10 +46,10 @@ Every symbol re-exported at =src/lib.rs= is grouped below by role and documented
 - =DEFAULT_HIT_TOL=, =SEARCH_HIT_TOL=, =energy_hits= :: shared one-sided inclusive target-hit predicate and tolerances.
 - =ANNEAL_VERSION= :: crate semantic version string.
 
-** HMC and NUTS integrators
+** HMC and NUTS
 
-- =HmcIntegrator=, =LeapfrogIntegrator=, =OmelyanIntegrator=, =LeapfrogResult=, =OMELYAN_LAMBDA= :: symplectic integrators for Hamiltonian Monte Carlo moves.
-- =HmcSaSampler=, =NutsSaSampler=, =NutsTransition= :: HMC and No-U-Turn samplers plugged into =run_rs= and =MultiChainSampler=.
+- =HmcTrajectory= :: a leapfrog, Omelyan or No-U-Turn trajectory with Gaussian or q-Gaussian momentum.
+- =HmcSaSampler= :: the sampler that runs such a trajectory in =run_rs=, =try_run_rs= and =MultiChainSampler=.
 
 ** Drivers, portfolios, and method results
 
@@ -74,7 +74,7 @@ A plain driver panics or aborts on a box, a start or a count that it cannot use.
 
 - =InputError= :: the refusal of a box or a start, of another argument, or of a count that no memory holds.
 - =try_bounds=, =try_search_box=, =try_search_box_with_fixed_axes=, =try_low_discrepancy_points= :: boxes, starts and points. A search box has finite sides with the low bound below the high one, and the form with fixed axes also takes equal bounds.
-- =try_boltzmann_in_box=, =try_fast_in_box=, =try_gsa_in_box=, =try_run_rs=, =try_run_rs_variant_from=, =try_run_rs_qmc_variant_from=, =try_hmc_sa= :: annealing variants and their runs. =try_run_rs= checks no arguments. It returns the error of a sampler that stops the run, which can come after calls of the objective.
+- =try_boltzmann_in_box=, =try_fast_in_box=, =try_gsa_in_box=, =try_run_rs=, =try_run_rs_variant_from=, =try_run_rs_qmc_variant_from=, =try_hmc_sa= :: annealing variants and their runs. =try_run_rs= checks no arguments. It returns the error of a sampler that stops the run, which can come after calls of the objective. =try_hmc_sa= can return such an error too.
 - =try_projected_gradient_polish=, =try_qmc_projected_gradient_polish=, =try_shifted_qmc_projected_gradient_polish=, =try_qmc_best1bin_scout=, =try_qmc_gsa_global_search=, =try_qmc_gsa_global_search_from=, =try_qmc_trust_region_poll=, =try_pilot_draws_qmc= :: polishes, scouts and pilot draws.
 - =try_estimate_gle_omega0=, =try_gle_langevin_sa=, =try_gle_langevin_adaptive_sa=, =try_gle_langevin_preconditioned_sa=, =try_additive_independence_sa=, =try_dmc_population_optimize=, =try_run_dmc_population_seeded=, =try_gpmd_optimize=, =try_amsa_optimize=, =try_bfwt_optimize= :: single searches.
 - =try_box_ensemble_optimize=, =try_box_ensemble_optimize_with_coverage=, =try_ensemble_hop_optimize=, =try_ensemble_hop_optimize_with_config=, =try_portfolio_optimize_from=, =try_portfolio_ensemble_optimize= :: ensembles and portfolios.

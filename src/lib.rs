@@ -329,10 +329,7 @@ pub use exchange::{Exchange, MetropolisExchange, TsallisExchange};
 pub use free_energy::BarEstimator;
 pub use grad::{AnalyticGradient, DifferentiableObjective, FiniteDiffGradient, Gradient};
 pub use history::{EpochLine, History, State, trajectory_stationarity_flags};
-pub use hmc::{
-    HmcIntegrator, HmcSaSampler, LeapfrogIntegrator, LeapfrogResult, NutsSaSampler, NutsTransition,
-    OMELYAN_LAMBDA, OmelyanIntegrator, try_hmc_sa,
-};
+pub use hmc::{HmcSaSampler, HmcTrajectory, try_hmc_sa};
 pub use input::{
     try_bounds, try_low_discrepancy_points, try_search_box, try_search_box_with_fixed_axes,
 };

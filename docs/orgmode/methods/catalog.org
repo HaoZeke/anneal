@@ -2093,8 +2093,7 @@ per-chain =History=, =proposal_counts=); =run=
 Feeds/consumes: generic over any =Sampler<f64>= impl; re-exported at
 the crate root (src/lib.rs:176) and exercised by
 =tests/bayesian_mixing.rs=; no example or portfolio-arm call site
-found in this scan (contrast =mcmc_sa= below, which is referenced from
-=src/hmc/nuts.rs= even without a call site).
+found in this scan.
 
 ** Bayesian pilot for SA/GSA hyperparameters (=bayesian_pilot=)
 
@@ -2368,11 +2367,9 @@ Key types and functions: =MultiChainState= (mcmc_sa.rs:24);
 (re-exported src/methods/mod.rs:91).
 
 Feeds/consumes: generic over any =Sampler<f64>= impl; re-exported at
-the crate root (src/lib.rs:178-179), referenced from
-src/hmc/nuts.rs:288 ("=NutsSaSampler= drops into =run_rs= and
-=MultiChainSampler= like =HmcSaSampler='"), and exercised by
-=tests/mcmc_sa.rs= and =tests/nuts_sa.rs=; no portfolio-arm or example
-call site found in this scan.
+the crate root (src/lib.rs:178-179) and exercised by
+=tests/mcmc_sa.rs=; no portfolio-arm or example call site found in this
+scan.
 
 ** Multimodality routing probe (=routing_probe=)
 

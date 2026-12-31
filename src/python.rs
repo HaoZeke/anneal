@@ -870,9 +870,9 @@ fn run_hmc(
         steps_per_epoch,
         seed,
         start,
-    )?;
+    );
     errors.finish(py)?;
-    Ok(PyHistory::from(history))
+    Ok(PyHistory::from(history?))
 }
 
 /// Refines a supplied starting point with bounded L-BFGS polish.
