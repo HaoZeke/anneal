@@ -396,7 +396,7 @@ impl VolumeCurve {
         // linear continuation. The slope is d ln V / dE with V shrinking as E
         // falls, so descending by gap leaves ln ratio = -b * gap, and the
         // reachable fraction exceeds eps when -b * gap > ln eps.
-        let need = eps.ln();
+        let need = rgsafemath_core::ln_certified(eps);
         let z = (-b * gap - need) / (se * gap).max(1e-12);
         // One-sided normal tail.
         Some(0.5 * (1.0 + erf_approx(z / std::f64::consts::SQRT_2)))

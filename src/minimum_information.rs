@@ -590,7 +590,10 @@ fn joint_optimum_information(
         let conditional_observation_variance =
             truncated_variance + observation_noise * observation_noise;
         if conditional_observation_variance.is_finite() && conditional_observation_variance > 0.0 {
-            information += 0.5 * (observation_variance / conditional_observation_variance).ln();
+            information += 0.5
+                * rgsafemath_core::ln_certified(
+                    observation_variance / conditional_observation_variance,
+                );
             accepted_samples += 1;
         }
     }

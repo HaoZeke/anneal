@@ -278,7 +278,7 @@ impl Inner {
             .map(|m| m.energy)
             .fold(f64::INFINITY, f64::min)
             .min(-1e-12);
-        let ln = (1.0 + n as f64).ln();
+        let ln = rgsafemath_core::ln_certified(1.0 + n as f64);
         let mut best_i = 0usize;
         let mut best_s = f64::NEG_INFINITY;
         for (i, m) in self.bank.members().iter().enumerate() {

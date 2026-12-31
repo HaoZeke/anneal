@@ -13,7 +13,7 @@ exclude = ["vendor/nng", "vendor/nng-sys", "vendor/metatensor-sys"]
 
 # The one handwritten package version. Member crates inherit it.
 [workspace.package]
-version = "0.17.2"
+version = "0.18.0"
 
 [package]
 name = "anneal-core"
@@ -130,11 +130,11 @@ thiserror   = "2"
 ndarray     = "0.17"
 dlpk        = { version = "0.1.5", features = ["ndarray", "half"] }
 linkcell    = { version = "0.8.7", default-features = false }
-# rgmin and rgsaddle pass eindir-core types across their API. Releases up to
-# rgmin 2.2 ask for eindir-core 0.6; rgmin 2.3 moved to eindir-core 0.8, which
-# exports duplicate eindir_core_* C symbols when linked beside eindir-core 0.6.
-eindir-core = { version = "0.6.0", features = ["capi"] }
-rgmin = ">=2.1.0, <2.3"
+# rgmin passes eindir-core types across its API, so the two move together.
+# rgmin 2.3 asks for eindir-core 0.8. Another release here would be a
+# second, incompatible copy of those types.
+eindir-core = { version = "0.8.1", features = ["capi"] }
+rgmin = "2.3"
 rgsaddle = { version = "3.1.0", optional = true }
 # readcon-db passes readcon-core types across its API, so the two move
 # together.
@@ -172,7 +172,7 @@ rgconf = { version = ">=0.6.0, <0.9.0", optional = true }
 # The Thomson cover is pinned to one bit pattern. The `arch` feature
 # switches sqrt and fma to the host, so both targets use the soft path.
 libm = { version = "0.2.16", default-features = false }
-rgsafemath-core = "0.11.0"
+rgsafemath-core = "0.25"
 
 [dev-dependencies]
 # Free-cluster Morse, Lennard-Jones, and Gupta. Binaries here install the
@@ -184,15 +184,16 @@ proptest  = "1"
 tempfile = "3"
 capnp = "0.21"
 capnp-rpc = "0.21"
-# rgpot-core 3.8.0 generates its schema with capnp 0.20. The profile
+# rgpot-core 4.1.0 generates its schema with capnp 0.20. The profile
 # test builds a PotentialConfig with that same crate.
 capnp20 = { package = "capnp", version = "=0.20.6" }
 futures = "0.3"
 tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 tokio-util = { version = "0.7", features = ["compat"] }
-# It depends on eindir-core 0.6.0, the crate the rest of the workspace uses.
+# The rgpot examples pass eindir-core types to rgpot-core, so both have to use
+# the same eindir-core.
 # Do not enable rgpot-core/rpc: that needs a host capnp compiler.
-rgpot-core = "3.8.0"
+rgpot-core = "4.1.0"
 libloading = "0.8"
 # The workflow contract tests parse .github/workflows/release.yml and ci.yml.
 serde_yaml_ng = "0.10"
@@ -285,6 +286,9 @@ harness = false
 [[example]]
 name = "h2h_sc"
 required-features = ["rgpot-ex"]
+
+[lints.clippy]
+disallowed_methods = "allow"
 
 [[example]]
 name = "h2h_covalent"

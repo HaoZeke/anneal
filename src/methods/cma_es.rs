@@ -80,7 +80,7 @@ pub enum CmaStop {
 
 /// Default population size `4 + floor(3 ln n)`.
 pub fn default_lambda(dim: usize) -> usize {
-    4 + (3.0 * (dim.max(1) as f64).ln()).floor() as usize
+    4 + (3.0 * rgsafemath_core::ln_certified(dim.max(1) as f64)).floor() as usize
 }
 
 /// Log-rank recombination weights of a population of `lambda` (at least 2)
@@ -88,7 +88,10 @@ pub fn default_lambda(dim: usize) -> usize {
 fn recombination(lambda: usize) -> (Vec<f64>, f64) {
     let mu = lambda.max(2) / 2;
     let raw: Vec<f64> = (1..=mu)
-        .map(|i| ((lambda.max(2) as f64 + 1.0) / 2.0).ln() - (i as f64).ln())
+        .map(|i| {
+            rgsafemath_core::ln_certified((lambda.max(2) as f64 + 1.0) / 2.0)
+                - rgsafemath_core::ln_certified(i as f64)
+        })
         .collect();
     let total: f64 = raw.iter().sum();
     let weights: Vec<f64> = raw.iter().map(|w| w / total).collect();
@@ -493,12 +496,12 @@ impl CmaEs {
         }
 
         let exponent = (self.c_sigma / self.d_sigma) * (ps_norm / self.chi_n - 1.0);
-        self.sigma *= exponent.min(1.0).exp();
+        self.sigma *= rgsafemath_core::exp_certified(exponent.min(1.0));
         // Flat fitness: equal ranks carry no selection signal, so widen the
         // search instead of letting the paths shrink it.
         let kth = order[(0.1 + self.lambda as f64 / 4.0).ceil() as usize % self.lambda];
         if self.values[order[0]] == self.values[kth] {
-            self.sigma *= (0.2 + self.c_sigma / self.d_sigma).exp();
+            self.sigma *= rgsafemath_core::exp_certified(0.2 + self.c_sigma / self.d_sigma);
         }
 
         self.generation += 1;
@@ -701,9 +704,11 @@ impl Bipop {
         } else {
             let u: f64 = rng.random();
             let ratio = 0.5 * self.last_large_lambda as f64 / self.default_lambda as f64;
-            let lambda =
-                ((self.default_lambda as f64) * ratio.max(1.0).powf(u * u)).floor() as usize;
-            let sigma = self.large_sigma * 10f64.powf(-2.0 * rng.random::<f64>());
+            let lambda = ((self.default_lambda as f64)
+                * rgsafemath_core::pow_certified(ratio.max(1.0), u * u))
+            .floor() as usize;
+            let sigma = self.large_sigma
+                * rgsafemath_core::pow_certified(10f64, -2.0 * rng.random::<f64>());
             CmaRunPlan {
                 lambda: lambda.clamp(self.default_lambda, self.max_lambda),
                 sigma,

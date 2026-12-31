@@ -418,7 +418,7 @@ impl Coverage {
         let (probability, draw, accepted) = if delta <= 0.0 {
             (1.0, None, true)
         } else {
-            let probability = (-delta / effective_temperature).exp();
+            let probability = rgsafemath_core::exp_certified(-delta / effective_temperature);
             let draw = rng.random::<f64>();
             (probability, Some(draw), draw < probability)
         };
@@ -432,7 +432,7 @@ impl Coverage {
         let conditional_probability = if conditional_delta <= 0.0 {
             1.0
         } else {
-            (-conditional_delta / effective_temperature).exp()
+            rgsafemath_core::exp_certified(-conditional_delta / effective_temperature)
         };
         let normalized_peer_delta = peer_delta.abs() / effective_temperature;
         if ![

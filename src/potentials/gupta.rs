@@ -18,6 +18,9 @@ use eindir_core::bounds::Bounds;
 use eindir_core::gradient::{DifferentiableObjective, Gradient};
 use ndarray::{Array1, ArrayView1};
 
+use crate::error::InputError;
+use crate::input::argument;
+
 /// One ordered pair of species in a [`Gupta`] cluster.
 #[derive(Debug, Clone, Copy)]
 struct GuptaPair {
@@ -130,16 +133,58 @@ pub struct Gupta {
 
 impl Gupta {
     /// Zinc cluster of `n_points` atoms, lengths in units of `r0`.
+    ///
+    /// # Panics
+    ///
+    /// On fewer than two atoms and on more than the allocator can hold.
+    /// [`Self::try_zinc`] returns an error.
     pub fn zinc(n_points: usize) -> Self {
-        Self::from_slots(vec![0; n_points], 1, vec![ZINC])
+        super::built(Self::try_zinc(n_points))
+    }
+
+    /// Checked form of [`Self::zinc`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for fewer than two atoms or a number of atoms
+    /// that does not fit in a machine word, and [`InputError::Memory`] for
+    /// more atoms than the allocator can hold.
+    ///
+    /// ```
+    /// use anneal_core::InputError;
+    /// use anneal_core::potentials::Gupta;
+    /// assert_eq!(Gupta::try_zinc(13)?.n_points(), 13);
+    /// assert!(matches!(Gupta::try_zinc(1), Err(InputError::Argument(_))));
+    /// assert!(matches!(Gupta::try_zinc(1 << 50), Err(InputError::Memory(_))));
+    /// # Ok::<(), InputError>(())
+    /// ```
+    pub fn try_zinc(n_points: usize) -> Result<Self, InputError> {
+        Self::from_counts(n_points, 0, 1, vec![ZINC])
     }
 
     /// Copper atoms followed by gold atoms.
     ///
     /// The species labels are [`COPPER_Z`] then [`GOLD_Z`]. A homotop keeps
     /// that labeling and exchanges coordinates.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::zinc`]. [`Self::try_copper_gold`] returns an error.
     pub fn copper_gold(n_copper: usize, n_gold: usize) -> Self {
-        Self::elements(&Self::copper_gold_species(n_copper, n_gold))
+        super::built(Self::try_copper_gold(n_copper, n_gold))
+    }
+
+    /// Checked form of [`Self::copper_gold`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::try_zinc`].
+    pub fn try_copper_gold(n_copper: usize, n_gold: usize) -> Result<Self, InputError> {
+        Self::from_counts(n_copper, n_gold, 2, Self::copper_gold_pairs())
+    }
+
+    fn copper_gold_pairs() -> Vec<GuptaPair> {
+        vec![COPPER, COPPER_GOLD, COPPER_GOLD, GOLD]
     }
 
     /// Copper–gold cluster whose atomic numbers are `labels`, one per atom.
@@ -147,46 +192,106 @@ impl Gupta {
     /// Cambridge `CuAu_38` files interleave the two species. Type `0` in
     /// those files is copper and type `1` is gold; this method takes the
     /// atomic numbers.
+    ///
+    /// # Panics
+    ///
+    /// On fewer than two labels and on a label that is neither copper nor
+    /// gold. [`Self::try_elements`] returns an error.
     pub fn elements(labels: &[u32]) -> Self {
-        assert!(
-            labels
-                .iter()
-                .all(|label| *label == COPPER_Z || *label == GOLD_Z),
-            "copper–gold labels are Cu and Au"
-        );
+        super::built(Self::try_elements(labels))
+    }
+
+    /// Checked form of [`Self::elements`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for fewer than two labels or a label that is
+    /// neither [`COPPER_Z`] nor [`GOLD_Z`], and [`InputError::Memory`] when
+    /// the allocator cannot hold the cluster.
+    pub fn try_elements(labels: &[u32]) -> Result<Self, InputError> {
+        crate::input::least(labels.len(), 2, TOO_FEW)?;
+        if !labels
+            .iter()
+            .all(|label| *label == COPPER_Z || *label == GOLD_Z)
+        {
+            return Err(argument(
+                "Gupta.elements labels must be COPPER_Z (29) or GOLD_Z (79)",
+            ));
+        }
+        reserve_cluster(labels.len())?;
         let slot = labels
             .iter()
             .map(|label| u8::from(*label == GOLD_Z))
             .collect();
-        Self::from_slots(slot, 2, vec![COPPER, COPPER_GOLD, COPPER_GOLD, GOLD])
+        Self::from_slots(slot, 2, Self::copper_gold_pairs())
     }
 
     /// Platinum atoms followed by copper atoms.
     ///
     /// The species labels are `PLATINUM_Z` then [`COPPER_Z`]. A homotop
     /// keeps that labeling and exchanges coordinates.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::zinc`]. [`Self::try_platinum_copper`] returns an error.
     pub fn platinum_copper(n_platinum: usize, n_copper: usize) -> Self {
-        Self::from_slots(
-            {
-                let mut slot = vec![0; n_platinum];
-                slot.extend(std::iter::repeat_n(1, n_copper));
-                slot
-            },
+        super::built(Self::try_platinum_copper(n_platinum, n_copper))
+    }
+
+    /// Checked form of [`Self::platinum_copper`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::try_zinc`].
+    pub fn try_platinum_copper(n_platinum: usize, n_copper: usize) -> Result<Self, InputError> {
+        Self::from_counts(
+            n_platinum,
+            n_copper,
             2,
             vec![PLATINUM, PLATINUM_COPPER, PLATINUM_COPPER, COPPER],
         )
     }
 
     /// A pure platinum cluster.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::zinc`]. [`Self::try_platinum`] returns an error.
     pub fn platinum(n_points: usize) -> Self {
         Self::platinum_copper(n_points, 0)
     }
 
+    /// Checked form of [`Self::platinum`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::try_zinc`].
+    pub fn try_platinum(n_points: usize) -> Result<Self, InputError> {
+        Self::try_platinum_copper(n_points, 0)
+    }
+
     /// Species labels parallel to the atoms, platinum then copper.
+    ///
+    /// # Panics
+    ///
+    /// On more atoms than the allocator can hold.
+    /// [`Self::try_platinum_copper_species`] returns an error.
     pub fn platinum_copper_species(n_platinum: usize, n_copper: usize) -> Vec<u32> {
-        let mut species = vec![PLATINUM_Z; n_platinum];
-        species.extend(std::iter::repeat_n(COPPER_Z, n_copper));
-        species
+        super::built(Self::try_platinum_copper_species(n_platinum, n_copper))
+    }
+
+    /// Checked form of [`Self::platinum_copper_species`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for a number of atoms that does not fit in a
+    /// machine word and [`InputError::Memory`] for more than the allocator
+    /// can hold.
+    pub fn try_platinum_copper_species(
+        n_platinum: usize,
+        n_copper: usize,
+    ) -> Result<Vec<u32>, InputError> {
+        labels(PLATINUM_Z, n_platinum, COPPER_Z, n_copper)
     }
 
     /// Homonuclear nearest-neighbour distance of one element, in ångström.
@@ -202,33 +307,59 @@ impl Gupta {
     }
 
     /// Species labels parallel to the atoms, copper then gold.
+    ///
+    /// # Panics
+    ///
+    /// On more atoms than the allocator can hold.
+    /// [`Self::try_copper_gold_species`] returns an error.
     pub fn copper_gold_species(n_copper: usize, n_gold: usize) -> Vec<u32> {
-        let mut species = vec![COPPER_Z; n_copper];
-        species.extend(std::iter::repeat_n(GOLD_Z, n_gold));
-        species
+        super::built(Self::try_copper_gold_species(n_copper, n_gold))
     }
 
-    fn from_slots(slot: Vec<u8>, n_species: usize, pairs: Vec<GuptaPair>) -> Self {
+    /// Checked form of [`Self::copper_gold_species`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::try_platinum_copper_species`].
+    pub fn try_copper_gold_species(n_copper: usize, n_gold: usize) -> Result<Vec<u32>, InputError> {
+        labels(COPPER_Z, n_copper, GOLD_Z, n_gold)
+    }
+
+    /// `n_first` atoms of slot 0 followed by `n_second` of slot 1.
+    fn from_counts(
+        n_first: usize,
+        n_second: usize,
+        n_species: usize,
+        pairs: Vec<GuptaPair>,
+    ) -> Result<Self, InputError> {
+        let n_points = super::total(n_first, n_second)?;
+        crate::input::least(n_points, 2, TOO_FEW)?;
+        reserve_cluster(n_points)?;
+        let mut slot = vec![0; n_first];
+        slot.resize(n_points, 1);
+        Self::from_slots(slot, n_species, pairs)
+    }
+
+    fn from_slots(
+        slot: Vec<u8>,
+        n_species: usize,
+        pairs: Vec<GuptaPair>,
+    ) -> Result<Self, InputError> {
         let n_points = slot.len();
-        assert!(n_points >= 2, "a Gupta cluster needs at least two atoms");
         assert_eq!(pairs.len(), n_species * n_species, "pair table is square");
         assert!(
             slot.iter().all(|index| (*index as usize) < n_species),
             "species slot out of range"
         );
         let r0 = pairs.iter().fold(0.0_f64, |best, pair| best.max(pair.r0));
-        let extent = 4.0 * r0 * (n_points as f64).cbrt();
-        Self {
+        let extent = 4.0 * r0 * rgsafemath_core::cbrt_certified(n_points as f64);
+        Ok(Self {
             n_points,
             slot,
             n_species,
             pairs,
-            bounds: Bounds::new(
-                Array1::from_elem(3 * n_points, -extent),
-                Array1::from_elem(3 * n_points, extent),
-                0.0,
-            ),
-        }
+            bounds: super::cluster_box(n_points, 3, extent)?,
+        })
     }
 
     /// Atoms in the cluster.
@@ -236,10 +367,35 @@ impl Gupta {
         self.n_points
     }
 
+    /// Checked form of [`Self::value_and_gradient`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::MissingKernels`] before
+    /// [`install_rgpot_kernels!`](crate::install_rgpot_kernels) has run, and
+    /// [`InputError::Argument`] when `x` has another length than the state.
+    pub fn try_value_and_gradient(
+        &self,
+        x: ArrayView1<f64>,
+    ) -> Result<(f64, Array1<f64>), InputError> {
+        if super::cluster_kernels().is_none() {
+            return Err(InputError::MissingKernels(
+                "Gupta requires rgpot kernels".into(),
+            ));
+        }
+        super::check_state("Gupta", x.len(), 3 * self.n_points)?;
+        Ok(self.value_and_gradient(x))
+    }
+
     /// Energy and Cartesian gradient in one pair pass.
     ///
     /// The walk is the rgpot kernel: every pair, density in label order,
     /// force from the stored pair derivative. There is no cutoff.
+    ///
+    /// # Panics
+    ///
+    /// When `x` has another length than `3 * n_points`, and when no kernels
+    /// are installed. [`Self::try_value_and_gradient`] returns an error.
     pub fn value_and_gradient(&self, x: ArrayView1<f64>) -> (f64, Array1<f64>) {
         let n = self.n_points;
         assert_eq!(x.len(), 3 * n, "Gupta state is 3 coordinates per atom");
@@ -285,6 +441,28 @@ impl Gupta {
         );
         (energy, Array1::from_vec(gradient))
     }
+}
+
+const TOO_FEW: &str = "a Gupta cluster needs at least two atoms";
+
+/// Ask for the box, the slots and the labels of a cluster before any of them
+/// is allocated.
+fn reserve_cluster(n_points: usize) -> Result<(), InputError> {
+    super::state_memory(n_points, 7)
+}
+
+/// `n_first` labels `first`, then `n_second` labels `second`.
+fn labels(
+    first: u32,
+    n_first: usize,
+    second: u32,
+    n_second: usize,
+) -> Result<Vec<u32>, InputError> {
+    let n = super::total(n_first, n_second)?;
+    super::state_memory(n, 1)?;
+    let mut species = vec![first; n_first];
+    species.resize(n, second);
+    Ok(species)
 }
 
 impl Objective<f64> for Gupta {

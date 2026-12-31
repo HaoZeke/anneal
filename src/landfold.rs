@@ -163,7 +163,7 @@ impl Switch {
             a,
             b,
             inv_sigma: 1.0 / sigma,
-            c: 2.0_f64.powf(a / b) - 1.0,
+            c: rgsafemath_core::pow_certified(2.0_f64, a / b) - 1.0,
             a_square: a == 2.0,
             exponent,
             exponent_int,
@@ -197,13 +197,13 @@ impl Switch {
             let u = self.c * t * t;
             (u, self.c * t * self.inv_sigma)
         } else {
-            let u = self.c * t.powf(self.a);
+            let u = self.c * rgsafemath_core::pow_certified(t, self.a);
             (u, u / r)
         };
         let base = 1.0 + u;
         let p = match self.exponent_int {
             Some(k) => base.powi(k),
-            None => base.powf(self.exponent),
+            None => rgsafemath_core::pow_certified(base, self.exponent),
         };
         (1.0 - p, self.b * u_over_r * p / base)
     }
@@ -732,7 +732,7 @@ pub fn landfold(rows: &[Vec<f64>], config: &LandfoldConfig) -> Result<Landfold, 
         weights[best] += 1.0;
     }
     for w in &mut weights {
-        *w = w.powf(config.weight_power);
+        *w = rgsafemath_core::pow_certified(*w, config.weight_power);
     }
 
     let mut dist_ll = vec![0.0; m * m];

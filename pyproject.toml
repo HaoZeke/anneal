@@ -17,7 +17,7 @@ maintainers = [
     { name = "Ruhila S",       email = "ruhila@ieee.org" },
     { name = "Amrita Goswami", email = "amrita@hi.is" },
 ]
-version = "0.17.2"
+version = "0.18.0"
 requires-python = ">=3.10"
 license = "MIT"
 readme = "README.md"
@@ -83,6 +83,10 @@ include       = [
 ]
 
 [tool.pytest.ini_options]
+# Checkout root, so `experiments` imports under `pytest` and under
+# `python -m pytest`. `python/` is not on this path: the sdist job
+# imports the installed package.
+pythonpath = ["."]
 markers = [
     "gpu: tests requiring a CUDA array backend",
 ]

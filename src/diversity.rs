@@ -162,7 +162,7 @@ impl DiversityAnnealer {
     pub fn threshold(&mut self, progress: f64) -> f64 {
         self.queries += 1;
         let p = (progress / self.anneal_fraction.max(1e-12)).clamp(0.0, 1.0);
-        self.current = self.initial * self.final_fraction.powf(p);
+        self.current = self.initial * rgsafemath_core::pow_certified(self.final_fraction, p);
         self.current
     }
 

@@ -274,8 +274,10 @@ fn gaussian_unit_vector<R: Rng + ?Sized>(dimension: usize, rng: &mut R) -> Array
     loop {
         let mut vector = Array1::zeros(dimension);
         for value in &mut vector {
-            let radius = (-2.0 * rng.random::<f64>().max(f64::MIN_POSITIVE).ln()).sqrt();
-            *value = radius * (2.0 * PI * rng.random::<f64>()).cos();
+            let radius = (-2.0
+                * rgsafemath_core::ln_certified(rng.random::<f64>().max(f64::MIN_POSITIVE)))
+            .sqrt();
+            *value = radius * rgsafemath_core::cos_certified(2.0 * PI * rng.random::<f64>());
         }
         let norm = l2_norm(&vector);
         if norm > 0.0 && norm.is_finite() {

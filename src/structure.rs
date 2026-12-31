@@ -794,7 +794,7 @@ fn align(a: [f64; 3], b: [f64; 3]) -> [[f64; 3]; 3] {
 
 /// Rotation matrix about a unit axis.
 fn rotation_about(axis: [f64; 3], angle: f64) -> [[f64; 3]; 3] {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = rgsafemath_core::sincos_certified(angle);
     let t = 1.0 - c;
     [
         [

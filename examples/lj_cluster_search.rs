@@ -38,8 +38,9 @@ use anneal_core::catalog::{hops_per_core_hour, leave_crossing_slices, leave_defe
 #[cfg(feature = "bank-rpc")]
 use anneal_core::methods::cluster_hopping::{AcceptedTransition, run_with_bias};
 use anneal_core::methods::cluster_hopping::{
-    ChainCheckpoint, CheckpointAction, ClusterFingerprint, Config, Keying, LadderMode, Ledger,
-    MoveLibrary, Outcome, QuenchStatus, random_cluster, run_with_bias_at_checkpoints,
+    ChainCheckpoint, CheckpointAction, ClusterFingerprint, Config, GradientFreeClimb, Keying,
+    LadderMode, Ledger, MoveLibrary, Outcome, PlateauClimb, QuenchStatus, StallCount,
+    random_cluster, run_with_bias_at_checkpoints,
 };
 use anneal_core::methods::csa_cluster::{self, BankConfig};
 use anneal_core::methods::warm_lbfgs::WarmLbfgs;
@@ -69,6 +70,37 @@ use anneal_core::shape::IraStructureWitness;
 
 fn apply_boolean_options(cfg: &mut Config, opts: &[&str]) {
     for option in opts {
+        if let Some(value) = option.strip_prefix("stall_count=") {
+            cfg.stall_count = match value {
+                "union" => StallCount::Union,
+                "longer" => StallCount::Longer,
+                "empty_funnel" => StallCount::EmptyFunnel,
+                "step" => StallCount::Step,
+                other => panic!(
+                    "unknown stall_count {other}; expected union, longer, empty_funnel, or step"
+                ),
+            };
+            continue;
+        }
+        if let Some(value) = option.strip_prefix("plateau_climb=") {
+            cfg.plateau_climb = match value {
+                "directed" => PlateauClimb::Directed,
+                "follow" => PlateauClimb::Follow,
+                other => panic!("unknown plateau_climb {other}; expected directed or follow"),
+            };
+            continue;
+        }
+        if let Some(value) = option.strip_prefix("gradient_free_climb=") {
+            cfg.gradient_free_climb = match value {
+                "fallthrough" => GradientFreeClimb::Fallthrough,
+                "enter" => GradientFreeClimb::Enter,
+                "yield" => GradientFreeClimb::Yield,
+                other => panic!(
+                    "unknown gradient_free_climb {other}; expected fallthrough, enter, or yield"
+                ),
+            };
+            continue;
+        }
         assert!(
             matches!(
                 *option,
@@ -382,6 +414,90 @@ mod option_tests {
         let named = both.resolved_json().expect("resolved configuration");
         assert!(named.contains("\"retry_noop_stall_leave\":true"));
         assert!(named.contains("\"align_directed_stall_source\":true"));
+    }
+
+    #[test]
+    fn stall_count_uses_the_field_name_and_omits_the_default() {
+        let mut cfg = Config::recommended(13);
+        let before = cfg.resolved_json().expect("resolved configuration");
+        apply_boolean_options(&mut cfg, &["base"]);
+        assert_eq!(cfg.stall_count, StallCount::EmptyFunnel);
+        assert_eq!(cfg.resolved_json().expect("resolved configuration"), before);
+        assert!(!before.contains("stall_count"));
+
+        apply_boolean_options(&mut cfg, &["stall_count=longer"]);
+        assert_eq!(cfg.stall_count, StallCount::Longer);
+        apply_boolean_options(&mut cfg, &["stall_count=union"]);
+        assert_eq!(cfg.stall_count, StallCount::Union);
+        apply_boolean_options(&mut cfg, &["stall_count=step"]);
+        assert_eq!(cfg.stall_count, StallCount::Step);
+        assert!(
+            cfg.resolved_json()
+                .expect("resolved configuration")
+                .contains("\"stall_count\":\"step\"")
+        );
+
+        apply_boolean_options(&mut cfg, &["stall_count=empty_funnel"]);
+        assert_eq!(cfg.stall_count, StallCount::EmptyFunnel);
+        assert!(
+            !cfg.resolved_json()
+                .expect("resolved configuration")
+                .contains("stall_count")
+        );
+    }
+
+    #[test]
+    fn gradient_free_climb_uses_the_field_name_and_omits_the_default() {
+        let mut cfg = Config::recommended(13);
+        let before = cfg.resolved_json().expect("resolved configuration");
+        apply_boolean_options(&mut cfg, &["base"]);
+        assert_eq!(cfg.gradient_free_climb, GradientFreeClimb::Fallthrough);
+        assert_eq!(cfg.resolved_json().expect("resolved configuration"), before);
+        assert!(!before.contains("gradient_free_climb"));
+
+        apply_boolean_options(&mut cfg, &["gradient_free_climb=enter"]);
+        assert_eq!(cfg.gradient_free_climb, GradientFreeClimb::Enter);
+        apply_boolean_options(&mut cfg, &["gradient_free_climb=yield"]);
+        assert_eq!(cfg.gradient_free_climb, GradientFreeClimb::Yield);
+        assert!(
+            cfg.resolved_json()
+                .expect("resolved configuration")
+                .contains("\"gradient_free_climb\":\"yield\"")
+        );
+
+        apply_boolean_options(&mut cfg, &["gradient_free_climb=fallthrough"]);
+        assert_eq!(cfg.gradient_free_climb, GradientFreeClimb::Fallthrough);
+        assert!(
+            !cfg.resolved_json()
+                .expect("resolved configuration")
+                .contains("gradient_free_climb")
+        );
+    }
+
+    #[test]
+    fn plateau_climb_uses_the_field_name_and_omits_the_default() {
+        let mut cfg = Config::recommended(13);
+        let before = cfg.resolved_json().expect("resolved configuration");
+        apply_boolean_options(&mut cfg, &["base"]);
+        assert_eq!(cfg.plateau_climb, PlateauClimb::Directed);
+        assert_eq!(cfg.resolved_json().expect("resolved configuration"), before);
+        assert!(!before.contains("plateau_climb"));
+
+        apply_boolean_options(&mut cfg, &["plateau_climb=follow"]);
+        assert_eq!(cfg.plateau_climb, PlateauClimb::Follow);
+        assert!(
+            cfg.resolved_json()
+                .expect("resolved configuration")
+                .contains("\"plateau_climb\":\"follow\"")
+        );
+
+        apply_boolean_options(&mut cfg, &["plateau_climb=directed"]);
+        assert_eq!(cfg.plateau_climb, PlateauClimb::Directed);
+        assert!(
+            !cfg.resolved_json()
+                .expect("resolved configuration")
+                .contains("plateau_climb")
+        );
     }
 
     #[test]

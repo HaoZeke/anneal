@@ -323,7 +323,9 @@ impl FdBfgs {
         let h = match (self.scheme, self.intervals[i]) {
             (FdScheme::Forward, _) => f64::EPSILON.sqrt() * self.typical(i),
             (FdScheme::Central, Some(adapted)) => adapted,
-            (FdScheme::Central, None) => f64::EPSILON.cbrt() * self.typical(i),
+            (FdScheme::Central, None) => {
+                rgsafemath_core::cbrt_certified(f64::EPSILON) * self.typical(i)
+            }
         }
         .min(0.25 * self.width[i]);
         if self.scheme == FdScheme::Central && room_up >= h && room_down >= h {
@@ -430,8 +432,8 @@ impl FdBfgs {
             return;
         }
         let typical = self.typical(i);
-        let ceiling = f64::EPSILON.cbrt() * typical;
-        let floor = (f64::EPSILON.powf(2.0 / 3.0) * typical)
+        let ceiling = rgsafemath_core::cbrt_certified(f64::EPSILON) * typical;
+        let floor = (rgsafemath_core::pow_certified(f64::EPSILON, 2.0 / 3.0) * typical)
             .max((f64::EPSILON * self.f.abs() / curvature.abs()).sqrt())
             .min(ceiling);
         let reach = slope.abs() / curvature.abs();

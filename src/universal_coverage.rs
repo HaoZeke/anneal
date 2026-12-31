@@ -143,7 +143,7 @@ impl StableDeepKernel {
                     .map(|(weight, coordinate)| weight * coordinate)
                     .sum::<f64>()
                     + layer.biases[row];
-                *value = affine.tanh();
+                *value = rgsafemath_core::tanh_certified(affine);
             }
             state = next;
         }
@@ -919,7 +919,7 @@ fn gaussian_expected_improvement(
 }
 
 fn normal_pdf(value: f64) -> f64 {
-    (-0.5 * value * value).exp() / std::f64::consts::TAU.sqrt()
+    rgsafemath_core::exp_certified(-0.5 * value * value) / std::f64::consts::TAU.sqrt()
 }
 
 #[inline]

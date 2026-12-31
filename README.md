@@ -2,7 +2,7 @@
   <img src="./branding/logo/anneal_logo.png" alt="Anneal" width="280">
 </p>
 
-[![Version 0.17.2](https://img.shields.io/badge/version-0.17.2-2ea44f)](https://github.com/HaoZeke/anneal/releases/tag/v0.17.2)
+[![Version 0.18.0](https://img.shields.io/badge/version-0.18.0-2ea44f)](https://github.com/HaoZeke/anneal/releases/tag/v0.18.0)
 
 # Anneal
 
@@ -319,8 +319,9 @@ sessions and stationary-index checks return
 connections return `PesExplorationError::SaddleUnavailable`. With
 `md_escape` set, or on a binary chart with a wide diameter ratio,
 `cluster_search` stops and sets `Outcome::nve_unavailable`. `python` and
-`bank-rpc` turn the feature on, including PyPI wheels and
-`maturin develop --features python`. The feature compiles
+`bank-rpc` turn the feature on, including PyPI wheels.
+`maturin develop` reads `[tool.maturin] features` from `pyproject.toml`,
+and that list includes `python`. The feature compiles
 [rgsaddle](https://github.com/OmniPotentRPC/rgsaddle), and `rgsaddle`,
 `python`, and `bank-rpc` build from crates.io.
 

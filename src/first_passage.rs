@@ -139,7 +139,11 @@ impl ExponentialMixture {
         let mut means: Vec<f64> = (0..components)
             .map(|i| {
                 let f = (i as f64 + 0.5) / components as f64;
-                (low.ln() + f * (high.ln() - low.ln())).exp()
+                rgsafemath_core::exp_certified(
+                    rgsafemath_core::ln_certified(low)
+                        + f * (rgsafemath_core::ln_certified(high)
+                            - rgsafemath_core::ln_certified(low)),
+                )
             })
             .collect();
         let mut weights = vec![1.0 / components as f64; components];
@@ -164,11 +168,16 @@ impl ExponentialMixture {
                         let u = t - shifts[i];
                         if censored {
                             // Survival: one below the shift.
-                            weights[i] * if u <= 0.0 { 1.0 } else { (-u / m).exp() }
+                            weights[i]
+                                * if u <= 0.0 {
+                                    1.0
+                                } else {
+                                    rgsafemath_core::exp_certified(-u / m)
+                                }
                         } else if u <= 0.0 {
                             0.0
                         } else {
-                            weights[i] * (-u / m).exp() / m
+                            weights[i] * rgsafemath_core::exp_certified(-u / m) / m
                         }
                     })
                     .collect();
@@ -176,10 +185,10 @@ impl ExponentialMixture {
                 if total <= 0.0 || !total.is_finite() {
                     // A hit below every shift has zero density; it counts
                     // against the fit through the likelihood floor.
-                    log_likelihood += f64::MIN_POSITIVE.ln();
+                    log_likelihood += rgsafemath_core::ln_certified(f64::MIN_POSITIVE);
                     continue;
                 }
-                log_likelihood += total.ln();
+                log_likelihood += rgsafemath_core::ln_certified(total);
                 for i in 0..components {
                     let r = terms[i] / total;
                     sum_r[i] += r;
@@ -230,7 +239,7 @@ impl ExponentialMixture {
                 if u <= 0.0 {
                     0.0
                 } else {
-                    w * (1.0 - (-u / m).exp())
+                    w * (1.0 - rgsafemath_core::exp_certified(-u / m))
                 }
             })
             .sum::<f64>()

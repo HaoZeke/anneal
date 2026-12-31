@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from test_input_checks import DRIVERS, HIGH, HUGE, INF, LOW, NAN, call, f, g
+from test_input_checks import DRIVERS, HIGH, HUGE, LOW, NAN, call, f, g
 
 import anneal
 import anneal._core as core
@@ -19,7 +19,10 @@ PAGE = ROOT / "docs/orgmode/reference/presets-and-advanced.org"
 ROW = re.compile(r"^\| =([\w.]+)= +\| (.*?) *\|$", re.M)
 BUILTIN = {error.__name__: error for error in (IndexError, MemoryError, OSError, RuntimeError)}
 
-ENDLESS = core.PyObjective(f, core.make_bounds(LOW, np.array([1.0, INF])), grad_fn=g)
+# Finite sides make a box, but a search cannot use a width that overflows.
+TOO_WIDE = core.PyObjective(
+    f, core.make_bounds(np.array([-1.0, -1e308]), np.array([1.0, 1e308])), grad_fn=g
+)
 TOO_MANY = {
     "additive_independence": {"max_fevals": HUGE},
     # The covariance of this many axes passes the address space.
@@ -96,7 +99,7 @@ def calls():
         if name not in NO_ARGUMENT_ERROR:
             found[name, "InvalidArgumentError"] = lambda name=name: call(name, **bad_number(name))
     for name in (name for name in table() if name.endswith("_objective")):
-        found[name, "BoundsError"] = lambda name=name: call(name, objective=ENDLESS)
+        found[name, "BoundsError"] = lambda name=name: call(name, objective=TOO_WIDE)
         found[name, "InvalidArgumentError"] = lambda name=name: call(name, **bad_number(name))
     for name, extra in TOO_MANY.items():
         for form in (name, f"{name}_objective"):

@@ -8,8 +8,8 @@ use pyo3::types::{PyDict, PyTuple};
 use crate::hmc::hop::HopConfig;
 use crate::hmc::metric::MetricKind;
 use crate::methods::cluster_hopping::{
-    ArmSelection, Config, ContinuousSymmetry, Keying, LadderMode, MoveLibrary, OrbitCore,
-    PairRange, REMOVED_PRIOR_KEYS, SoapProposalMode,
+    ArmSelection, Config, ContinuousSymmetry, GradientFreeClimb, Keying, LadderMode, MoveLibrary,
+    OrbitCore, PairRange, PlateauClimb, REMOVED_PRIOR_KEYS, SoapProposalMode, StallCount,
 };
 use crate::methods::lattice_search::LatticeSearchConfig;
 use crate::methods::minima_hopping::SharedVisitPolicy;
@@ -18,60 +18,6 @@ use crate::methods::two_phase::{Cutoff, TwoPhase};
 use crate::potentials::PairKind;
 use crate::rigid_body::RigidBodyGeometry;
 use crate::symmetrise::ShellCore;
-
-fn check_pos_finite(name: &str, v: f64) -> PyResult<()> {
-    if !v.is_finite() || v <= 0.0 {
-        return Err(crate::python::errors::invalid_argument(format!(
-            "{name} must be finite and positive"
-        )));
-    }
-    Ok(())
-}
-
-fn check_nonneg_finite(name: &str, v: f64) -> PyResult<()> {
-    if !v.is_finite() || v < 0.0 {
-        return Err(crate::python::errors::invalid_argument(format!(
-            "{name} must be finite and non-negative"
-        )));
-    }
-    Ok(())
-}
-
-fn check_unit_closed(name: &str, v: f64) -> PyResult<()> {
-    if !v.is_finite() || !(0.0..=1.0).contains(&v) {
-        return Err(crate::python::errors::invalid_argument(format!(
-            "{name} must lie in [0, 1]"
-        )));
-    }
-    Ok(())
-}
-
-fn check_unit_half_open_pos(name: &str, v: f64) -> PyResult<()> {
-    if !v.is_finite() || v <= 0.0 || v > 1.0 {
-        return Err(crate::python::errors::invalid_argument(format!(
-            "{name} must lie in (0, 1]"
-        )));
-    }
-    Ok(())
-}
-
-fn check_unit_open(name: &str, v: f64) -> PyResult<()> {
-    if !v.is_finite() || v <= 0.0 || v >= 1.0 {
-        return Err(crate::python::errors::invalid_argument(format!(
-            "{name} must lie in (0, 1)"
-        )));
-    }
-    Ok(())
-}
-
-fn check_usize_ge_one(name: &str, v: usize) -> PyResult<()> {
-    if v < 1 {
-        return Err(crate::python::errors::invalid_argument(format!(
-            "{name} must be at least 1"
-        )));
-    }
-    Ok(())
-}
 
 fn keying_to_str(k: Keying) -> &'static str {
     match k {
@@ -156,6 +102,63 @@ fn arm_selection_to_str(a: ArmSelection) -> &'static str {
     match a {
         ArmSelection::Posterior => "posterior",
         ArmSelection::Uniform => "uniform",
+    }
+}
+
+fn stall_count_to_str(count: StallCount) -> &'static str {
+    match count {
+        StallCount::Union => "union",
+        StallCount::Longer => "longer",
+        StallCount::EmptyFunnel => "empty_funnel",
+        StallCount::Step => "step",
+    }
+}
+
+fn parse_stall_count(s: &str) -> PyResult<StallCount> {
+    match s {
+        "union" => Ok(StallCount::Union),
+        "longer" => Ok(StallCount::Longer),
+        "empty_funnel" => Ok(StallCount::EmptyFunnel),
+        "step" => Ok(StallCount::Step),
+        other => Err(crate::python::errors::invalid_argument(format!(
+            "unknown stall_count {other:?}; expected union, longer, empty_funnel, or step"
+        ))),
+    }
+}
+
+fn gradient_free_climb_to_str(choice: GradientFreeClimb) -> &'static str {
+    match choice {
+        GradientFreeClimb::Fallthrough => "fallthrough",
+        GradientFreeClimb::Enter => "enter",
+        GradientFreeClimb::Yield => "yield",
+    }
+}
+
+fn parse_gradient_free_climb(s: &str) -> PyResult<GradientFreeClimb> {
+    match s {
+        "fallthrough" => Ok(GradientFreeClimb::Fallthrough),
+        "enter" => Ok(GradientFreeClimb::Enter),
+        "yield" => Ok(GradientFreeClimb::Yield),
+        other => Err(crate::python::errors::invalid_argument(format!(
+            "unknown gradient_free_climb {other:?}; expected fallthrough, enter, or yield"
+        ))),
+    }
+}
+
+fn plateau_climb_to_str(choice: PlateauClimb) -> &'static str {
+    match choice {
+        PlateauClimb::Directed => "directed",
+        PlateauClimb::Follow => "follow",
+    }
+}
+
+fn parse_plateau_climb(s: &str) -> PyResult<PlateauClimb> {
+    match s {
+        "directed" => Ok(PlateauClimb::Directed),
+        "follow" => Ok(PlateauClimb::Follow),
+        other => Err(crate::python::errors::invalid_argument(format!(
+            "unknown plateau_climb {other:?}; expected directed or follow"
+        ))),
     }
 }
 
@@ -270,7 +273,6 @@ fn parse_continuous_symmetry(value: &Bound<'_, PyAny>) -> PyResult<ContinuousSym
         if tup.len() == 2 {
             let group: String = tup.get_item(0)?.extract()?;
             let interval: usize = tup.get_item(1)?.extract()?;
-            check_usize_ge_one("continuous_symmetry interval", interval)?;
             return match group.as_str() {
                 "inversion" => Ok(ContinuousSymmetry::Inversion { interval }),
                 "measure" => Ok(ContinuousSymmetry::Measure { interval }),
@@ -320,7 +322,6 @@ fn parse_continuous_symmetry(value: &Bound<'_, PyAny>) -> PyResult<ContinuousSym
                     )));
                 };
                 let interval: usize = iv_any.extract()?;
-                check_usize_ge_one("continuous_symmetry interval", interval)?;
                 if group == "inversion" {
                     Ok(ContinuousSymmetry::Inversion { interval })
                 } else {
@@ -370,7 +371,6 @@ fn rigid_body_geometry_to_py(py: Python<'_>, geom: &RigidBodyGeometry) -> PyResu
 }
 
 fn parse_cutoff_kind_val(kind: &str, val: f64) -> PyResult<Cutoff> {
-    check_pos_finite("two_phase cutoff", val)?;
     match kind {
         "fixed" | "Fixed" => Ok(Cutoff::Fixed(val)),
         "relative" | "Relative" => Ok(Cutoff::Relative(val)),
@@ -401,7 +401,6 @@ fn parse_two_phase(value: &Bound<'_, PyAny>) -> PyResult<TwoPhase> {
                 let kind: String = tup.get_item(0)?.extract()?;
                 let cutoff_val: f64 = tup.get_item(1)?.extract()?;
                 let beta: f64 = tup.get_item(2)?.extract()?;
-                check_nonneg_finite("two_phase beta", beta)?;
                 Ok(TwoPhase {
                     cutoff: parse_cutoff_kind_val(&kind, cutoff_val)?,
                     beta,
@@ -415,8 +414,6 @@ fn parse_two_phase(value: &Bound<'_, PyAny>) -> PyResult<TwoPhase> {
                 let beta: f64 = tup.get_item(2)?.extract()?;
                 let mu: f64 = tup.get_item(3)?.extract()?;
                 let anisotropic: bool = tup.get_item(4)?.extract()?;
-                check_nonneg_finite("two_phase beta", beta)?;
-                check_nonneg_finite("two_phase mu", mu)?;
                 Ok(TwoPhase {
                     cutoff: parse_cutoff_kind_val(&kind, cutoff_val)?,
                     beta,
@@ -484,12 +481,10 @@ fn parse_two_phase(value: &Bound<'_, PyAny>) -> PyResult<TwoPhase> {
             ));
         };
         let beta: f64 = beta_any.extract()?;
-        check_nonneg_finite("two_phase beta", beta)?;
         let mu: f64 = match dict.get_item("mu")? {
             Some(v) => v.extract()?,
             None => 0.0,
         };
-        check_nonneg_finite("two_phase mu", mu)?;
         let anisotropic: bool = match dict.get_item("anisotropic")? {
             Some(v) => v.extract()?,
             None => false,
@@ -524,7 +519,6 @@ fn parse_pair_kind_spec(value: &Bound<'_, PyAny>) -> PyResult<PairKind> {
                     "reoccupy tuple kind must be (\"morse\", rho), got {name:?}"
                 )));
             }
-            check_pos_finite("morse rho", rho)?;
             return Ok(PairKind::Morse { rho });
         }
         return Err(crate::python::errors::invalid_argument(
@@ -536,7 +530,6 @@ fn parse_pair_kind_spec(value: &Bound<'_, PyAny>) -> PyResult<PairKind> {
             && let Some(rho_any) = dict.get_item("morse")?
         {
             let rho: f64 = rho_any.extract()?;
-            check_pos_finite("morse rho", rho)?;
             return Ok(PairKind::Morse { rho });
         }
         return Err(crate::python::errors::invalid_argument(
@@ -593,11 +586,6 @@ fn parse_reoccupy(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<Lattic
             None => default_n,
         };
         Config::check_points(n_points)?;
-        if n_points != default_n {
-            return Err(crate::python::errors::invalid_argument(format!(
-                "reoccupy n_points {n_points} must match parent Config n_points {default_n}"
-            )));
-        }
         let kind = match dict.get_item("kind")? {
             Some(v) => parse_pair_kind_spec(&v)?,
             None => PairKind::LennardJones,
@@ -608,7 +596,6 @@ fn parse_reoccupy(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<Lattic
         };
         if let Some(v) = dict.get_item("neighbour_cutoff")? {
             let val: f64 = v.extract()?;
-            check_pos_finite("reoccupy neighbour_cutoff", val)?;
             cfg.neighbour_cutoff = val;
         }
         if let Some(v) = dict.get_item("relax_steps")? {
@@ -616,7 +603,6 @@ fn parse_reoccupy(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<Lattic
         }
         if let Some(v) = dict.get_item("patience")? {
             let val: usize = v.extract()?;
-            check_usize_ge_one("reoccupy patience", val)?;
             cfg.patience = val;
         }
         if let Some(v) = dict.get_item("max_moves")? {
@@ -624,7 +610,6 @@ fn parse_reoccupy(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<Lattic
         }
         if let Some(v) = dict.get_item("min_separation")? {
             let val: f64 = v.extract()?;
-            check_nonneg_finite("reoccupy min_separation", val)?;
             cfg.min_separation = val;
         }
         return Ok(cfg);
@@ -696,11 +681,6 @@ fn parse_hmc(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<HopConfig> 
             None => default_n,
         };
         Config::check_points(n_points)?;
-        if n_points != default_n {
-            return Err(crate::python::errors::invalid_argument(format!(
-                "hmc n_points {n_points} must match parent Config n_points {default_n}"
-            )));
-        }
         let metric = match dict.get_item("metric")? {
             Some(v) => {
                 let s: String = v.extract()?;
@@ -714,40 +694,26 @@ fn parse_hmc(default_n: usize, value: &Bound<'_, PyAny>) -> PyResult<HopConfig> 
         }
         if let Some(v) = dict.get_item("max_depth")? {
             let depth: u32 = v.extract()?;
-            if depth < 1 {
-                return Err(crate::python::errors::invalid_argument(
-                    "hmc max_depth must be at least 1",
-                ));
-            }
             cfg.max_depth = depth;
         }
         if let Some(v) = dict.get_item("target_accept")? {
             let val: f64 = v.extract()?;
-            check_unit_open("hmc target_accept", val)?;
             cfg.target_accept = val;
         }
         if let Some(v) = dict.get_item("control_step")? {
             let val: f64 = v.extract()?;
-            check_pos_finite("hmc control_step", val)?;
             cfg.control_step = val;
         }
         if let Some(v) = dict.get_item("target_reach")? {
             let reach: Option<f64> = v.extract()?;
-            if let Some(r) = reach {
-                check_pos_finite("hmc target_reach", r)?;
-            }
             cfg.target_reach = reach;
         }
         if let Some(v) = dict.get_item("drift_period")? {
             let val: usize = v.extract()?;
-            check_usize_ge_one("hmc drift_period", val)?;
             cfg.drift_period = val;
         }
         if let Some(v) = dict.get_item("trajectory_temperature")? {
             let temp: Option<f64> = v.extract()?;
-            if let Some(t) = temp {
-                check_pos_finite("hmc trajectory_temperature", t)?;
-            }
             cfg.trajectory_temperature = temp;
         }
         return Ok(cfg);
@@ -812,12 +778,13 @@ impl PyClusterConfig {
     #[staticmethod]
     #[pyo3(signature = (n, length_scale=1.0, energy_scale=1.0))]
     fn recommended_with_scales(n: usize, length_scale: f64, energy_scale: f64) -> PyResult<Self> {
-        check_pos_finite("length_scale", length_scale)?;
-        check_pos_finite("energy_scale", energy_scale)?;
         Ok(Self::new(
-            Config::try_for_points(n, |n| {
-                Config::recommended_with_scales(n, length_scale, energy_scale)
-            })?,
+            Config::try_for_scales(
+                n,
+                length_scale,
+                energy_scale,
+                Config::recommended_with_scales,
+            )?,
             format!("recommended_with_scales({n}, {length_scale:?}, {energy_scale:?})"),
         ))
     }
@@ -836,10 +803,7 @@ impl PyClusterConfig {
                     "rho must be None when kind is \"lj\"",
                 ));
             }
-            ("morse", Some(r)) => {
-                check_pos_finite("rho", r)?;
-                PairKind::Morse { rho: r }
-            }
+            ("morse", Some(r)) => PairKind::Morse { rho: r },
             ("morse", None) => {
                 return Err(crate::python::errors::invalid_argument(
                     "kind=\"morse\" requires rho",
@@ -853,7 +817,7 @@ impl PyClusterConfig {
         };
         let range = rho.map(|rho| format!(", rho={rho:?}")).unwrap_or_default();
         Ok(Self::new(
-            Config::try_for_points(n, |n| Config::recommended_for_pair(n, pair_kind))?,
+            Config::try_recommended_for_pair(n, pair_kind)?,
             format!("recommended_for_pair({n}, {kind:?}{range})"),
         ))
     }
@@ -902,12 +866,13 @@ impl PyClusterConfig {
     #[staticmethod]
     #[pyo3(signature = (n, length_scale=1.0, energy_scale=1.0))]
     fn for_cluster_with_scales(n: usize, length_scale: f64, energy_scale: f64) -> PyResult<Self> {
-        check_pos_finite("length_scale", length_scale)?;
-        check_pos_finite("energy_scale", energy_scale)?;
         Ok(Self::new(
-            Config::try_for_points(n, |n| {
-                Config::for_cluster_with_scales(n, length_scale, energy_scale)
-            })?,
+            Config::try_for_scales(
+                n,
+                length_scale,
+                energy_scale,
+                Config::for_cluster_with_scales,
+            )?,
             format!("for_cluster_with_scales({n}, {length_scale:?}, {energy_scale:?})"),
         ))
     }
@@ -931,10 +896,8 @@ impl PyClusterConfig {
     #[staticmethod]
     #[pyo3(signature = (n, length_scale=1.0, energy_scale=1.0))]
     fn with_scales(n: usize, length_scale: f64, energy_scale: f64) -> PyResult<Self> {
-        check_pos_finite("length_scale", length_scale)?;
-        check_pos_finite("energy_scale", energy_scale)?;
         Ok(Self::new(
-            Config::try_for_points(n, |n| Config::with_scales(n, length_scale, energy_scale))?,
+            Config::try_for_scales(n, length_scale, energy_scale, Config::with_scales)?,
             format!("with_scales({n}, {length_scale:?}, {energy_scale:?})"),
         ))
     }
@@ -1034,29 +997,8 @@ impl PyClusterConfig {
     /// Return a copy with species labels and optional per-atom diameters.
     #[pyo3(signature = (species, sigmas=None))]
     fn with_species(&self, species: Vec<u32>, sigmas: Option<Vec<f64>>) -> PyResult<Self> {
-        if species.len() != self.inner.n_points {
-            return Err(crate::python::errors::invalid_argument(format!(
-                "species length {} must match n_points = {}",
-                species.len(),
-                self.inner.n_points
-            )));
-        }
-        if let Some(ref s) = sigmas {
-            if s.len() != self.inner.n_points {
-                return Err(crate::python::errors::invalid_argument(format!(
-                    "sigmas length {} must match n_points = {}",
-                    s.len(),
-                    self.inner.n_points
-                )));
-            }
-            if !s.iter().all(|v| v.is_finite() && *v > 0.0) {
-                return Err(crate::python::errors::invalid_argument(
-                    "sigmas must be finite and positive",
-                ));
-            }
-        }
         Ok(self.chained(
-            self.inner.clone().with_species(species, sigmas),
+            self.inner.clone().try_with_species(species, sigmas)?,
             "with_species(..)",
         ))
     }
@@ -1077,7 +1019,6 @@ impl PyClusterConfig {
         species: Vec<u32>,
         bonds: Option<Vec<Vec<usize>>>,
     ) -> PyResult<Self> {
-        Config::check_points(self.inner.n_points)?;
         let parsed_sites = parse_sites_vec(sites)?;
         let declared = match bonds {
             None => Vec::new(),
@@ -1096,7 +1037,7 @@ impl PyClusterConfig {
         let geometry = RigidBodyGeometry::new_bonded(parsed_sites, species, declared)
             .map_err(crate::python::errors::invalid_argument)?;
         Ok(self.chained(
-            self.inner.clone().with_rigid_bodies(geometry),
+            self.inner.clone().try_with_rigid_bodies(geometry)?,
             "with_rigid_bodies(..)",
         ))
     }
@@ -1280,9 +1221,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_length_scale(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("length_scale", value)?;
-        self.inner.length_scale = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.length_scale = value)?)
     }
 
     #[getter]
@@ -1292,9 +1231,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_energy_scale(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("energy_scale", value)?;
-        self.inner.energy_scale = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.energy_scale = value)?)
     }
 
     #[getter]
@@ -1304,9 +1241,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_neighbour_cutoff(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("neighbour_cutoff", value)?;
-        self.inner.neighbour_cutoff = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.neighbour_cutoff = value)?)
     }
 
     #[getter]
@@ -1316,9 +1251,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_symmetrise_cutoff(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("symmetrise_cutoff", value)?;
-        self.inner.symmetrise_cutoff = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.symmetrise_cutoff = value)?)
     }
 
     #[getter]
@@ -1328,9 +1261,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_container(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("container", value)?;
-        self.inner.container = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.container = value)?)
     }
 
     #[getter]
@@ -1340,9 +1271,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_min_separation(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("min_separation", value)?;
-        self.inner.min_separation = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.min_separation = value)?)
     }
 
     #[getter]
@@ -1352,20 +1281,8 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_pair_range(&mut self, value: Option<(f64, f64)>) -> PyResult<()> {
-        self.inner.pair_range = match value {
-            None => None,
-            Some((reach, bond)) => {
-                check_pos_finite("pair_range reach", reach)?;
-                check_pos_finite("pair_range bond", bond)?;
-                if reach < bond {
-                    return Err(crate::python::errors::invalid_argument(
-                        "pair_range reach must be at least bond",
-                    ));
-                }
-                Some(PairRange { reach, bond })
-            }
-        };
-        Ok(())
+        let range = value.map(|(reach, bond)| PairRange { reach, bond });
+        Ok(self.inner.try_update(|cfg| cfg.pair_range = range)?)
     }
 
     #[getter]
@@ -1375,11 +1292,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_call_floor(&mut self, value: Option<f64>) -> PyResult<()> {
-        if let Some(v) = value {
-            check_pos_finite("call_floor", v)?;
-        }
-        self.inner.call_floor = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.call_floor = value)?)
     }
 
     #[getter]
@@ -1389,17 +1302,9 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_call_floor_elements(&mut self, value: Option<Vec<u32>>) -> PyResult<()> {
-        if let Some(ref elems) = value
-            && elems.len() != self.inner.n_points
-        {
-            return Err(crate::python::errors::invalid_argument(format!(
-                "call_floor_elements length {} must match n_points = {}",
-                elems.len(),
-                self.inner.n_points
-            )));
-        }
-        self.inner.call_floor_elements = value;
-        Ok(())
+        Ok(self
+            .inner
+            .try_update(|cfg| cfg.call_floor_elements = value)?)
     }
 
     #[getter]
@@ -1409,9 +1314,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_group_cutoff(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("group_cutoff", value)?;
-        self.inner.group_cutoff = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.group_cutoff = value)?)
     }
 
     #[getter]
@@ -1421,9 +1324,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_covalent_cutoff(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("covalent_cutoff", value)?;
-        self.inner.covalent_cutoff = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.covalent_cutoff = value)?)
     }
 
     #[getter]
@@ -1433,9 +1334,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_bond_tolerance(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("bond_tolerance", value)?;
-        self.inner.bond_tolerance = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.bond_tolerance = value)?)
     }
 
     #[getter]
@@ -1445,17 +1344,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_species(&mut self, value: Option<Vec<u32>>) -> PyResult<()> {
-        if let Some(ref sp) = value
-            && sp.len() != self.inner.n_points
-        {
-            return Err(crate::python::errors::invalid_argument(format!(
-                "species length {} must match n_points = {}",
-                sp.len(),
-                self.inner.n_points
-            )));
-        }
-        self.inner.species = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.species = value)?)
     }
 
     #[getter]
@@ -1465,22 +1354,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_species_sigma(&mut self, value: Option<Vec<f64>>) -> PyResult<()> {
-        if let Some(ref sig) = value {
-            if sig.len() != self.inner.n_points {
-                return Err(crate::python::errors::invalid_argument(format!(
-                    "species_sigma length {} must match n_points = {}",
-                    sig.len(),
-                    self.inner.n_points
-                )));
-            }
-            if !sig.iter().all(|v| v.is_finite() && *v > 0.0) {
-                return Err(crate::python::errors::invalid_argument(
-                    "species_sigma must be finite and positive",
-                ));
-            }
-        }
-        self.inner.species_sigma = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.species_sigma = value)?)
     }
 
     #[getter]
@@ -1490,17 +1364,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_frozen(&mut self, value: Option<Vec<bool>>) -> PyResult<()> {
-        if let Some(ref fr) = value
-            && fr.len() != self.inner.n_points
-        {
-            return Err(crate::python::errors::invalid_argument(format!(
-                "frozen length {} must match n_points = {}",
-                fr.len(),
-                self.inner.n_points
-            )));
-        }
-        self.inner.frozen = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.frozen = value)?)
     }
 
     #[getter]
@@ -1510,16 +1374,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_active_region(&mut self, value: Option<(Vec<usize>, usize)>) -> PyResult<()> {
-        if let Some((ref seeds, _)) = value
-            && seeds.iter().any(|&idx| idx >= self.inner.n_points)
-        {
-            return Err(crate::python::errors::invalid_argument(format!(
-                "active_region seed index out of range for n_points = {}",
-                self.inner.n_points
-            )));
-        }
-        self.inner.active_region = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.active_region = value)?)
     }
 
     // --- Temperature, basin bias & keying ---
@@ -1531,9 +1386,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_temperature(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("temperature", value)?;
-        self.inner.temperature = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.temperature = value)?)
     }
 
     #[getter]
@@ -1543,9 +1396,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_bias_height(&mut self, value: f64) -> PyResult<()> {
-        check_nonneg_finite("bias_height", value)?;
-        self.inner.bias_height = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.bias_height = value)?)
     }
 
     #[getter]
@@ -1555,13 +1406,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_bias_gamma(&mut self, value: f64) -> PyResult<()> {
-        if !value.is_finite() || value <= 1.0 {
-            return Err(crate::python::errors::invalid_argument(
-                "bias_gamma must be finite and strictly greater than 1",
-            ));
-        }
-        self.inner.bias_gamma = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.bias_gamma = value)?)
     }
 
     #[getter]
@@ -1571,9 +1416,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_basin_stride(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("basin_stride", value)?;
-        self.inner.basin_stride = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.basin_stride = value)?)
     }
 
     #[getter]
@@ -1583,9 +1426,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_merge_radius(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("merge_radius", value)?;
-        self.inner.merge_radius = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.merge_radius = value)?)
     }
 
     #[getter]
@@ -1606,9 +1447,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_keying_sigma(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("keying_sigma", value)?;
-        self.inner.keying_sigma = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.keying_sigma = value)?)
     }
 
     #[getter]
@@ -1618,9 +1457,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_morphology_scale(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("morphology_scale", value)?;
-        self.inner.morphology_scale = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.morphology_scale = value)?)
     }
 
     #[getter]
@@ -1640,13 +1477,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_theta(&mut self, value: f64) -> PyResult<()> {
-        if !value.is_finite() || value <= 0.0 || value >= 2.0 {
-            return Err(crate::python::errors::invalid_argument(
-                "theta must lie in (0, 2)",
-            ));
-        }
-        self.inner.theta = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.theta = value)?)
     }
 
     #[getter]
@@ -1676,9 +1507,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_height_revisits(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("height_revisits", value)?;
-        self.inner.height_revisits = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.height_revisits = value)?)
     }
 
     #[getter]
@@ -1698,9 +1527,9 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_calibrate_quantile(&mut self, value: f64) -> PyResult<()> {
-        check_unit_open("calibrate_quantile", value)?;
-        self.inner.calibrate_quantile = value;
-        Ok(())
+        Ok(self
+            .inner
+            .try_update(|cfg| cfg.calibrate_quantile = value)?)
     }
 
     #[getter]
@@ -1730,9 +1559,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_diversity_floor(&mut self, value: f64) -> PyResult<()> {
-        check_unit_half_open_pos("diversity_floor", value)?;
-        self.inner.diversity_floor = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.diversity_floor = value)?)
     }
 
     #[getter]
@@ -1752,9 +1579,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_flat_sweep(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("flat_sweep", value)?;
-        self.inner.flat_sweep = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.flat_sweep = value)?)
     }
 
     #[getter]
@@ -1764,9 +1589,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_flat_quantile(&mut self, value: f64) -> PyResult<()> {
-        check_unit_half_open_pos("flat_quantile", value)?;
-        self.inner.flat_quantile = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.flat_quantile = value)?)
     }
 
     #[getter]
@@ -1806,9 +1629,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_incumbent_gap(&mut self, value: f64) -> PyResult<()> {
-        check_nonneg_finite("incumbent_gap", value)?;
-        self.inner.incumbent_gap = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.incumbent_gap = value)?)
     }
 
     #[getter]
@@ -1901,9 +1722,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_contextual_floor(&mut self, value: f64) -> PyResult<()> {
-        check_unit_closed("contextual_floor", value)?;
-        self.inner.contextual_floor = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.contextual_floor = value)?)
     }
 
     #[getter]
@@ -1933,9 +1752,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_angular_target(&mut self, value: f64) -> PyResult<()> {
-        check_unit_open("angular_target", value)?;
-        self.inner.angular_target = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.angular_target = value)?)
     }
 
     #[getter]
@@ -1955,9 +1772,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_construct_width(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("construct_width", value)?;
-        self.inner.construct_width = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.construct_width = value)?)
     }
 
     #[getter]
@@ -1967,9 +1782,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_reoccupy_interval(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("reoccupy_interval", value)?;
-        self.inner.reoccupy_interval = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.reoccupy_interval = value)?)
     }
 
     #[getter]
@@ -2110,9 +1923,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_soft_modes(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("soft_modes", value)?;
-        self.inner.soft_modes = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.soft_modes = value)?)
     }
 
     #[getter]
@@ -2122,9 +1933,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_soft_steps(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("soft_steps", value)?;
-        self.inner.soft_steps = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.soft_steps = value)?)
     }
 
     #[getter]
@@ -2146,9 +1955,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_relax_steps(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("relax_steps", value)?;
-        self.inner.relax_steps = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.relax_steps = value)?)
     }
 
     #[getter]
@@ -2168,9 +1975,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_screen_margin(&mut self, value: f64) -> PyResult<()> {
-        check_nonneg_finite("screen_margin", value)?;
-        self.inner.screen_margin = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.screen_margin = value)?)
     }
 
     #[getter]
@@ -2200,9 +2005,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_bayes_threshold(&mut self, value: f64) -> PyResult<()> {
-        check_unit_closed("bayes_threshold", value)?;
-        self.inner.bayes_threshold = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.bayes_threshold = value)?)
     }
 
     #[getter]
@@ -2212,9 +2015,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_bayes_exploration(&mut self, value: f64) -> PyResult<()> {
-        check_unit_closed("bayes_exploration", value)?;
-        self.inner.bayes_exploration = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.bayes_exploration = value)?)
     }
 
     #[getter]
@@ -2264,9 +2065,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_quench_confidence(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("quench_confidence", value)?;
-        self.inner.quench_confidence = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.quench_confidence = value)?)
     }
 
     #[getter]
@@ -2326,9 +2125,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_record_gradient(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("record_gradient", value)?;
-        self.inner.record_gradient = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.record_gradient = value)?)
     }
 
     #[getter]
@@ -2338,9 +2135,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_answer_gradient(&mut self, value: f64) -> PyResult<()> {
-        check_nonneg_finite("answer_gradient", value)?;
-        self.inner.answer_gradient = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.answer_gradient = value)?)
     }
 
     #[getter]
@@ -2421,9 +2216,9 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_surrogate_tolerance(&mut self, value: f64) -> PyResult<()> {
-        check_nonneg_finite("surrogate_tolerance", value)?;
-        self.inner.surrogate_tolerance = value;
-        Ok(())
+        Ok(self
+            .inner
+            .try_update(|cfg| cfg.surrogate_tolerance = value)?)
     }
 
     // --- Budget, stop & stall / escape mechanisms ---
@@ -2435,11 +2230,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_max_hops(&mut self, value: Option<usize>) -> PyResult<()> {
-        if let Some(v) = value {
-            check_usize_ge_one("max_hops", v)?;
-        }
-        self.inner.max_hops = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.max_hops = value)?)
     }
 
     #[getter]
@@ -2449,15 +2240,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_target_energy(&mut self, value: Option<f64>) -> PyResult<()> {
-        if let Some(v) = value
-            && !v.is_finite()
-        {
-            return Err(crate::python::errors::invalid_argument(
-                "target_energy must be finite",
-            ));
-        }
-        self.inner.target_energy = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.target_energy = value)?)
     }
 
     #[getter]
@@ -2497,9 +2280,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_md_escape_dt(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("md_escape_dt", value)?;
-        self.inner.md_escape_dt = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.md_escape_dt = value)?)
     }
 
     #[getter]
@@ -2509,9 +2290,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_md_escape_kinetic(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("md_escape_kinetic", value)?;
-        self.inner.md_escape_kinetic = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.md_escape_kinetic = value)?)
     }
 
     #[getter]
@@ -2521,9 +2300,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_md_escape_minima(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("md_escape_minima", value)?;
-        self.inner.md_escape_minima = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.md_escape_minima = value)?)
     }
 
     #[getter]
@@ -2533,9 +2310,9 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_md_escape_max_steps(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("md_escape_max_steps", value)?;
-        self.inner.md_escape_max_steps = value;
-        Ok(())
+        Ok(self
+            .inner
+            .try_update(|cfg| cfg.md_escape_max_steps = value)?)
     }
 
     #[getter]
@@ -2585,9 +2362,9 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_escape_lanczos_steps(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("escape_lanczos_steps", value)?;
-        self.inner.escape_lanczos_steps = value;
-        Ok(())
+        Ok(self
+            .inner
+            .try_update(|cfg| cfg.escape_lanczos_steps = value)?)
     }
 
     #[getter]
@@ -2597,9 +2374,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_escape_epsilon(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("escape_epsilon", value)?;
-        self.inner.escape_epsilon = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.escape_epsilon = value)?)
     }
 
     #[getter]
@@ -2609,9 +2384,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_escape_amplitude(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("escape_amplitude", value)?;
-        self.inner.escape_amplitude = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.escape_amplitude = value)?)
     }
 
     #[getter]
@@ -2621,9 +2394,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_escape_overshoot(&mut self, value: f64) -> PyResult<()> {
-        check_nonneg_finite("escape_overshoot", value)?;
-        self.inner.escape_overshoot = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.escape_overshoot = value)?)
     }
 
     #[getter]
@@ -2633,9 +2404,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_escape_max_climb(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("escape_max_climb", value)?;
-        self.inner.escape_max_climb = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.escape_max_climb = value)?)
     }
 
     #[getter]
@@ -2655,9 +2424,9 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_escape_stall_factor(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("escape_stall_factor", value)?;
-        self.inner.escape_stall_factor = value;
-        Ok(())
+        Ok(self
+            .inner
+            .try_update(|cfg| cfg.escape_stall_factor = value)?)
     }
 
     #[getter]
@@ -2688,6 +2457,47 @@ impl PyClusterConfig {
     #[setter]
     fn set_tabu_capacity(&mut self, value: usize) {
         self.inner.tabu_capacity = value;
+    }
+
+    /// How a distance-keyed stall is counted. `empty_funnel` is the default.
+    #[getter]
+    fn stall_count(&self) -> &'static str {
+        stall_count_to_str(self.inner.stall_count)
+    }
+
+    #[setter]
+    fn set_stall_count(&mut self, value: &str) -> PyResult<()> {
+        self.inner.stall_count = parse_stall_count(value)?;
+        Ok(())
+    }
+
+    /// What a climb with no gradient does in a stall draw beside another arm.
+    /// `fallthrough` is the default.
+    /// A call plateau uses it only when `plateau_climb` is `follow`.
+    #[getter]
+    fn gradient_free_climb(&self) -> &'static str {
+        gradient_free_climb_to_str(self.inner.gradient_free_climb)
+    }
+
+    #[setter]
+    fn set_gradient_free_climb(&mut self, value: &str) -> PyResult<()> {
+        self.inner.gradient_free_climb = parse_gradient_free_climb(value)?;
+        Ok(())
+    }
+
+    /// Whether a call-plateau leave follows `gradient_free_climb`.
+    /// `directed` is the default and keeps the directed leave.
+    /// Beside an armed cap turn, `directed` keeps the climb in the leave draw.
+    /// `follow` uses the climb choice on that leave.
+    #[getter]
+    fn plateau_climb(&self) -> &'static str {
+        plateau_climb_to_str(self.inner.plateau_climb)
+    }
+
+    #[setter]
+    fn set_plateau_climb(&mut self, value: &str) -> PyResult<()> {
+        self.inner.plateau_climb = parse_plateau_climb(value)?;
+        Ok(())
     }
 
     #[getter]
@@ -2802,9 +2612,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_jump_steps(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("jump_steps", value)?;
-        self.inner.jump_steps = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.jump_steps = value)?)
     }
 
     #[getter]
@@ -2814,9 +2622,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_jump_step(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("jump_step", value)?;
-        self.inner.jump_step = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.jump_step = value)?)
     }
 
     #[getter]
@@ -2846,9 +2652,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_path_images(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("path_images", value)?;
-        self.inner.path_images = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.path_images = value)?)
     }
 
     // --- Symmetry & surface hops ---
@@ -2910,9 +2714,9 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_symmetrise_core_fraction(&mut self, value: f64) -> PyResult<()> {
-        check_unit_half_open_pos("symmetrise_core_fraction", value)?;
-        self.inner.symmetrise_core_fraction = value;
-        Ok(())
+        Ok(self
+            .inner
+            .try_update(|cfg| cfg.symmetrise_core_fraction = value)?)
     }
 
     /// Project onto detected operations, and scan every order the point count can hold.
@@ -2933,9 +2737,9 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_symmetry_tolerance(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("symmetry_tolerance", value)?;
-        self.inner.symmetry_tolerance = value;
-        Ok(())
+        Ok(self
+            .inner
+            .try_update(|cfg| cfg.symmetry_tolerance = value)?)
     }
 
     #[getter]
@@ -2945,9 +2749,9 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_symmetry_merge_radius(&mut self, value: f64) -> PyResult<()> {
-        check_pos_finite("symmetry_merge_radius", value)?;
-        self.inner.symmetry_merge_radius = value;
-        Ok(())
+        Ok(self
+            .inner
+            .try_update(|cfg| cfg.symmetry_merge_radius = value)?)
     }
 
     #[getter]
@@ -3012,8 +2816,10 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_continuous_symmetry(&mut self, value: &Bound<'_, PyAny>) -> PyResult<()> {
-        self.inner.continuous_symmetry = parse_continuous_symmetry(value)?;
-        Ok(())
+        let symmetry = parse_continuous_symmetry(value)?;
+        Ok(self
+            .inner
+            .try_update(|cfg| cfg.continuous_symmetry = symmetry)?)
     }
 
     #[getter]
@@ -3035,9 +2841,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_replicas(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("replicas", value)?;
-        self.inner.replicas = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.replicas = value)?)
     }
 
     #[getter]
@@ -3047,9 +2851,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_swap_period(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("swap_period", value)?;
-        self.inner.swap_period = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.swap_period = value)?)
     }
 
     #[getter]
@@ -3069,13 +2871,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_ladder_top(&mut self, value: f64) -> PyResult<()> {
-        if !value.is_finite() || value < 1.0 {
-            return Err(crate::python::errors::invalid_argument(
-                "ladder_top must be finite and at least 1.0",
-            ));
-        }
-        self.inner.ladder_top = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.ladder_top = value)?)
     }
 
     #[getter]
@@ -3096,9 +2892,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_ladder_window(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("ladder_window", value)?;
-        self.inner.ladder_window = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.ladder_window = value)?)
     }
 
     #[getter]
@@ -3118,9 +2912,9 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_ladder_target_accept(&mut self, value: f64) -> PyResult<()> {
-        check_unit_open("ladder_target_accept", value)?;
-        self.inner.ladder_target_accept = value;
-        Ok(())
+        Ok(self
+            .inner
+            .try_update(|cfg| cfg.ladder_target_accept = value)?)
     }
 
     #[getter]
@@ -3193,9 +2987,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_funnel_period(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("funnel_period", value)?;
-        self.inner.funnel_period = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.funnel_period = value)?)
     }
 
     #[getter]
@@ -3225,9 +3017,7 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_superbasin_period(&mut self, value: usize) -> PyResult<()> {
-        check_usize_ge_one("superbasin_period", value)?;
-        self.inner.superbasin_period = value;
-        Ok(())
+        Ok(self.inner.try_update(|cfg| cfg.superbasin_period = value)?)
     }
 
     #[getter]
@@ -3272,12 +3062,12 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_two_phase(&mut self, value: &Bound<'_, PyAny>) -> PyResult<()> {
-        if value.is_none() {
-            self.inner.two_phase = None;
-            return Ok(());
-        }
-        self.inner.two_phase = Some(parse_two_phase(value)?);
-        Ok(())
+        let phase = if value.is_none() {
+            None
+        } else {
+            Some(parse_two_phase(value)?)
+        };
+        Ok(self.inner.try_update(|cfg| cfg.two_phase = phase)?)
     }
 
     /// Per-replica two-phase relaxation schedules for communicating searches.
@@ -3293,9 +3083,8 @@ impl PyClusterConfig {
     #[setter]
     fn set_surfaces(&mut self, value: &Bound<'_, PyAny>) -> PyResult<()> {
         let items: Vec<Bound<'_, PyAny>> = value.extract()?;
-        let parsed: PyResult<Vec<TwoPhase>> = items.iter().map(parse_two_phase).collect();
-        self.inner.surfaces = parsed?;
-        Ok(())
+        let parsed: Vec<TwoPhase> = items.iter().map(parse_two_phase).collect::<PyResult<_>>()?;
+        Ok(self.inner.try_update(|cfg| cfg.surfaces = parsed)?)
     }
 
     /// Optional lattice-reoccupation stage configuration dict or `None`.
@@ -3310,12 +3099,12 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_reoccupy(&mut self, value: &Bound<'_, PyAny>) -> PyResult<()> {
-        if value.is_none() {
-            self.inner.reoccupy = None;
-            return Ok(());
-        }
-        self.inner.reoccupy = Some(parse_reoccupy(self.inner.n_points, value)?);
-        Ok(())
+        let lattice = if value.is_none() {
+            None
+        } else {
+            Some(parse_reoccupy(self.inner.n_points, value)?)
+        };
+        Ok(self.inner.try_update(|cfg| cfg.reoccupy = lattice)?)
     }
 
     /// Optional Hamiltonian Monte Carlo escape configuration dict or `None`.
@@ -3330,12 +3119,12 @@ impl PyClusterConfig {
 
     #[setter]
     fn set_hmc(&mut self, value: &Bound<'_, PyAny>) -> PyResult<()> {
-        if value.is_none() {
-            self.inner.hmc = None;
-            return Ok(());
-        }
-        self.inner.hmc = Some(parse_hmc(self.inner.n_points, value)?);
-        Ok(())
+        let hop = if value.is_none() {
+            None
+        } else {
+            Some(parse_hmc(self.inner.n_points, value)?)
+        };
+        Ok(self.inner.try_update(|cfg| cfg.hmc = hop)?)
     }
 
     /// The call that built the configuration. Settings changed since then do

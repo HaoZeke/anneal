@@ -286,7 +286,7 @@ impl Fingerprint for CoordinationKde {
             let mut acc = 0.0;
             for ci in &c {
                 let d = ci - b;
-                acc += (-d * d / two_s2).exp();
+                acc += rgsafemath_core::exp_certified(-d * d / two_s2);
             }
             h[k] = acc;
         }
@@ -1296,7 +1296,7 @@ mod featomic_tests {
         // symmetry accidentally zeroes a component.
         let mut x: Vec<f64> = base[..3 * n].to_vec();
         for (i, v) in x.iter_mut().enumerate() {
-            *v += 0.03 * ((i as f64 * 7.3).sin());
+            *v += 0.03 * (rgsafemath_core::sin_certified(i as f64 * 7.3));
         }
         let xa = Array1::from(x.clone());
         let d = f.describe(xa.view(), true);
@@ -1342,7 +1342,9 @@ mod featomic_tests {
             let x: Vec<f64> = base
                 .iter()
                 .enumerate()
-                .map(|(i, v)| v + 0.05 * ((i as f64 * 3.1 + k as f64 * 1.7).sin()))
+                .map(|(i, v)| {
+                    v + 0.05 * (rgsafemath_core::sin_certified(i as f64 * 3.1 + k as f64 * 1.7))
+                })
                 .collect();
             let c = cv.describe(Array1::from(x).view());
             assert_eq!(c.len(), 1);

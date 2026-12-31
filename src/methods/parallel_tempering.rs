@@ -71,10 +71,10 @@ pub fn estimate_log_z_ratio(hot_energies: &[f64], t_cold: f64, t_hot: f64) -> (f
         .fold(f64::NEG_INFINITY, f64::max);
     let scaled: Vec<f64> = log_weights
         .iter()
-        .map(|weight| (weight - max_log_weight).exp())
+        .map(|weight| rgsafemath_core::exp_certified(weight - max_log_weight))
         .collect();
     let mean = scaled.iter().sum::<f64>() / scaled.len() as f64;
-    let estimate = max_log_weight + mean.ln();
+    let estimate = max_log_weight + rgsafemath_core::ln_certified(mean);
     if scaled.len() < 2 {
         return (estimate, 0.0);
     }
@@ -96,7 +96,7 @@ pub fn geometric_ladder(t_cold: f64, t_hot: f64, n_chains: usize) -> Vec<f64> {
     (0..n_chains)
         .map(|i| {
             let r = i as f64 / (n_chains - 1) as f64;
-            t_cold * (t_hot / t_cold).powf(r)
+            t_cold * rgsafemath_core::pow_certified(t_hot / t_cold, r)
         })
         .collect()
 }

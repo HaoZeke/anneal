@@ -219,10 +219,12 @@ impl FunnelModel {
         let amp2 = self.amplitude * self.amplitude;
         let ell2 = self.length_scale * self.length_scale;
         match (a_root, b_root) {
-            (Some(p), Some(q)) => amp2 * (-hellinger2_roots(p, q) / ell2).exp(),
+            (Some(p), Some(q)) => {
+                amp2 * rgsafemath_core::exp_certified(-hellinger2_roots(p, q) / ell2)
+            }
             _ => {
                 let d2: f64 = a.iter().zip(b.iter()).map(|(u, v)| (u - v) * (u - v)).sum();
-                amp2 * (-0.5 * d2 / ell2).exp()
+                amp2 * rgsafemath_core::exp_certified(-0.5 * d2 / ell2)
             }
         }
     }
@@ -701,7 +703,7 @@ impl FunnelModel {
             let mills = inverse_mills_lower(gamma);
             let truncation = (mills * (gamma + mills)).clamp(0.0, 1.0);
             let retained = (1.0 - rho2 * truncation).max(f64::MIN_POSITIVE);
-            information -= 0.5 * retained.ln();
+            information -= 0.5 * rgsafemath_core::ln_certified(retained);
             samples += 1;
         }
         if samples == 0 {
@@ -1095,7 +1097,7 @@ fn hellinger2(p: &[f64], q: &[f64]) -> f64 {
 fn mes_given_min(mean: f64, sd: f64, eta: f64) -> f64 {
     let gamma = (mean - eta) / sd;
     let cdf = normal_cdf(gamma).clamp(1e-15, 1.0 - 1e-15);
-    (gamma * normal_pdf(gamma)) / (2.0 * cdf) - cdf.ln()
+    (gamma * normal_pdf(gamma)) / (2.0 * cdf) - rgsafemath_core::ln_certified(cdf)
 }
 
 pub(crate) fn inverse_mills_lower(value: f64) -> f64 {
@@ -1180,7 +1182,7 @@ pub(crate) fn positive_definite_log_determinant(matrix: &Array2<f64>) -> Option<
     })?;
     Some(
         2.0 * (0..cholesky.nrows())
-            .map(|i| cholesky[[i, i]].ln())
+            .map(|i| rgsafemath_core::ln_certified(cholesky[[i, i]]))
             .sum::<f64>(),
     )
 }
@@ -1197,13 +1199,14 @@ fn xorshift64(state: &mut u64) -> u64 {
 fn unit_normal(state: &mut u64) -> f64 {
     let u1 = ((xorshift64(state) as f64) / (u64::MAX as f64)).clamp(1e-12, 1.0);
     let u2 = (xorshift64(state) as f64) / (u64::MAX as f64);
-    (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+    (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+        * rgsafemath_core::cos_certified(std::f64::consts::TAU * u2)
 }
 
 /// Standard normal density, shared with `crate::gpr` so both acquisition
 /// surfaces use one implementation.
 pub(crate) fn normal_pdf(z: f64) -> f64 {
-    (-0.5 * z * z).exp() / (std::f64::consts::TAU).sqrt()
+    rgsafemath_core::exp_certified(-0.5 * z * z) / (std::f64::consts::TAU).sqrt()
 }
 
 /// Standard normal distribution function.

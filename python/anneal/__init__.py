@@ -136,8 +136,9 @@ else:
     class Bounds(metaclass=_BoundsMeta):
         """A box ``low <= x <= high`` with a ``slack`` on its faces.
 
-        A pair of different lengths, an inverted pair, a coordinate that is
-        not a number or a negative or NaN ``slack`` raises ``BoundsError``.
+        An empty pair, a pair of different lengths, an inverted pair, and a
+        coordinate or a ``slack`` that is not finite raise ``BoundsError``, as
+        does a negative ``slack``.
         The value is the ``Bounds`` of the ``eindir-core`` crate, so it is
         what ``PyObjective`` takes.
         """

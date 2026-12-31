@@ -20,7 +20,9 @@
 //! sigma 1 and 1.3, arithmetic-mean mixing and cutoff 20; `-` is plain
 //! Lennard-Jones with cutoff 40.
 
-use anneal_core::methods::cluster_hopping::{Config, Ledger};
+use anneal_core::methods::cluster_hopping::{
+    Config, GradientFreeClimb, Ledger, PlateauClimb, StallCount,
+};
 use anneal_core::methods::cluster_search::search_from;
 use eindir_core::Objective;
 use eindir_core::bounds::Bounds;
@@ -295,6 +297,11 @@ fn apply_overrides(cfg: &mut Config) {
     let Ok(spec) = std::env::var("ANNEAL_PROFILE_SET") else {
         return;
     };
+    apply_profile_set(cfg, &spec);
+}
+
+/// Apply one `field=value` list, the text `ANNEAL_PROFILE_SET` carries.
+fn apply_profile_set(cfg: &mut Config, spec: &str) {
     for item in spec.split(',').filter(|s| !s.is_empty()) {
         let (key, value) = item.split_once('=').expect("field=value");
         let flag = || matches!(value, "1" | "true");
@@ -309,6 +316,34 @@ fn apply_overrides(cfg: &mut Config) {
             "allocate_moves" => cfg.allocate_moves = flag(),
             "depth_reward" => cfg.depth_reward = flag(),
             "tabu_on_stall" => cfg.tabu_on_stall = flag(),
+            "stall_count" => {
+                cfg.stall_count = match value {
+                    "union" => StallCount::Union,
+                    "longer" => StallCount::Longer,
+                    "empty_funnel" => StallCount::EmptyFunnel,
+                    "step" => StallCount::Step,
+                    other => {
+                        panic!("stall_count {other}; expected union, longer, empty_funnel, or step")
+                    }
+                };
+            }
+            "gradient_free_climb" => {
+                cfg.gradient_free_climb = match value {
+                    "fallthrough" => GradientFreeClimb::Fallthrough,
+                    "enter" => GradientFreeClimb::Enter,
+                    "yield" => GradientFreeClimb::Yield,
+                    other => {
+                        panic!("gradient_free_climb {other}; expected fallthrough, enter, or yield")
+                    }
+                };
+            }
+            "plateau_climb" => {
+                cfg.plateau_climb = match value {
+                    "directed" => PlateauClimb::Directed,
+                    "follow" => PlateauClimb::Follow,
+                    other => panic!("plateau_climb {other}; expected directed or follow"),
+                };
+            }
             "angular_moves" => cfg.angular_moves = flag(),
             "jump_on_stall" => cfg.jump_on_stall = flag(),
             "jump_patience" => cfg.jump_patience = count(),
@@ -558,4 +593,88 @@ fn tip4p_lengths(
         }
     }
     Ok((lengths, step_limits))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Config, GradientFreeClimb, PlateauClimb, StallCount, apply_profile_set};
+
+    #[test]
+    fn profile_set_names_stall_count_and_gradient_free_climb() {
+        let mut cfg = Config::recommended(13);
+        assert_eq!(cfg.plateau_climb, PlateauClimb::Directed);
+        apply_profile_set(
+            &mut cfg,
+            "stall_count=step,gradient_free_climb=yield,plateau_climb=follow",
+        );
+        assert_eq!(cfg.stall_count, StallCount::Step);
+        assert_eq!(cfg.gradient_free_climb, GradientFreeClimb::Yield);
+        assert_eq!(cfg.plateau_climb, PlateauClimb::Follow);
+
+        apply_profile_set(
+            &mut cfg,
+            "stall_count=union,gradient_free_climb=enter,plateau_climb=directed",
+        );
+        assert_eq!(cfg.stall_count, StallCount::Union);
+        assert_eq!(cfg.gradient_free_climb, GradientFreeClimb::Enter);
+        assert_eq!(cfg.plateau_climb, PlateauClimb::Directed);
+
+        apply_profile_set(
+            &mut cfg,
+            "stall_count=longer,gradient_free_climb=fallthrough",
+        );
+        assert_eq!(cfg.stall_count, StallCount::Longer);
+        assert_eq!(cfg.gradient_free_climb, GradientFreeClimb::Fallthrough);
+        assert_eq!(cfg.plateau_climb, PlateauClimb::Directed);
+
+        apply_profile_set(
+            &mut cfg,
+            "stall_count=empty_funnel,gradient_free_climb=fallthrough,plateau_climb=follow",
+        );
+        assert_eq!(cfg.stall_count, StallCount::EmptyFunnel);
+        assert_eq!(cfg.gradient_free_climb, GradientFreeClimb::Fallthrough);
+        assert_eq!(cfg.plateau_climb, PlateauClimb::Follow);
+
+        let stall = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            apply_profile_set(&mut Config::recommended(13), "stall_count=nope");
+        }));
+        let stall_msg = panic_text(stall);
+        assert!(
+            stall_msg.contains("stall_count nope"),
+            "profile stall_count rejection was {stall_msg:?}"
+        );
+
+        let climb = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            apply_profile_set(&mut Config::recommended(13), "gradient_free_climb=nope");
+        }));
+        let climb_msg = panic_text(climb);
+        assert!(
+            climb_msg.contains("gradient_free_climb nope"),
+            "profile gradient_free_climb rejection was {climb_msg:?}"
+        );
+
+        let plateau = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            apply_profile_set(&mut Config::recommended(13), "plateau_climb=nope");
+        }));
+        let plateau_msg = panic_text(plateau);
+        assert!(
+            plateau_msg.contains("plateau_climb nope"),
+            "profile plateau_climb rejection was {plateau_msg:?}"
+        );
+    }
+
+    fn panic_text(result: Result<(), Box<dyn std::any::Any + Send>>) -> String {
+        let Err(payload) = result else {
+            return String::new();
+        };
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| {
+                payload
+                    .downcast_ref::<&str>()
+                    .map(|text| (*text).to_owned())
+            })
+            .unwrap_or_default()
+    }
 }

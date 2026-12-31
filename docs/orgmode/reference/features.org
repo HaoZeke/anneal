@@ -122,10 +122,13 @@ cargo check --locked --features capi
 
 * =python=
 
-PyO3 extension. This flag turns =rgsaddle= on. =maturin develop --features python= is the install used by the README quickstart.
+PyO3 extension. This flag turns =rgsaddle= on.
+A development install is =maturin develop=.
+Maturin reads ~[tool.maturin] features~ in =pyproject.toml=, and that list includes =python=.
+A feature flag on the command line replaces that list.
 
 #+begin_src sh
-maturin develop --features python
+maturin develop
 #+end_src
 
 * =python-host=

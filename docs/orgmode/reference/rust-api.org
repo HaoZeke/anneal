@@ -79,6 +79,16 @@ A plain driver panics or aborts on a box, a start or a count that it cannot use.
 - =try_estimate_gle_omega0=, =try_gle_langevin_sa=, =try_gle_langevin_adaptive_sa=, =try_gle_langevin_preconditioned_sa=, =try_additive_independence_sa=, =try_dmc_population_optimize=, =try_run_dmc_population_seeded=, =try_gpmd_optimize=, =try_amsa_optimize=, =try_bfwt_optimize= :: single searches.
 - =try_box_ensemble_optimize=, =try_box_ensemble_optimize_with_coverage=, =try_ensemble_hop_optimize=, =try_ensemble_hop_optimize_with_config=, =try_portfolio_optimize_from=, =try_portfolio_ensemble_optimize= :: ensembles and portfolios.
 
+Constructors and methods have checked forms as well.
+
+- =Config::try_for_scales=, =Config::try_for_points=, =Config::try_recommended_for_pair=, =Config::try_for_molecular=, =Config::try_recommended_molecular=, =Config::try_with_species=, =Config::try_with_rigid_bodies= :: presets of a cluster search.
+- =Config::check_settings=, =Config::try_update= :: the documented range of every setting. =Config::try_update= keeps a change only when the result lies in these ranges.
+- =PairPotential::try_new=, =BinaryLennardJones::try_new=, =SuttonChen::try_new=, =Gupta::try_zinc=, =Tip4pCluster::try_new=, =GminTip4p::try_new= and the other checked constructors of these types :: potentials of too few points, of more than the memory holds, or with a parameter that is no usable number. For a state of the wrong length each type has a checked evaluation, such as =Gupta::try_value_and_gradient=.
+- =potentials::try_rigid_from_ohh=, =potentials::try_energy_ohh=, =potentials::try_block_from_interleaved_gmin=, =potentials::try_interleaved_gmin_from_block= :: coordinates that are not whole molecules.
+- =LogCool::try_new=, =ReciprocalCool::try_new=, =TsallisCool::try_new=, =Gaussian::try_new=, =Cauchy::try_new=, =TsallisVisit::try_new=, =TsallisAccept::try_new= :: schedules, moves and acceptance rules with a parameter that is infinite or NaN.
+
+The cluster searches =cluster_search::search=, =cluster_search::search_from= and their forms with a checkpoint or a history have always returned a result with an error type. They return =SearchError::InvalidConfig= for a setting that they cannot use and =SearchError::InvalidInput= for a start or a potential of another size, before the first call. They still take the values that switch a part off, such as an infinite =Config::screen_margin=.
+
 ** Replica-exchange and barrier tempering
 
 - =IndexProcess=, =Ladder=, =ReplicaMove=, =ReplicaTarget=, =SwapScheme=, =TARGET_SWAP_ACCEPT=, =beta_step_for_acceptance=, =biased_swap_log_ratio=, =swap_log_ratio=, =swap_probability= :: bias-aware replica exchange, non-reversible sweep indexing, and barrier-calibrated temperature ladders.

@@ -73,7 +73,7 @@ pub fn t_des(gap: f64, dim: usize) -> f64 {
 #[inline]
 pub fn t_lo(barrier: f64, budget_remaining: f64) -> f64 {
     let b = barrier.max(0.0);
-    b / (budget_remaining.max(0.0) + EULER_E).ln()
+    b / rgsafemath_core::ln_certified(budget_remaining.max(0.0) + EULER_E)
 }
 
 /// Window nonempty ⇔ barrier * d < 2 * gap * log(B + e).
@@ -81,7 +81,7 @@ pub fn t_lo(barrier: f64, budget_remaining: f64) -> f64 {
 pub fn window_nonempty(gap: f64, dim: usize, barrier: f64, budget_remaining: f64) -> bool {
     let d = (dim.max(1)) as f64;
     let g = gap.max(GAP_EPS);
-    barrier * d < 2.0 * g * (budget_remaining.max(0.0) + EULER_E).ln()
+    barrier * d < 2.0 * g * rgsafemath_core::ln_certified(budget_remaining.max(0.0) + EULER_E)
 }
 
 /// BFWT law: clamp design temperature into the D6∩D7 window.
@@ -134,7 +134,8 @@ fn work(n_evals: usize, n_grads: usize) -> usize {
 fn gaussian<R: Rng>(rng: &mut R) -> f64 {
     let u1 = rng.random::<f64>().max(1e-12);
     let u2 = rng.random::<f64>();
-    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+        * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * u2)
 }
 
 /// Run BFWT Metropolis under a work-unit budget.
@@ -195,7 +196,7 @@ where
         }
         width_mean = (width_mean / dim as f64).max(1e-12);
         let sigma0 = (0.2 * width_mean / (dim as f64).sqrt()).max(SIGMA_FLOOR_FRAC * width_mean);
-        let sigma = (sigma0 * log_scale.exp()).max(1e-14);
+        let sigma = (sigma0 * rgsafemath_core::exp_certified(log_scale)).max(1e-14);
 
         let mut y = x.clone();
         for i in 0..dim {
@@ -216,7 +217,7 @@ where
             true
         } else {
             let t_use = t.max(1e-300);
-            rng.random::<f64>() < (-delta / t_use).exp()
+            rng.random::<f64>() < rgsafemath_core::exp_certified(-delta / t_use)
         };
         rm_n += 1;
         let step = 1.0 / (10.0 + rm_n as f64);

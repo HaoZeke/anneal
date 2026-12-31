@@ -103,7 +103,7 @@ impl BudgetWindowTemperature {
     fn window(&self, gap: f64, remaining: usize) -> (f64, bool) {
         let g = gap.max(1e-12);
         let hi = 2.0 * g / self.dim;
-        let lo = self.barrier / ((remaining.max(1) as f64) + E).ln();
+        let lo = self.barrier / rgsafemath_core::ln_certified((remaining.max(1) as f64) + E);
         let design = self.theta * g / self.dim;
         if lo < hi {
             (design.clamp(lo, hi), false)
@@ -328,7 +328,7 @@ impl Exp3Ix {
     fn next_rates(&self) -> (f64, f64) {
         let arms = self.estimated_losses.len() as f64;
         let round = self.rounds.saturating_add(1) as f64;
-        let eta = (arms.ln() / (arms * round)).sqrt();
+        let eta = (rgsafemath_core::ln_certified(arms) / (arms * round)).sqrt();
         (eta, eta / 2.0)
     }
 
@@ -341,10 +341,10 @@ impl Exp3Ix {
             .map(|loss| -eta * loss)
             .collect::<Vec<_>>();
         let maximum = logits.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let minimum_log_weight = f64::MIN_POSITIVE.ln();
+        let minimum_log_weight = rgsafemath_core::ln_certified(f64::MIN_POSITIVE);
         let weights = logits
             .iter()
-            .map(|logit| (*logit - maximum).max(minimum_log_weight).exp())
+            .map(|logit| rgsafemath_core::exp_certified((*logit - maximum).max(minimum_log_weight)))
             .collect::<Vec<_>>();
         let total = weights.iter().sum::<f64>();
         weights.into_iter().map(|weight| weight / total).collect()

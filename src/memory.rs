@@ -4,9 +4,12 @@
 //! allocator aborts the process when it cannot give one, and a length that
 //! overflows `usize` panics in a debug build and wraps in a release build.
 //! These functions turn both into a value the caller can report. They set no
-//! largest `n`: a request is refused only when the arithmetic overflows or
-//! the allocator says no. What a search needs is computed from what it
-//! allocates ([`first_hop_bytes`]), not from a round number.
+//! largest `n`: a request is refused only when the arithmetic overflows, the
+//! allocator says no, or the request is over [`BACKED_MULTIPLE`] times the memory
+//! of the machine. The last rule is for macOS, whose allocator grants address
+//! space that nothing backs and whose kernel kills the process that writes
+//! it. What a search needs is computed from what it allocates
+//! ([`first_hop_bytes`]), not from a round number.
 
 use std::collections::TryReserveError;
 use std::mem::size_of;
@@ -16,7 +19,8 @@ use std::mem::size_of;
 pub enum SizeError {
     /// The length does not fit in `usize`.
     Overflow,
-    /// The allocator would not give this many bytes.
+    /// The allocator would not give this many bytes, or the machine cannot
+    /// back them.
     Unavailable {
         /// Bytes asked for.
         bytes: usize,
@@ -28,7 +32,7 @@ impl std::fmt::Display for SizeError {
         match self {
             Self::Overflow => f.write_str("the length does not fit in a machine word"),
             Self::Unavailable { bytes } => {
-                write!(f, "the allocator would not give {bytes} bytes")
+                write!(f, "{bytes} bytes are more than this machine can give")
             }
         }
     }
@@ -49,6 +53,50 @@ pub fn pair_count(n_points: usize) -> Result<usize, SizeError> {
     Ok(ordered / 2)
 }
 
+/// A request for more than this many times the physical memory is refused.
+///
+/// Memory that is swapped out or compressed can hold more than the machine
+/// has, so a request somewhat above its memory is left to the system.
+pub const BACKED_MULTIPLE: usize = 8;
+
+/// Bytes of physical memory, where the system tells.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn physical_bytes() -> Option<usize> {
+    use std::ffi::{c_int, c_long};
+
+    // _SC_PAGESIZE and _SC_PHYS_PAGES of <unistd.h>.
+    #[cfg(target_os = "linux")]
+    const NAMES: (c_int, c_int) = (30, 85);
+    #[cfg(target_os = "macos")]
+    const NAMES: (c_int, c_int) = (29, 200);
+    unsafe extern "C" {
+        safe fn sysconf(name: c_int) -> c_long;
+    }
+    let page = usize::try_from(sysconf(NAMES.0)).ok()?;
+    let pages = usize::try_from(sysconf(NAMES.1)).ok()?;
+    page.checked_mul(pages).filter(|&bytes| bytes > 0)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn physical_bytes() -> Option<usize> {
+    None
+}
+
+/// Most bytes that one request may ask for on this machine.
+fn most_bytes() -> usize {
+    physical_bytes().map_or(usize::MAX, |bytes| bytes.saturating_mul(BACKED_MULTIPLE))
+}
+
+/// Ask for `bytes` and give them back. Nothing is written.
+fn reserve_bytes(bytes: usize) -> Result<(), SizeError> {
+    if bytes > most_bytes() {
+        return Err(SizeError::Unavailable { bytes });
+    }
+    Vec::<u8>::new()
+        .try_reserve_exact(bytes)
+        .map_err(|_: TryReserveError| SizeError::Unavailable { bytes })
+}
+
 /// Ask the allocator for `count` vectors of `len` numbers at once, then give
 /// them back. Nothing is written.
 pub fn reserve_vectors(len: usize, count: usize) -> Result<(), SizeError> {
@@ -56,10 +104,7 @@ pub fn reserve_vectors(len: usize, count: usize) -> Result<(), SizeError> {
         .checked_mul(size_of::<f64>())
         .and_then(|bytes| bytes.checked_mul(count))
         .ok_or(SizeError::Overflow)?;
-    let mut probe: Vec<u8> = Vec::new();
-    probe
-        .try_reserve_exact(bytes)
-        .map_err(|_: TryReserveError| SizeError::Unavailable { bytes })
+    reserve_bytes(bytes)
 }
 
 /// The vectors the first hop of a cluster search holds, by owner.
@@ -183,20 +228,16 @@ pub fn first_hop_bytes(n_points: usize, len: usize) -> Result<usize, SizeError> 
 /// The size is [`first_hop_bytes`]. Nothing is written, so the call costs
 /// no more than the allocator takes to answer.
 pub fn reserve_working_set(n_points: usize, len: usize) -> Result<(), SizeError> {
-    let bytes = first_hop_bytes(n_points, len)?;
-    let mut probe: Vec<u8> = Vec::new();
-    probe
-        .try_reserve_exact(bytes)
-        .map_err(|_: TryReserveError| SizeError::Unavailable { bytes })
+    reserve_bytes(first_hop_bytes(n_points, len)?)
 }
 
 /// A vector of `len` zeros, or the reason it cannot exist.
 pub fn try_zeros(len: usize) -> Result<Vec<f64>, SizeError> {
+    let bytes = len.saturating_mul(size_of::<f64>());
+    reserve_bytes(bytes)?;
     let mut out: Vec<f64> = Vec::new();
     out.try_reserve_exact(len)
-        .map_err(|_| SizeError::Unavailable {
-            bytes: len.saturating_mul(size_of::<f64>()),
-        })?;
+        .map_err(|_| SizeError::Unavailable { bytes })?;
     out.resize(len, 0.0);
     Ok(out)
 }
@@ -289,6 +330,23 @@ mod tests {
             reserve_vectors(1 << 52, 2),
             Err(SizeError::Unavailable { bytes: 1 << 56 })
         );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn a_request_far_beyond_the_memory_of_the_machine_is_refused() {
+        // A page count or a page size read from the wrong name is far off.
+        let physical = physical_bytes().unwrap();
+        assert!((1 << 28..1 << 46).contains(&physical), "{physical}");
+        assert!(physical.is_multiple_of(4096));
+        assert_eq!(most_bytes(), physical * BACKED_MULTIPLE);
+
+        let bytes = most_bytes() + 8;
+        let refused = SizeError::Unavailable { bytes };
+        assert_eq!(reserve_bytes(bytes), Err(refused));
+        assert_eq!(reserve_vectors(bytes / 8, 1), Err(refused));
+        assert_eq!(try_zeros(bytes / 8), Err(refused));
+        reserve_bytes(physical / 4).unwrap();
     }
 
     #[test]

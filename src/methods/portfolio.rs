@@ -282,7 +282,7 @@ impl ContractionPosterior {
         let prior_sd = 0.5 * std::f64::consts::LN_2 / per_wu;
         Self {
             kappa: 4.0,
-            mu: 0.965f64.ln() / per_wu,
+            mu: rgsafemath_core::ln_certified(0.965f64) / per_wu,
             alpha: 2.0,
             beta: 2.0 * prior_sd * prior_sd,
         }
@@ -1390,7 +1390,7 @@ fn metropolis(delta: f64, temp: f64, rng: &mut StdRng) -> bool {
     if !delta.is_finite() {
         return false;
     }
-    rng.random::<f64>() < (-delta / temp.max(METROPOLIS_FLOOR)).exp()
+    rng.random::<f64>() < rgsafemath_core::exp_certified(-delta / temp.max(METROPOLIS_FLOOR))
 }
 
 /// Compensated ΔE for acceptance (eindir two-sum channel).
@@ -1439,7 +1439,8 @@ where
 }
 
 fn ladder_temperature(temp0: f64, generation: usize) -> f64 {
-    (temp0 * std::f64::consts::LN_2 / ((generation + 2) as f64).ln()).max(1e-9)
+    (temp0 * std::f64::consts::LN_2 / rgsafemath_core::ln_certified((generation + 2) as f64))
+        .max(1e-9)
 }
 
 fn archive_temp0(ledger: &BudgetLedger) -> f64 {
@@ -2207,7 +2208,8 @@ fn dual_accept_prob(delta: f64, temperature_step: f64, accept_param: f64) -> f64
     if pqv_temp <= 0.0 {
         return 0.0;
     }
-    (pqv_temp.ln() / (1.0 - accept_param)).exp().clamp(0.0, 1.0)
+    rgsafemath_core::exp_certified(rgsafemath_core::ln_certified(pqv_temp) / (1.0 - accept_param))
+        .clamp(0.0, 1.0)
 }
 
 /// Dual-annealing-style GSA epoch: box-scaled Tsallis cool + strategy
@@ -2545,7 +2547,7 @@ fn bayesian_gle_local_bounds(
         .unwrap_or(fallback_anchor);
     let center = bounds.clip(anchor.view());
     let width_scale = mean_width(bounds) / 10.0;
-    let thermal_spread = pilot.posterior.log_t_init_sd.exp().max(1.0);
+    let thermal_spread = rgsafemath_core::exp_certified(pilot.posterior.log_t_init_sd).max(1.0);
     let scalar_radius =
         (pilot.posterior.sigma_map.abs() * width_scale * (dim.max(1) as f64).sqrt())
             * thermal_spread;
@@ -3142,7 +3144,7 @@ fn run_arm<O, G>(
                 let z: Vec<f64> = (0..d)
                     .map(|_| rand_distr::StandardNormal.sample(rng))
                     .collect();
-                let scale = st.log_scale.exp() * base * reseed_boost;
+                let scale = rgsafemath_core::exp_certified(st.log_scale) * base * reseed_boost;
                 let mut y = st.x.clone();
                 for i in 0..d {
                     let mut acc = 0.0;
@@ -3157,8 +3159,9 @@ fn run_arm<O, G>(
                     continue;
                 }
                 let delta = f_y - st.f_x;
-                let accepted =
-                    delta <= 0.0 || (temp > 0.0 && rng.random::<f64>() < (-delta / temp).exp());
+                let accepted = delta <= 0.0
+                    || (temp > 0.0
+                        && rng.random::<f64>() < rgsafemath_core::exp_certified(-delta / temp));
                 st.rm_n += 1;
                 let a = if accepted { 1.0 } else { 0.0 };
                 // Diminishing adaptation keeps the chain ergodic.
@@ -5572,7 +5575,7 @@ where
                 // Work-normalized: this slice spent `spent` units to
                 // contract the improvement by delta/prev.
                 let spent = ledger.used_get().saturating_sub(used_before).max(1);
-                contraction.observe((delta / prev).ln() / spent as f64);
+                contraction.observe(rgsafemath_core::ln_certified(delta / prev) / spent as f64);
             }
             prev_polish_delta = Some(delta);
         }

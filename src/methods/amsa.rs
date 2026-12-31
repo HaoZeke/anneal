@@ -264,7 +264,7 @@ where
             let z: Vec<f64> = (0..d)
                 .map(|_| rand_distr::StandardNormal.sample(&mut rng))
                 .collect();
-            let scale = st.log_scale.exp() * base * reseed_boost;
+            let scale = rgsafemath_core::exp_certified(st.log_scale) * base * reseed_boost;
             let mut y = st.x.clone();
             if rng.random::<f64>() < TAIL_JUMP_PROB {
                 // Per-coordinate Cauchy displacements in raw coordinates:
@@ -274,7 +274,7 @@ where
                 for i in 0..d {
                     let w = (bounds.high[i] - bounds.low[i]).abs().max(1e-12);
                     let u: f64 = rng.random::<f64>();
-                    let c = (std::f64::consts::PI * (u - 0.5)).tan();
+                    let c = rgsafemath_core::tan_certified(std::f64::consts::PI * (u - 0.5));
                     y[i] += 0.1 * w * c.clamp(-TAIL_JUMP_CAP, TAIL_JUMP_CAP);
                 }
             } else {
@@ -293,8 +293,9 @@ where
                 continue;
             }
             let delta = f_y - st.f_x;
-            let accepted =
-                delta <= 0.0 || (temp > 0.0 && rng.random::<f64>() < (-delta / temp).exp());
+            let accepted = delta <= 0.0
+                || (temp > 0.0
+                    && rng.random::<f64>() < rgsafemath_core::exp_certified(-delta / temp));
             st.rm_n += 1;
             let a = if accepted { 1.0 } else { 0.0 };
             st.log_scale += (a - AM_ALPHA_TARGET) / (st.rm_n as f64).sqrt();

@@ -201,7 +201,7 @@ pub fn apply_with(
             }
             // Exponential falloff in units of the structure's own spacing, so
             // the operator carries no length of its own.
-            let k_ij = p.k0 * (-p.alpha * (r / scale - 1.0)).exp();
+            let k_ij = p.k0 * rgsafemath_core::exp_certified(-p.alpha * (r / scale - 1.0));
             // Relative displacement projected on the pair direction: only the
             // stretching part of the motion is resisted.
             let mut du = 0.0;
@@ -253,7 +253,7 @@ pub fn dense(x: ArrayView1<f64>, n: usize, scale: f64) -> Array2<f64> {
             for c in u.iter_mut() {
                 *c /= r;
             }
-            let k_ij = K0 * (-ALPHA * (r / scale - 1.0)).exp();
+            let k_ij = K0 * rgsafemath_core::exp_certified(-ALPHA * (r / scale - 1.0));
             // The pair block is k u u^T tensored with [[1, -1], [-1, 1]].
             for a in 0..3 {
                 for b in 0..3 {

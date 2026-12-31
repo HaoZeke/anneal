@@ -1344,7 +1344,7 @@ where
 }
 
 fn spin_atom(point: &mut Array1<f64>, atom: usize, origin: [f64; 3], axis: [f64; 3], angle: f64) {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = rgsafemath_core::sincos_certified(angle);
     let v = [
         point[3 * atom] - origin[0],
         point[3 * atom + 1] - origin[1],

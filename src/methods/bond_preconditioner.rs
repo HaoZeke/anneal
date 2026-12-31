@@ -75,7 +75,7 @@ impl BondPreconditioner {
                 if r >= CUTOFF * bond {
                     continue;
                 }
-                let w = (-DECAY * (r / bond - 1.0)).exp();
+                let w = rgsafemath_core::exp_certified(-DECAY * (r / bond - 1.0));
                 p[i * atoms + j] -= w;
                 p[j * atoms + i] -= w;
                 p[i * atoms + i] += w;

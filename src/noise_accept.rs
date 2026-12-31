@@ -108,7 +108,11 @@ impl OsaAccept {
                 };
             }
             let exponent = -2.0 * (c + half) * (c_prev + half) * inv_var;
-            let a = if exponent >= 0.0 { 1.0 } else { exponent.exp() };
+            let a = if exponent >= 0.0 {
+                1.0
+            } else {
+                rgsafemath_core::exp_certified(exponent)
+            };
             if rng.random::<f64>() < a {
                 return OsaResult {
                     accepted: true,

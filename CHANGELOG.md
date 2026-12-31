@@ -6,6 +6,100 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 <!-- towncrier release notes start -->
 
+## [0.18.0](https://github.com/HaoZeke/anneal/tree/v0.18.0) - 2026-12-31
+
+### Added
+
+- ``Config::try_for_scales``, ``Config::try_with_species``, ``Config::try_with_rigid_bodies`` and ``Config::try_recommended_for_pair`` are the checked forms of the cluster presets.
+  ``Config::try_update`` changes settings and keeps the change only when ``Config::check_settings`` finds every setting in its documented range.
+  The built-in potentials, the coordinate helpers of water and the annealing schedules and moves have ``try_`` forms that return an ``InputError``.
+  ``InputError::MissingKernels`` and ``SearchError::InvalidInput`` are new.
+- ``Config::gradient_free_climb`` chooses what a climb with no gradient
+  does in a stall draw beside another arm.
+  A call plateau uses this choice only under ``PlateauClimb::Follow``.
+  ``GradientFreeClimb::Fallthrough`` is the default.
+  A lone climb still clears the stall clock under every choice.
+  A directed multi-species seat move still clears it under every choice.
+  Under Fallthrough, the climb leaves the clock for another ready arm.
+  Fallthrough enters the climb when no other arm can answer.
+  Enter clears the clock when that climb is drawn.
+  Yield does not enter from a draw among several arms.
+- ``Config::plateau_climb`` chooses the call-plateau leave.
+  The leave follows ``Config::gradient_free_climb`` when Follow is set.
+  ``PlateauClimb::Directed`` is the default and keeps that leave on the
+  climb.
+  Beside an armed cap, that climb stays in the leave draw.
+  ``PlateauClimb::Follow`` uses the climb choice on the call plateau.
+  Under Follow, Yield and Fallthrough hand a gradient-free climb that
+  cannot move a seat to another armed stall arm.
+  Fallthrough enters the climb when every other arm declines.
+- ``Config::stall_count`` selects the stall quarantine count.
+  ``StallCount::EmptyFunnel`` is the default.
+  Under that default, distance keying leaves the funnel list empty and
+  counts the shelf.
+  ``StallCount::Longer`` counts the longer list under distance keying.
+  Any other keying adds the two lengths.
+  ``StallCount::Union`` counts the shelf plus a funnel the shelf misses.
+  ``StallCount::Step`` counts a distinct funnel inside the merge radius
+  when the escape step misses it.
+  Union treats that funnel as held.
+  With Union, Longer or Step under distance keying, the funnel list also
+  refuses a return on a skipped basin scan.
+
+### Developer
+
+- The Morse M38 packing-screen pin records every warm L-BFGS spend.
+  The four passes are open, solving, refused and audit, in that order.
+  On macOS they spend 1139, 446, 297 and 1095 calls.
+  On every other platform they spend 1014, 389, 297 and 970 calls.
+  Both catalogues reach the published minimum.
+
+### Changed
+
+- anneal-core now uses rgmin 2.3 and eindir-core 0.8.
+  A Rust project can use anneal-core together with rgmin 2.3 again.
+  Rust code that hands its own objective to anneal-core has to use eindir-core 0.8 too, where ``eindir_objective_t`` has the new field ``descriptor``.
+  The functions and types of the C header of anneal-core do not change.
+  The shared library also exports the C functions of eindir-core, and those are now the ones of 0.8: ``eindir_objective_t`` is 8 bytes longer, and ``eindir_objective_new`` returns null for a side that is infinite or not a number and for a pair out of order.
+  In Python, ``anneal.Bounds`` and ``make_bounds`` raise ``BoundsError`` for an infinite side, an empty box and an infinite ``slack``.
+  Before, they built such a box, and its ``contains`` and ``clip`` worked.
+  Every search refused a box with an infinite side or without dimensions, but the ``*_objective`` searches ran with an infinite ``slack``; pass a large finite one instead.
+  ``Bounds.clip`` raises ``ValueError`` for a point of the wrong length, where it panicked before.
+- The workspace now pins ``rgsafemath-core`` 0.25 and routes production elementary math through its certified kernels.
+
+### Fixed
+
+- A cluster search in Rust returns an error for a setting, a start or a potential that it cannot use, before the first call.
+  A ``length_scale`` of NaN, a ``merge_radius`` of 0 or a start of the wrong length ended in a panic, and a ``record_gradient`` of 0 spent the whole budget without a result.
+  ``BinaryLennardJones`` refuses counts whose sum overflows, where ``2**63`` and ``2**63 + 2`` atoms gave a cluster of two.
+  In Python a built-in potential of ``10**14`` points raises ``MemoryError``. It ended the interpreter.
+- Beside an armed cap turn, Directed keeps the climb in the leave draw
+  under every ``gradient_free_climb`` choice.
+- For distance keying, ``Outcome::tabu.0`` by default counts the
+  quarantined shelves on every rung.
+- On macOS a potential or a search of too many points returns ``InputError::Memory``, and ``MemoryError`` in Python.
+  macOS grants address space that it cannot back, so the check passed and the system then killed the process.
+  A request for more than eight times the memory of the machine is now refused.
+- Pixi installs the extension with the features in ``pyproject.toml``.
+  ``ras=True`` runs there instead of raising ``FeatureUnavailableError``.
+- Pytest in a checkout imports ``experiments`` from the repository root.
+  The path is ``pythonpath`` in ``pyproject.toml``.
+- The default distance-keyed stall count is the shelf.
+  The funnel list stays empty, so one stall is one quarantine.
+  The shelf refuses a later accept when that geometry and its energy both
+  match and the move did not improve.
+  Union, Longer, and Step stay available for the count.
+- ``StallCount::Union`` holds every funnel when the radius is positive
+  infinity and a shelf row exists.
+  A parked shelf row is enough for that hold.
+  ``StallCount::Union`` holds only an identical fingerprint when the
+  radius is not a ball.
+  ``StallCount::Step`` holds only an identical fingerprint when the escape
+  step is not a shelf length.
+  A finite radius of at least zero keeps ``tabu_covers``.
+  A valid escape step keeps ``same_distance_geometry``.
+
+
 ## [0.17.2](https://github.com/HaoZeke/anneal/tree/v0.17.2) - 2026-12-29
 
 ### Developer

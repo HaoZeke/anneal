@@ -370,10 +370,11 @@ jobs:
           .venv/bin/python -m pip install "maturin>=1.5,<2" pytest numpy scipy sympy array-api-strict mypy "ase>=3.23,<3.30" "tomli>=2; python_version < '3.11'"
           .venv/bin/python -c "import array_api_strict, mypy, ase"
 
-      # Build graphkey into the live extension so the ras=True mapping tests
-      # exercise ArchiveOutcome instead of accepting the feature-disabled error.
-      - name: maturin develop (python + graphkey)
-        run: .venv/bin/python -m maturin develop --features python,graphkey --pip-path .venv/bin/pip3
+      # graphkey is in [tool.maturin] features. maturin reads that list when
+      # the command line passes no feature flag, so ras=True exercises
+      # ArchiveOutcome instead of the feature-disabled error.
+      - name: maturin develop
+        run: .venv/bin/python -m maturin develop --pip-path .venv/bin/pip3
 
       - name: pytest
         run: .venv/bin/python -m pytest pytest/

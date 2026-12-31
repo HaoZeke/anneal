@@ -6,6 +6,8 @@ use num_traits::Float;
 use rand::Rng;
 use rand_distr::{Cauchy as CauchyDist, Distribution, Normal as NormalDist};
 
+use crate::error::InputError;
+use crate::input;
 use crate::neigh::{BoxConstrained, ContinuousR_n, Neighborhood};
 
 /// A temperature-indexed proposal kernel.
@@ -44,9 +46,24 @@ pub struct Gaussian {
 
 impl Gaussian {
     /// Constructs a Gaussian kernel. Asserts `sigma > 0`.
+    ///
+    /// # Panics
+    ///
+    /// Unless `sigma > 0`. An infinite value passes.
+    /// [`Self::try_new`] returns an error for both.
     pub fn new(sigma: f64) -> Self {
         assert!(sigma > 0.0, "sigma must be positive");
         Self { sigma }
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `sigma` is finite and positive.
+    pub fn try_new(sigma: f64) -> Result<Self, InputError> {
+        input::positive_and_finite("sigma", sigma)?;
+        Ok(Self::new(sigma))
     }
 
     fn step<R: Rng + ?Sized>(&self, dim: usize, rng: &mut R) -> Array1<f64> {
@@ -90,9 +107,24 @@ pub struct Cauchy {
 
 impl Cauchy {
     /// Constructs a Cauchy kernel. Asserts `gamma > 0`.
+    ///
+    /// # Panics
+    ///
+    /// Unless `gamma > 0`. An infinite value passes.
+    /// [`Self::try_new`] returns an error for both.
     pub fn new(gamma: f64) -> Self {
         assert!(gamma > 0.0, "gamma must be positive");
         Self { gamma }
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `gamma` is finite and positive.
+    pub fn try_new(gamma: f64) -> Result<Self, InputError> {
+        input::positive_and_finite("gamma", gamma)?;
+        Ok(Self::new(gamma))
     }
 
     fn step<R: Rng + ?Sized>(&self, dim: usize, rng: &mut R) -> Array1<f64> {
@@ -141,7 +173,9 @@ fn ln_gamma(x: f64) -> f64 {
     ];
     if x < 0.5 {
         let pi = std::f64::consts::PI;
-        return pi.ln() - (pi * x).sin().abs().ln() - ln_gamma(1.0 - x);
+        return rgsafemath_core::ln_certified(pi)
+            - rgsafemath_core::ln_certified(rgsafemath_core::sin_certified(pi * x).abs())
+            - ln_gamma(1.0 - x);
     }
     let x = x - 1.0;
     let mut a = C[0];
@@ -149,7 +183,10 @@ fn ln_gamma(x: f64) -> f64 {
     for (i, &c) in C.iter().enumerate().skip(1) {
         a += c / (x + i as f64);
     }
-    0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + a.ln()
+    0.5 * rgsafemath_core::ln_certified(2.0 * std::f64::consts::PI)
+        + (x + 0.5) * rgsafemath_core::ln_certified(t)
+        - t
+        + rgsafemath_core::ln_certified(a)
 }
 
 /// Generalized (Tsallis) simulated-annealing visiting kernel
@@ -194,9 +231,23 @@ pub struct TsallisVisitParameters {
 
 impl TsallisVisit {
     /// Constructs a Tsallis visit kernel. Asserts `1 < q_v < 3`.
+    ///
+    /// # Panics
+    ///
+    /// Unless `1 < q_v < 3`. [`Self::try_new`] returns an error.
     pub fn new(q_v: f64) -> Self {
         assert!(q_v > 1.0 && q_v < 3.0, "q_v must lie in (1, 3)");
         Self { q_v }
+    }
+
+    /// Checked form of [`Self::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] unless `q_v` lies in (1, 3).
+    pub fn try_new(q_v: f64) -> Result<Self, InputError> {
+        input::visiting_index(q_v)?;
+        Ok(Self::new(q_v))
     }
 
     /// `ln sigma(T, q_v)` of the visiting scale. Near `q_v = 3` the scale
@@ -205,14 +256,15 @@ impl TsallisVisit {
     fn log_sigma(&self, t: f64) -> f64 {
         let qv = self.q_v;
         // SciPy dual_annealing VisitingDistribution constants (qv-dependent).
-        let ln_factor2 = (4.0 - qv) * (qv - 1.0).ln();
+        let ln_factor2 = (4.0 - qv) * rgsafemath_core::ln_certified(qv - 1.0);
         let ln_factor3 = (2.0 - qv) / (qv - 1.0) * std::f64::consts::LN_2;
-        let ln_factor4_p =
-            0.5 * std::f64::consts::PI.ln() + ln_factor2 - ln_factor3 - (3.0 - qv).ln();
+        let ln_factor4_p = 0.5 * rgsafemath_core::ln_certified(std::f64::consts::PI) + ln_factor2
+            - ln_factor3
+            - rgsafemath_core::ln_certified(3.0 - qv);
         // factor6 = pi (1-f5) / sin(pi(1-f5)) / Gamma(2-f5) = Gamma(f5) by Euler reflection.
         let factor5 = 1.0 / (qv - 1.0) - 0.5;
         let ln_factor6 = ln_gamma(factor5);
-        let ln_factor1 = t.ln() / (qv - 1.0);
+        let ln_factor1 = rgsafemath_core::ln_certified(t) / (qv - 1.0);
         let exponent = (qv - 1.0) / (3.0 - qv);
         exponent * (ln_factor4_p + ln_factor1 - ln_factor6)
     }
@@ -222,7 +274,7 @@ impl TsallisVisit {
         let exponent = (self.q_v - 1.0) / (3.0 - self.q_v);
         let ln_sigma = self.log_sigma(t);
         let scale = if ln_sigma.is_finite() {
-            ln_sigma.exp()
+            rgsafemath_core::exp_certified(ln_sigma)
         } else {
             0.0
         };
@@ -238,14 +290,15 @@ impl MoveKernel<f64> for TsallisVisit {
     fn propose<R: Rng + ?Sized>(&self, i: ArrayView1<f64>, t: f64, rng: &mut R) -> Array1<f64> {
         let parameters = self.parameters(t);
         let ln_sigma = self.log_sigma(t);
-        let ln_tail = VISIT_TAIL_LIMIT.ln();
+        let ln_tail = rgsafemath_core::ln_certified(VISIT_TAIL_LIMIT);
         let normal = NormalDist::new(0.0, 1.0).unwrap_or_else(|err| panic!("std normal: {err}"));
         Array1::from_iter(i.iter().map(|&xi| {
             let x: f64 = normal.sample(rng);
             let y: f64 = normal.sample(rng);
             // The prepared scale and exponent are the visiting step. The
             // logarithm is the same product when that form underflows.
-            let direct = parameters.scale * x / y.abs().powf(parameters.exponent);
+            let direct =
+                parameters.scale * x / rgsafemath_core::pow_certified(y.abs(), parameters.exponent);
             let step = if parameters.scale.is_finite()
                 && parameters.scale > 0.0
                 && direct.is_finite()
@@ -253,11 +306,12 @@ impl MoveKernel<f64> for TsallisVisit {
             {
                 direct
             } else {
-                let ln_v = ln_sigma + x.abs().ln() - parameters.exponent * y.abs().ln();
+                let ln_v = ln_sigma + rgsafemath_core::ln_certified(x.abs())
+                    - parameters.exponent * rgsafemath_core::ln_certified(y.abs());
                 let magnitude = if ln_v.is_nan() || ln_v > ln_tail {
                     VISIT_TAIL_LIMIT * rng.random::<f64>()
                 } else {
-                    ln_v.exp()
+                    rgsafemath_core::exp_certified(ln_v)
                 };
                 magnitude.copysign(x)
             };

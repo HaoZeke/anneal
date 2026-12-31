@@ -4,7 +4,9 @@
 
 The Python package =anneal= ships from PyPI as a maturin-built wheel.
 The Rust extension is exposed as the submodule =anneal._core=.
-The package source lives at =python/anneal/= in the repo and is installed via =maturin develop --features python= during development.
+The package source lives at =python/anneal/= in the repo and is installed via =maturin develop= during development.
+The feature list is ~[tool.maturin] features~ in =pyproject.toml=.
+A feature flag on the command line replaces that list.
 
 PEP 561 =py.typed= metadata and =.pyi= stub files cover =anneal=,
 =anneal._core=, =anneal.ase=, =anneal.device=, =anneal.chemfit=,
@@ -66,7 +68,7 @@ plus =screens=, =same_floor=, =artn=, and =best_at= under ~ras=True~).
 Rejected Python input raises a typed exception.
 =anneal.AnnealError= derives from =ValueError=.
 Its subclasses are =InvalidArgumentError=, =BoundsError=, =ConfigError=, =RemovedConfigKeyError=, =NoFiniteStartError= and =FeatureUnavailableError=.
-A working set the allocator refuses raises the builtin =MemoryError=.
+A working set that the allocator refuses, or that is more than eight times the memory of the machine, raises the builtin =MemoryError=.
 The checks are in the Rust core: Python calls the =try_= form of a function and raises the =InputError= that it returns.
 [[file:reference/presets-and-advanced.org][Which call raises which error]] lists the errors of each call.
 =anneal.Bounds= checks its arrays and slack before it builds the =eindir-core= box.
@@ -151,7 +153,7 @@ build/check-cpp
 The =vendor/= directory contains selected path dependencies. Meson leaves
 network access to Cargo. A first build can fetch the remaining packages
 pinned in =Cargo.lock=. For an offline build, populate the Cargo cache
-first and set =CARGO_NET_OFFLINE=true=.
+first and set ~CARGO_NET_OFFLINE=true~.
 
 ** Reproducible static archive
 

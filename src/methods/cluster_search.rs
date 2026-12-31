@@ -1668,7 +1668,30 @@ where
     Ok((outcome, stats))
 }
 
+/// Refuse what a search cannot run before it charges a call.
+fn check_search<O>(
+    objective: &O,
+    cfg: &Config,
+    start: Option<ArrayView1<f64>>,
+) -> Result<(), SearchError>
+where
+    O: DifferentiableObjective<f64> + ?Sized,
+{
+    cfg.validate()
+        .map_err(|err| SearchError::InvalidConfig(err.0))?;
+    cfg.check_potential(eindir_core::Objective::dim(objective))?;
+    if let Some(start) = start {
+        cfg.check_start(start.len())?;
+    }
+    Ok(())
+}
+
 /// Runs a cluster search on `objective` under `ledger`.
+///
+/// A configuration that [`Config::validate`] refuses is
+/// [`SearchError::InvalidConfig`]. A potential or a start whose length is not
+/// that of a state of `cfg` is [`SearchError::InvalidInput`]. Both come back
+/// before the first call.
 ///
 /// The relaxation is this crate's warm-started quasi-Newton one, and its
 /// curvature is deliberately not carried between calls: measured on a cluster,
@@ -1683,6 +1706,7 @@ where
     O: DifferentiableObjective<f64> + ?Sized,
 {
     ledger.assert_named_charges()?;
+    check_search(objective, cfg, None)?;
     let entered = ledger.charges();
     if cfg.polish_on_improve {
         return search_polishing(objective, cfg, ledger, seed);
@@ -1776,6 +1800,7 @@ where
     O: DifferentiableObjective<f64> + ?Sized,
 {
     ledger.assert_named_charges()?;
+    check_search(objective, cfg, Some(start))?;
     let entered = ledger.charges();
     let flexible = cfg.with_flexible_molecules(start);
     let cfg = flexible.as_ref().unwrap_or(cfg);
@@ -2202,6 +2227,7 @@ where
     H: for<'a> FnMut(ChainCheckpoint<'a>) -> CheckpointAction,
 {
     ledger.assert_named_charges()?;
+    check_search(objective, cfg, Some(start))?;
     let entered = ledger.charges();
     let flexible = cfg.with_flexible_molecules(start);
     let cfg = flexible.as_ref().unwrap_or(cfg);
@@ -2269,6 +2295,7 @@ where
     O: DifferentiableObjective<f64> + ?Sized,
 {
     ledger.assert_named_charges()?;
+    check_search(objective, cfg, Some(start))?;
     let flexible = cfg.with_flexible_molecules(start);
     let cfg = flexible.as_ref().unwrap_or(cfg);
     if cfg.polish_on_improve {

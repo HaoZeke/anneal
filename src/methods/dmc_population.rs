@@ -44,7 +44,7 @@ const ARCHIVE_MULT: usize = 2;
 fn sample_cauchy_01<R: Rng>(loc: f64, scale: f64, rng: &mut R) -> f64 {
     for _ in 0..20 {
         let u = rng.random::<f64>().clamp(1e-12, 1.0 - 1e-12);
-        let c = loc + scale * (std::f64::consts::PI * (u - 0.5)).tan();
+        let c = loc + scale * rgsafemath_core::tan_certified(std::f64::consts::PI * (u - 0.5));
         if c > 0.0 && c <= 1.0 {
             return c;
         }
@@ -183,7 +183,7 @@ pub fn walker_weight(energy: f64, e_ref: f64, beta: f64) -> f64 {
     }
     let beta = beta.max(0.0);
     let de = (energy - e_ref).max(0.0);
-    (-beta * de).exp().max(1e-300)
+    rgsafemath_core::exp_certified(-beta * de).max(1e-300)
 }
 
 /// Soft reference energy for branching: blends min and median so mediocre
@@ -227,7 +227,7 @@ pub fn softmax_probs(energies: &[f64], beta: f64) -> Vec<f64> {
     let mut z = 0.0;
     for &e in energies {
         let w = if e.is_finite() {
-            (-beta * (e - e_min)).exp()
+            rgsafemath_core::exp_certified(-beta * (e - e_min))
         } else {
             0.0
         };
@@ -254,7 +254,7 @@ pub fn softmax_entropy(energies: &[f64], beta: f64) -> f64 {
     let mut h = 0.0;
     for &pi in &p {
         if pi > 0.0 {
-            h -= pi * pi.ln();
+            h -= pi * rgsafemath_core::ln_certified(pi);
         }
     }
     h
@@ -275,7 +275,7 @@ pub fn mass_entropy(weights: &[f64]) -> f64 {
     for &w in weights {
         if w.is_finite() && w > 0.0 {
             let p = w / total;
-            h -= p * p.ln();
+            h -= p * rgsafemath_core::ln_certified(p);
         }
     }
     h
@@ -289,7 +289,8 @@ pub fn target_entropy(n: usize, progress: f64, elite_floor: f64) -> f64 {
     let n = n.max(1);
     let rho = progress.clamp(0.0, 1.0);
     let floor_n = elite_floor.clamp(1.0, n as f64);
-    (1.0 - rho) * (n as f64).ln() + rho * floor_n.ln()
+    (1.0 - rho) * rgsafemath_core::ln_certified(n as f64)
+        + rho * rgsafemath_core::ln_certified(floor_n)
 }
 
 /// Safe bisection upper bound \(\beta_{\max}=20\log N / R\) (D8.6).
@@ -304,7 +305,7 @@ pub fn beta_search_max(energies: &[f64]) -> f64 {
     if r <= 0.0 {
         return 0.0;
     }
-    20.0 * (finite.len() as f64).ln() / r
+    20.0 * rgsafemath_core::ln_certified(finite.len() as f64) / r
 }
 
 /// Unique \(\beta^\star=H^{-1}(H_\star)\) by bisection (Corollary D8.4).
@@ -321,7 +322,7 @@ pub fn calibrate_beta(energies: &[f64], h_star: f64) -> f64 {
         .filter(|&&e| (e - e_min).abs() < 1e-15 * (1.0 + e_min.abs()))
         .count()
         .max(1);
-    let h_inf = (m as f64).ln();
+    let h_inf = rgsafemath_core::ln_certified(m as f64);
     // Degenerate spectrum: H is flat → any beta is equivalent; use 0.
     if h0 <= h_inf + 1e-9 {
         return 0.0;
@@ -531,7 +532,8 @@ pub fn diffusion_displace(
                 // Box-Muller
                 let u1 = rng.random::<f64>().max(1e-12);
                 let u2 = rng.random::<f64>();
-                (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+                (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+                    * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * u2)
             };
             y[i] = x[i] - 0.5 * dt * gi + sigma * z;
         }
@@ -540,7 +542,8 @@ pub fn diffusion_displace(
             let z = {
                 let u1 = rng.random::<f64>().max(1e-12);
                 let u2 = rng.random::<f64>();
-                (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+                (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+                    * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * u2)
             };
             y[i] = x[i] + sigma * z;
         }
@@ -727,7 +730,8 @@ where
                     for i in 0..dim {
                         let u1 = rng.random::<f64>().max(1e-12);
                         let u2 = rng.random::<f64>();
-                        let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                        let z = (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+                            * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * u2);
                         y[i] += jitter * z;
                     }
                     reflect_into_box(y.view(), &bounds)
@@ -1083,7 +1087,8 @@ where
             let cr_i = {
                 let u1 = rng.random::<f64>().max(1e-12);
                 let u2 = rng.random::<f64>();
-                let n01 = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                let n01 = (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+                    * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * u2);
                 (mem_cr[r_idx] + 0.1 * n01).clamp(0.0, 1.0)
             };
             let u_accept = rng.random::<f64>();
@@ -1104,7 +1109,8 @@ where
                         let hi = bounds.high[i];
                         let half = 0.5 * (hi - lo).abs().max(1e-12);
                         let t = (rng.random::<f64>() - 0.5) * std::f64::consts::PI * 0.9;
-                        z[i] = snapshot[aidx].pos[i] + half * 0.25 * t.tan();
+                        z[i] =
+                            snapshot[aidx].pos[i] + half * 0.25 * rgsafemath_core::tan_certified(t);
                     }
                     reflect_into_box(z.view(), &bounds)
                 }
@@ -1213,7 +1219,7 @@ where
                         .accept_prob(de, visit_temp.max(1e-12))
                         .clamp(0.0, 1.0)
             } else {
-                meta.u_accept < (-beta * de).exp()
+                meta.u_accept < rgsafemath_core::exp_certified(-beta * de)
             };
             if e.is_finite() && e < best_val {
                 best_val = e;
@@ -1370,8 +1376,8 @@ where
                         for i in 0..dim {
                             let u1 = rng.random::<f64>().max(1e-12);
                             let u2 = rng.random::<f64>();
-                            let z =
-                                (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                            let z = (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+                                * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * u2);
                             y[i] += jit * z;
                         }
                         reflect_into_box(y.view(), &bounds)

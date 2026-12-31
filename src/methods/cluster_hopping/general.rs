@@ -271,7 +271,8 @@ impl MoveTemperature {
 
     /// Metropolis test, then a step of the scale toward one acceptance in five.
     pub fn accept(&mut self, uphill: f64, temperature: f64, draw: f64) -> bool {
-        let ok = uphill <= 0.0 || (temperature > 0.0 && draw < (-uphill / temperature).exp());
+        let ok = uphill <= 0.0
+            || (temperature > 0.0 && draw < rgsafemath_core::exp_certified(-uphill / temperature));
         self.attempts = self.attempts.saturating_add(1);
         if ok {
             self.accepts = self.accepts.saturating_add(1);

@@ -299,7 +299,7 @@ pub fn symmetric_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
             loop {
                 let mut g = d[l];
                 let mut p = (d[l + 1] - g) / (2.0 * e[l]);
-                let mut r = p.hypot(1.0);
+                let mut r = rgsafemath_core::hypot_certified(p, 1.0);
                 if p < 0.0 {
                     r = -r;
                 }
@@ -324,7 +324,7 @@ pub fn symmetric_eigen(a: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
                     s2 = s;
                     g = c * e[i];
                     h = c * p;
-                    r = p.hypot(e[i]);
+                    r = rgsafemath_core::hypot_certified(p, e[i]);
                     e[i + 1] = s * r;
                     s = e[i] / r;
                     c = p / r;
@@ -409,7 +409,7 @@ fn rotation_vector(reference: &[[f64; 3]], current: &[[f64; 3]]) -> [f64; 3] {
     if sine < 1e-15 {
         return scale(v, 2.0);
     }
-    let angle = 2.0 * sine.atan2(q[0]);
+    let angle = 2.0 * rgsafemath_core::atan2_certified(sine, q[0]);
     scale(v, angle / sine)
 }
 
@@ -459,7 +459,10 @@ fn line_rotation(reference: &[[f64; 3]], current: &[[f64; 3]]) -> [f64; 3] {
     if sine < 1e-15 {
         return axis;
     }
-    scale(axis, sine.atan2(dot(from, to)) / sine)
+    scale(
+        axis,
+        rgsafemath_core::atan2_certified(sine, dot(from, to)) / sine,
+    )
 }
 
 impl Tric {
@@ -628,7 +631,7 @@ impl Tric {
             .iter()
             .map(|p| match *p {
                 Primitive::Bond(i, j) => norm(sub(point(x, i), point(x, j))),
-                Primitive::Angle(i, j, k) => cos_angle(x, i, j, k).acos(),
+                Primitive::Angle(i, j, k) => rgsafemath_core::acos_certified(cos_angle(x, i, j, k)),
                 Primitive::Dihedral(i, j, k, l) => dihedral(x, i, j, k, l),
                 Primitive::Translation { fragment, axis } => {
                     centroid(x, &self.fragments[fragment].atoms)[axis]
@@ -801,7 +804,7 @@ fn dihedral(x: &[f64], i: usize, j: usize, k: usize, l: usize) -> f64 {
     let b = cross(h, g);
     let lg = norm(g);
     let y = dot(cross(b, a), g) / lg.max(1e-300);
-    y.atan2(dot(a, b))
+    rgsafemath_core::atan2_certified(y, dot(a, b))
 }
 
 fn pseudo_inverse3(m: &[f64; 9]) -> [[f64; 3]; 3] {

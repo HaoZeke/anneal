@@ -1014,7 +1014,8 @@ impl EscapeFeedback {
                 self.n_same += 1;
             }
             Visit::Known => {
-                self.escape *= self.beta_known * (1.0 + self.visits_coeff * prior_visits.ln());
+                self.escape *= self.beta_known
+                    * (1.0 + self.visits_coeff * rgsafemath_core::ln_certified(prior_visits));
                 self.n_known += 1;
             }
             Visit::New => {

@@ -390,7 +390,7 @@ where
             // pairs that cancellation destroyed at the coarse scale.
             stall_scale *= 1e-2;
             let x_scale = 1.0 + vector_norm(&best_pos);
-            if stall_scale < f64::EPSILON.powf(2.0 / 3.0) * x_scale {
+            if stall_scale < rgsafemath_core::pow_certified(f64::EPSILON, 2.0 / 3.0) * x_scale {
                 break;
             }
             memory.reset(stall_scale);

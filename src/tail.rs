@@ -155,13 +155,14 @@ impl Gpd {
         }
         let z = y / self.sigma;
         if self.xi.abs() < XI_SMALL {
-            -self.sigma.ln() - (z + self.xi * (z - 0.5 * z * z))
+            -rgsafemath_core::ln_certified(self.sigma) - (z + self.xi * (z - 0.5 * z * z))
         } else {
             let t = self.xi * z;
             if t <= -1.0 {
                 return f64::NEG_INFINITY;
             }
-            -self.sigma.ln() - (1.0 + 1.0 / self.xi) * t.ln_1p()
+            -rgsafemath_core::ln_certified(self.sigma)
+                - (1.0 + 1.0 / self.xi) * rgsafemath_core::ln1p_certified(t)
         }
     }
 
@@ -175,10 +176,10 @@ impl Gpd {
         }
         let z = y / self.sigma;
         if self.xi.abs() < XI_SMALL {
-            -(-z).exp_m1()
+            -rgsafemath_core::expm1_certified(-z)
         } else {
             let t = self.xi * z;
-            -(-t.ln_1p() / self.xi).exp_m1()
+            -rgsafemath_core::expm1_certified(-rgsafemath_core::ln1p_certified(t) / self.xi)
         }
     }
 
@@ -190,13 +191,13 @@ impl Gpd {
         if p >= 1.0 {
             return self.support_upper();
         }
-        let l = -(1.0 - p).ln();
+        let l = -rgsafemath_core::ln_certified(1.0 - p);
         if self.xi.abs() < XI_SMALL {
             // sigma/xi ((1-p)^-xi - 1) = sigma/xi (exp(xi l) - 1)
             //                          = sigma (l + xi l^2 / 2 + ...)
             self.sigma * (l + 0.5 * self.xi * l * l)
         } else {
-            self.sigma * (self.xi * l).exp_m1() / self.xi
+            self.sigma * rgsafemath_core::expm1_certified(self.xi * l) / self.xi
         }
     }
 
@@ -250,13 +251,13 @@ pub fn log_likelihood(excess: &[f64], sigma: f64, xi: f64) -> f64 {
             if t <= -1.0 {
                 return f64::NEG_INFINITY;
             }
-            acc += c * t.ln_1p();
+            acc += c * rgsafemath_core::ln1p_certified(t);
         }
     }
     if !acc.is_finite() {
         return f64::NEG_INFINITY;
     }
-    -(excess.len() as f64) * sigma.ln() - acc
+    -(excess.len() as f64) * rgsafemath_core::ln_certified(sigma) - acc
 }
 
 /// Prior on `(log sigma, xi)`, flat in `log sigma` and truncated normal in `xi`.
@@ -449,8 +450,8 @@ pub fn fit(
     // Coarse pass, wide enough to hold the mode wherever it is. The scale must
     // be able to reach (-xi) ymax, which is the support constraint's floor, and
     // the mean, which is where the exponential fit sits.
-    let lo_ls = mean.min(ymax).ln() - 6.0;
-    let hi_ls = mean.max(ymax).ln() + 6.0;
+    let lo_ls = rgsafemath_core::ln_certified(mean.min(ymax)) - 6.0;
+    let hi_ls = rgsafemath_core::ln_certified(mean.max(ymax)) + 6.0;
     let (nx_c, ns_c) = (97usize, 121usize);
     let xi_lo = prior.xi_lo + 1e-6;
     let xi_hi = prior.xi_hi - 1e-6;
@@ -473,7 +474,7 @@ pub fn fit(
             if !lp.is_finite() {
                 continue;
             }
-            let w = (lp - peak).exp();
+            let w = rgsafemath_core::exp_certified(lp - peak);
             total += w;
             if lp > peak - grid.log_drop {
                 inside += w;
@@ -520,12 +521,12 @@ pub fn fit(
             if !lp.is_finite() {
                 continue;
             }
-            let w = (lp - fpeak).exp();
+            let w = rgsafemath_core::exp_certified(lp - fpeak);
             if w <= 0.0 {
                 continue;
             }
             norm += w;
-            let sigma = lerp(bs_lo, bs_hi, j, grid.n_log_sigma).exp();
+            let sigma = rgsafemath_core::exp_certified(lerp(bs_lo, bs_hi, j, grid.n_log_sigma));
             let endpoint_energy = if xi < 0.0 {
                 energy_threshold + sigma / xi
             } else {
@@ -594,7 +595,7 @@ fn evaluate(
             continue;
         }
         for j in 0..n_ls {
-            let sigma = lerp(ls_lo, ls_hi, j, n_ls).exp();
+            let sigma = rgsafemath_core::exp_certified(lerp(ls_lo, ls_hi, j, n_ls));
             out[i * n_ls + j] = log_likelihood(excess, sigma, xi) + lpr;
         }
     }
@@ -864,7 +865,7 @@ pub fn select_threshold(rungs: &[Rung], min_overlap: f64) -> Option<usize> {
 
 /// Normal density, for the prior report only.
 pub fn normal_pdf(x: f64, sd: f64) -> f64 {
-    (-0.5 * (x / sd).powi(2)).exp() / (sd * (2.0 * PI).sqrt())
+    rgsafemath_core::exp_certified(-0.5 * (x / sd).powi(2)) / (sd * (2.0 * PI).sqrt())
 }
 
 #[cfg(test)]
