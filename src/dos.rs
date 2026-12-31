@@ -435,7 +435,7 @@ impl DensityOfStates {
                 }
                 let mut acc = 0.0;
                 for k in 0..n {
-                    let v = (s[k] - used[k] - max).exp();
+                    let v = rgsafemath_core::exp_certified(s[k] - used[k] - max);
                     prob[j][k] = v;
                     acc += v;
                 }
@@ -490,7 +490,7 @@ impl DensityOfStates {
             }
             let mut acc = 0.0;
             for k in 0..n {
-                let v = (s[k] - used[k] - max).exp();
+                let v = rgsafemath_core::exp_certified(s[k] - used[k] - max);
                 prob[j][k] = v;
                 acc += v;
             }
@@ -498,7 +498,7 @@ impl DensityOfStates {
                 prob[j][k] /= acc;
                 ll += counts[k] * (s[k] - used[k]);
             }
-            ll -= totals[j] * (acc.ln() + max);
+            ll -= totals[j] * (rgsafemath_core::ln_certified(acc) + max);
             for a in 0..n {
                 let pa = prob[j][a];
                 if pa < 1e-14 {
@@ -516,8 +516,8 @@ impl DensityOfStates {
         let mut logdet_h = 0.0;
         let mut logdet_p = 0.0;
         for k in 0..n {
-            logdet_h += lh[[k, k]].ln();
-            logdet_p += lp[[k, k]].ln();
+            logdet_h += rgsafemath_core::ln_certified(lh[[k, k]]);
+            logdet_p += rgsafemath_core::ln_certified(lp[[k, k]]);
         }
         let evidence = ll - pen + logdet_p - logdet_h;
         if !evidence.is_finite() {
@@ -586,7 +586,11 @@ impl Weight {
     /// what makes the sampled histogram flat rather than funnel-weighted.
     pub fn accept_prob(&self, e_old: f64, e_new: f64) -> f64 {
         let d = self.at(e_new) - self.at(e_old);
-        if d <= 0.0 { 1.0 } else { (-d).exp() }
+        if d <= 0.0 {
+            1.0
+        } else {
+            rgsafemath_core::exp_certified(-d)
+        }
     }
 }
 
@@ -639,7 +643,8 @@ impl EnergyLandscapePaving {
     /// Metropolis on the paved energies. The arrival bin is then counted.
     pub fn accept(&mut self, e_old: f64, e_new: f64, uniform: f64) -> bool {
         let delta = self.paved(e_new) - self.paved(e_old);
-        let take = delta <= 0.0 || uniform < (-delta / self.temperature).exp();
+        let take =
+            delta <= 0.0 || uniform < rgsafemath_core::exp_certified(-delta / self.temperature);
         let index = self.bin(e_new);
         self.hist[index] = self.hist[index].saturating_add(1);
         take
@@ -689,7 +694,11 @@ impl CutWeight {
     /// additive term for any external bias the caller carries.
     pub fn accept_prob(&self, e_old: f64, e_new: f64, bias_delta: f64) -> f64 {
         let d = self.cost(e_new) - self.cost(e_old) + bias_delta;
-        if d <= 0.0 { 1.0 } else { (-d).exp() }
+        if d <= 0.0 {
+            1.0
+        } else {
+            rgsafemath_core::exp_certified(-d)
+        }
     }
 }
 
@@ -721,7 +730,8 @@ pub fn cut_from(seen: &[f64], quantile: f64) -> Option<(f64, f64)> {
 fn normal<R: Rng + ?Sized>(rng: &mut R) -> f64 {
     let u1: f64 = rng.random::<f64>().max(1e-12);
     let u2: f64 = rng.random::<f64>();
-    (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+    (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+        * rgsafemath_core::cos_certified(std::f64::consts::TAU * u2)
 }
 
 /// Lower Cholesky factor of a symmetric positive definite matrix.
@@ -1124,7 +1134,8 @@ impl EnergyBias {
         }
         let n = self.v.len();
         let centre = (e - self.lo) / self.width;
-        let h = self.w0 * (-self.at(e) / ((self.gamma - 1.0) * temp.max(1e-12))).exp();
+        let h = self.w0
+            * rgsafemath_core::exp_certified(-self.at(e) / ((self.gamma - 1.0) * temp.max(1e-12)));
         if !h.is_finite() || h <= 0.0 {
             return;
         }
@@ -1136,7 +1147,7 @@ impl EnergyBias {
                 continue;
             }
             let dx = (k as f64 + 0.5 - centre) / self.sigma_bins;
-            self.v[k as usize] += h * (-0.5 * dx * dx).exp();
+            self.v[k as usize] += h * rgsafemath_core::exp_certified(-0.5 * dx * dx);
         }
         self.deposits += 1;
     }

@@ -100,7 +100,7 @@ impl GminTip4p {
     /// for more than the allocator can hold.
     pub fn try_new(n_molecules: usize) -> Result<Self, InputError> {
         crate::input::least(n_molecules, 1, "TIP4P needs at least one molecule")?;
-        let extent = 8.0 * (n_molecules as f64).cbrt().max(1.0);
+        let extent = 8.0 * rgsafemath_core::cbrt_certified(n_molecules as f64).max(1.0);
         Ok(Self {
             n_molecules,
             body: reference_sites(),
@@ -207,7 +207,7 @@ impl DifferentiableObjective<f64> for GminTip4p {
 /// O, H, H, M in the centre-of-mass frame. Masses are 16, 1, 1, 0.
 pub fn reference_sites() -> [[f64; 3]; 4] {
     let half = (HOH_DEG * 0.5).to_radians();
-    let (sin_half, cos_half) = half.sin_cos();
+    let (sin_half, cos_half) = rgsafemath_core::sincos_certified(half);
     let oxygen = [0.0, 0.0, 0.0];
     let hydrogen_1 = [0.0, sin_half * R_OH, cos_half * R_OH];
     let hydrogen_2 = [0.0, -sin_half * R_OH, cos_half * R_OH];

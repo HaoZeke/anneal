@@ -28,7 +28,7 @@ pub fn temperature_ladder(replicas: usize, base: f64, top: f64) -> Vec<f64> {
     if replicas == 1 {
         return vec![base];
     }
-    let ratio = (top / base).powf(1.0 / (replicas - 1) as f64);
+    let ratio = rgsafemath_core::pow_certified(top / base, 1.0 / (replicas - 1) as f64);
     (0..replicas)
         .map(|rung| base * ratio.powi(rung as i32))
         .collect()
@@ -75,7 +75,7 @@ pub fn replica_exchange_accepts(
     if exponent >= 0.0 {
         return true;
     }
-    draw < exponent.exp()
+    draw < rgsafemath_core::exp_certified(exponent)
 }
 
 #[cfg(test)]

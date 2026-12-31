@@ -308,7 +308,8 @@ fn random_unit<R: Rng + ?Sized>(rng: &mut R) -> [f64; 3] {
         for k in 0..3 {
             let u1: f64 = rng.random::<f64>().max(1e-12);
             let u2: f64 = rng.random::<f64>();
-            v[k] = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+            v[k] = (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+                * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * u2);
             n2 += v[k] * v[k];
         }
         let n = n2.sqrt();

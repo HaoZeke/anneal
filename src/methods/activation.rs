@@ -364,7 +364,8 @@ where
             best = quenched.clone();
         }
         let uphill = value - here_e;
-        let accept = uphill <= 0.0 || rng.random::<f64>() < (-uphill / temperature).exp();
+        let accept = uphill <= 0.0
+            || rng.random::<f64>() < rgsafemath_core::exp_certified(-uphill / temperature);
         if accept {
             here = quenched;
             here_e = value;
@@ -639,7 +640,7 @@ fn stagger_layers(x: ArrayView1<f64>, axis: [f64; 3], angle: f64, contact: f64) 
         let phi = if rho > 1e-8 {
             let c = (perp[0] * e1[0] + perp[1] * e1[1] + perp[2] * e1[2]) / rho;
             let s = (perp[0] * e2[0] + perp[1] * e2[1] + perp[2] * e2[2]) / rho;
-            s.atan2(c)
+            rgsafemath_core::atan2_certified(s, c)
         } else {
             0.0
         };
@@ -655,7 +656,7 @@ fn stagger_layers(x: ArrayView1<f64>, axis: [f64; 3], angle: f64, contact: f64) 
             rows[index].3 += angle;
         }
         let (_, atom, rho, phi) = rows[index];
-        let (sin, cos) = phi.sin_cos();
+        let (sin, cos) = rgsafemath_core::sincos_certified(phi);
         for coord in 0..3 {
             y[3 * atom + coord] = com[coord]
                 + rows[index].0 * [ax, ay, az][coord]
@@ -697,7 +698,7 @@ where
         let phi = if rho > 1e-8 {
             let c = (perp[0] * e1[0] + perp[1] * e1[1] + perp[2] * e1[2]) / rho;
             let s = (perp[0] * e2[0] + perp[1] * e2[1] + perp[2] * e2[2]) / rho;
-            s.atan2(c)
+            rgsafemath_core::atan2_certified(s, c)
         } else {
             0.0
         };
@@ -714,7 +715,7 @@ where
         for atom in 0..n_atoms {
             let rho = point[2 * atom].max(0.0);
             let height = point[2 * atom + 1];
-            let (sin, cos) = polar[atom].2.sin_cos();
+            let (sin, cos) = rgsafemath_core::sincos_certified(polar[atom].2);
             for coord in 0..3 {
                 y[3 * atom + coord] = com[coord]
                     + height * [ax, ay, az][coord]
@@ -732,7 +733,7 @@ where
                 gradient[3 * atom + 1],
                 gradient[3 * atom + 2],
             ];
-            let (sin, cos) = polar[atom].2.sin_cos();
+            let (sin, cos) = rgsafemath_core::sincos_certified(polar[atom].2);
             let e_rho = [
                 cos * e1[0] + sin * e2[0],
                 cos * e1[1] + sin * e2[1],
@@ -747,7 +748,7 @@ where
     for atom in 0..n_atoms {
         let rho = reduced[2 * atom].max(0.0);
         let height = reduced[2 * atom + 1];
-        let (sin, cos) = polar[atom].2.sin_cos();
+        let (sin, cos) = rgsafemath_core::sincos_certified(polar[atom].2);
         for coord in 0..3 {
             y[3 * atom + coord] = com[coord]
                 + height * [ax, ay, az][coord]
@@ -1538,7 +1539,7 @@ fn regularize_layers(
         let phi = if rho > 1e-8 {
             let c = (perp[0] * e1[0] + perp[1] * e1[1] + perp[2] * e1[2]) / rho;
             let s = (perp[0] * e2[0] + perp[1] * e2[1] + perp[2] * e2[2]) / rho;
-            s.atan2(c)
+            rgsafemath_core::atan2_certified(s, c)
         } else {
             0.0
         };
@@ -1608,7 +1609,7 @@ fn regularize_layers(
         }
     }
     for (height, rho, phi, atom) in rows {
-        let (sin, cos) = phi.sin_cos();
+        let (sin, cos) = rgsafemath_core::sincos_certified(phi);
         for coord in 0..3 {
             y[3 * atom + coord] = com[coord]
                 + height * [ax, ay, az][coord]

@@ -641,13 +641,15 @@ pub fn walk_occupation_on(
             break;
         }
         let progress = step as f64 / steps.max(1) as f64;
-        let temperature = t_hi * (temperature / t_hi).powf(progress);
+        let temperature = t_hi * rgsafemath_core::pow_certified(temperature / t_hi, progress);
         let i = rng.random_range(0..n);
         let slot = rng.random_range(0..vacant.len());
         let site = lattice[vacant[slot]];
         let e_new = site_energy(kind, &cur, Some(i), site);
         let delta = e_new - energies[i];
-        if delta > 0.0 && rng.random::<f64>() >= (-delta / temperature).exp() {
+        if delta > 0.0
+            && rng.random::<f64>() >= rgsafemath_core::exp_certified(-delta / temperature)
+        {
             continue;
         }
         if !ledger.with_charge_name(ChargeName::Reoccupy, |ledger| ledger.charge_frac(frac)) {

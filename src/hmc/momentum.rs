@@ -141,7 +141,7 @@ impl Momentum for QGaussianMomentum {
 
     fn kinetic(&self, p: &Array1<f64>) -> f64 {
         let p2 = p.iter().map(|pi| pi * pi).sum::<f64>();
-        (1.0 / (self.q - 1.0)) * (1.0 + 0.5 * (self.q - 1.0) * p2).ln()
+        (1.0 / (self.q - 1.0)) * rgsafemath_core::ln_certified(1.0 + 0.5 * (self.q - 1.0) * p2)
     }
 
     fn dk_dp(&self, p: &Array1<f64>) -> Array1<f64> {

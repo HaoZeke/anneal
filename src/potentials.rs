@@ -221,7 +221,7 @@ impl PairKind {
     /// The cluster presets are written in Lennard-Jones diameters, so this is
     /// the length to hand [`crate::methods::cluster_hopping::Config::recommended_with_scales`].
     pub fn length_scale(&self) -> f64 {
-        self.r_min() / 2.0_f64.powf(1.0 / 6.0)
+        self.r_min() / rgsafemath_core::pow_certified(2.0_f64, 1.0 / 6.0)
     }
 
     /// Pair energy and `(dV/dr) / r` at squared separation `r2`.
@@ -240,7 +240,7 @@ impl PairKind {
             }
             PairKind::Morse { rho } => {
                 let r = r2.sqrt();
-                let a = (rho * (1.0 - r)).exp();
+                let a = rgsafemath_core::exp_certified(rho * (1.0 - r));
                 // V = a^2 - 2a and dV/dr = 2 rho (a - a^2), which vanishes at
                 // r = 1 where a = 1.
                 (a * (a - 2.0), 2.0 * rho * (a - a * a) / r)
@@ -280,7 +280,7 @@ impl PairKind {
             }
             PairKind::Morse { rho } => {
                 let r = r2.sqrt();
-                let a = (rho * (1.0 - r)).exp();
+                let a = rgsafemath_core::exp_certified(rho * (1.0 - r));
                 (
                     2.0 * rho * rho * (2.0 * a * a - a),
                     2.0 * rho * (a - a * a) / r,
@@ -416,7 +416,7 @@ impl PairPotential {
     /// `n^(1/3)` times the pair separation; four times that is loose enough
     /// that the bound is never the thing shaping the answer.
     fn extent_for(n_points: usize, kind: PairKind) -> f64 {
-        4.0 * kind.r_min() * (n_points as f64).cbrt()
+        4.0 * kind.r_min() * rgsafemath_core::cbrt_certified(n_points as f64)
     }
 
     /// The pair form.

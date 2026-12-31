@@ -628,7 +628,7 @@ pub(crate) fn rewire_cartesian<R: rand::Rng + ?Sized>(
             }
             for which in 0..2 {
                 let hdir = unit(sub(sites[i][1 + which], oxygen));
-                let angle = dot(hdir, toward).clamp(-1.0, 1.0).acos();
+                let angle = rgsafemath_core::acos_certified(dot(hdir, toward).clamp(-1.0, 1.0));
                 if angle > SHAKE_CEILING {
                     options.push((i, j, which));
                 }
@@ -758,11 +758,14 @@ fn rotation_taking(from: [f64; 3], to: [f64; 3]) -> Option<[[f64; 3]; 3]> {
         };
         axis = cross(from, helper);
     }
-    Some(rodrigues(unit(axis), cosine.acos()))
+    Some(rodrigues(
+        unit(axis),
+        rgsafemath_core::acos_certified(cosine),
+    ))
 }
 
 fn rodrigues(axis: [f64; 3], angle: f64) -> [[f64; 3]; 3] {
-    let (s, c) = angle.sin_cos();
+    let (s, c) = rgsafemath_core::sincos_certified(angle);
     let t = 1.0 - c;
     let [x, y, z] = axis;
     [

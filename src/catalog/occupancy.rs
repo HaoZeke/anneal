@@ -630,7 +630,7 @@ impl OccupancyBookMap {
             .filter(|count| **count > 0)
             .map(|count| {
                 let p = *count as f64 / total;
-                p * p.ln()
+                p * rgsafemath_core::ln_certified(p)
             })
             .sum::<f64>()
     }
@@ -646,7 +646,7 @@ impl OccupancyBookMap {
         if occupied == 0 {
             0.0
         } else {
-            (occupied as f64).ln()
+            rgsafemath_core::ln_certified(occupied as f64)
         }
     }
 
@@ -670,7 +670,7 @@ impl OccupancyBookMap {
                 if *count == 0 {
                     f64::INFINITY
                 } else {
-                    -(*count as f64 / total).ln()
+                    -rgsafemath_core::ln_certified(*count as f64 / total)
                 }
             })
             .collect()
@@ -925,7 +925,7 @@ pub fn occupancy_fes_delta(counts: &[u64]) -> Option<f64> {
     if n_max <= 0.0 || n_second <= 0.0 {
         return None;
     }
-    Some((n_max / n_second).ln())
+    Some(rgsafemath_core::ln_certified(n_max / n_second))
 }
 
 /// Map free energy from landfold points, optional per-point weights.
@@ -1009,7 +1009,7 @@ pub fn occupancy_fes(
                     continue;
                 }
                 let ratio = map_dist(center, point) / sigma;
-                let kernel_weight = weight * (-0.5 * ratio * ratio).exp();
+                let kernel_weight = weight * rgsafemath_core::exp_certified(-0.5 * ratio * ratio);
                 total += kernel_weight;
                 next[0] += kernel_weight * point[0];
                 next[1] += kernel_weight * point[1];
@@ -1041,7 +1041,7 @@ pub fn occupancy_fes(
                     return None;
                 }
                 let ratio = map_dist(point, sample) / sigma;
-                Some(weight * (-0.5 * ratio * ratio).exp())
+                Some(weight * rgsafemath_core::exp_certified(-0.5 * ratio * ratio))
             })
             .sum::<f64>()
     };
@@ -1053,7 +1053,7 @@ pub fn occupancy_fes(
     let mut minima_f: Vec<f64> = density
         .into_iter()
         .filter(|&rho| rho > 0.0)
-        .map(|rho| -(rho / rho_max).ln())
+        .map(|rho| -rgsafemath_core::ln_certified(rho / rho_max))
         .collect();
     minima_f.sort_by(|a, b| a.total_cmp(b));
     let minima = minima_f.len().max(1);
@@ -1182,7 +1182,7 @@ pub fn occupancy_compact(coordinates: &[f64]) -> Option<OccupancyCompact> {
     };
     let rg2 = crate::structure::radius_of_gyration2(x, n);
     let path_rg2 = crate::structure::path_radius_of_gyration2(n, median_contact_spacing(x, n));
-    let rmax_over_cbrt = max_com_radius(x, n) / (n as f64).cbrt();
+    let rmax_over_cbrt = max_com_radius(x, n) / rgsafemath_core::cbrt_certified(n as f64);
     Some(OccupancyCompact {
         n,
         components,
@@ -1400,7 +1400,7 @@ fn asinh_switch(distance: f64, sigma: f64) -> f64 {
         return 0.0;
     }
     let u = distance / sigma;
-    u.asinh() / (2.0 * 1.0_f64.asinh())
+    rgsafemath_core::asinh_certified(u) / (2.0 * rgsafemath_core::asinh_certified(1.0_f64))
 }
 
 fn median(values: &mut [f64]) -> Option<f64> {

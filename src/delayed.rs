@@ -116,7 +116,7 @@ pub const DEPTH_ITERS: usize = 12;
 /// `sign(v) ln(1 + |v|)`, which is odd, monotone, smooth at zero and agrees
 /// with the identity to first order there.
 pub fn squash(v: f64) -> f64 {
-    v.signum() * v.abs().ln_1p()
+    v.signum() * rgsafemath_core::ln1p_certified(v.abs())
 }
 
 /// Cheap structural summary of an unrelaxed structure.
@@ -424,7 +424,7 @@ impl Surrogate {
         if d <= 0.0 {
             1.0
         } else {
-            (-d / t.max(1e-12)).exp()
+            rgsafemath_core::exp_certified(-d / t.max(1e-12))
         }
     }
 
@@ -445,7 +445,7 @@ impl Surrogate {
         if d <= 0.0 {
             1.0
         } else {
-            (-d / t.max(1e-12)).exp()
+            rgsafemath_core::exp_certified(-d / t.max(1e-12))
         }
     }
 

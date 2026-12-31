@@ -1230,7 +1230,7 @@ pub fn symmetry_pair(
 pub fn rotation_matrix(axis: [f64; 3], angle: f64) -> [f64; 9] {
     let norm = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
     let [x, y, z] = [axis[0] / norm, axis[1] / norm, axis[2] / norm];
-    let (s, c) = angle.sin_cos();
+    let (s, c) = rgsafemath_core::sincos_certified(angle);
     let t = 1.0 - c;
     [
         t * x * x + c,

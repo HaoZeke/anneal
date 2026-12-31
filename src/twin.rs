@@ -299,7 +299,7 @@ pub fn twin(x: ArrayView1<f64>, n: usize, plane: &Plane, mode: Mode, layer: f64)
             Mode::Reflect => [-inplane[0], -inplane[1], -inplane[2]],
             Mode::Rotate => {
                 let a = std::f64::consts::TAU / 5.0;
-                let (sa, ca) = a.sin_cos();
+                let (sa, ca) = rgsafemath_core::sincos_certified(a);
                 // Rodrigues about the normal, for a vector already in the
                 // plane, which drops the term along the axis.
                 let cross = [
@@ -743,7 +743,7 @@ fn in_plane_directions(x: ArrayView1<f64>, p: usize, q: usize, normal: [f64; 3])
     }
     let mut dirs = Vec::with_capacity(6);
     for deg in [0.0_f64, 60.0, 120.0, 30.0, 90.0, 150.0] {
-        let (s, c) = deg.to_radians().sin_cos();
+        let (s, c) = rgsafemath_core::sincos_certified(deg.to_radians());
         let mut rotated = [0.0; 3];
         for t in 0..3 {
             let i1 = (t + 1) % 3;

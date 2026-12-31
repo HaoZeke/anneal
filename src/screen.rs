@@ -358,8 +358,10 @@ fn regularized_incomplete_beta(a: f64, b: f64, x: f64) -> f64 {
     if x >= 1.0 {
         return 1.0;
     }
-    let ln_prefix = a * x.ln() + b * (1.0 - x).ln() - ln_beta(a, b);
-    let prefix = ln_prefix.exp();
+    let ln_prefix = a * rgsafemath_core::ln_certified(x)
+        + b * rgsafemath_core::ln_certified(1.0 - x)
+        - ln_beta(a, b);
+    let prefix = rgsafemath_core::exp_certified(ln_prefix);
     if x < (a + 1.0) / (a + b + 2.0) {
         prefix * beta_continued_fraction(a, b, x) / a
     } else {
@@ -423,7 +425,9 @@ fn ln_beta(a: f64, b: f64) -> f64 {
 /// Lanczos `ln Γ(z)` for `z > 0`, reflection below `1/2`.
 fn ln_gamma(z: f64) -> f64 {
     if z < 0.5 {
-        return (std::f64::consts::PI / (std::f64::consts::PI * z).sin()).ln() - ln_gamma(1.0 - z);
+        return rgsafemath_core::ln_certified(
+            std::f64::consts::PI / rgsafemath_core::sin_certified(std::f64::consts::PI * z),
+        ) - ln_gamma(1.0 - z);
     }
     const COEFFICIENTS: [f64; 9] = [
         0.999_999_999_999_809_9,
@@ -442,7 +446,10 @@ fn ln_gamma(z: f64) -> f64 {
         acc += coefficient / (z + i as f64);
     }
     let t = z + 7.5;
-    (2.0 * std::f64::consts::PI).sqrt().ln() + (z + 0.5) * t.ln() - t + acc.ln()
+    rgsafemath_core::ln_certified((2.0 * std::f64::consts::PI).sqrt())
+        + (z + 0.5) * rgsafemath_core::ln_certified(t)
+        - t
+        + rgsafemath_core::ln_certified(acc)
 }
 
 /// Standard normal CDF via certified complementary error function,

@@ -126,7 +126,7 @@ impl RigidBodyGeometry {
                         axis[2] * site[0] - axis[0] * site[2],
                         axis[0] * site[1] - axis[1] * site[0],
                     ];
-                    let (sin, cos) = theta.sin_cos();
+                    let (sin, cos) = rgsafemath_core::sincos_certified(theta);
                     std::array::from_fn(|k| {
                         cos * site[k] + sin * cross[k] + (1.0 - cos) * projection * axis[k]
                     })

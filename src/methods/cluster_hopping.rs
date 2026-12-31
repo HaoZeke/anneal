@@ -4217,7 +4217,7 @@ fn rung_ratios(replicas: usize, ladder_top: f64) -> Vec<f64> {
             if n_rep == 1 {
                 1.0
             } else {
-                ladder_top.powf(k as f64 / (n_rep - 1) as f64)
+                rgsafemath_core::pow_certified(ladder_top, k as f64 / (n_rep - 1) as f64)
             }
         })
         .collect()
@@ -4621,7 +4621,7 @@ fn rigid_shell_turn(state: ArrayView1<f64>, n: usize, axis: usize, angle: f64) -
     }
     let mut order: Vec<usize> = (0..n).collect();
     order.sort_by(|&a, &b| radial[a].total_cmp(&radial[b]));
-    let (sin, cos) = angle.sin_cos();
+    let (sin, cos) = rgsafemath_core::sincos_certified(angle);
     let a = (axis + 1) % 3;
     let b = (axis + 2) % 3;
     for &i in &order[n / 2..] {
@@ -8808,7 +8808,9 @@ where
                                 relaxed.view(),
                             );
                             let rise = (quenched - $energy) / cfg.temperature.max(1e-12);
-                            if rise <= 0.0 || $rng.random::<f64>() < (-rise).exp() {
+                            if rise <= 0.0
+                                || $rng.random::<f64>() < rgsafemath_core::exp_certified(-rise)
+                            {
                                 $energy = quenched;
                                 $state = relaxed;
                             }
@@ -11749,7 +11751,7 @@ where
             // collapses under a run of small accepts and then cannot
             // cross the gap between rigid cages.
             let rise = (e_new - e) / cfg.temperature.max(1e-12);
-            accept = rise <= 0.0 || rng.random::<f64>() < (-rise).exp();
+            accept = rise <= 0.0 || rng.random::<f64>() < rgsafemath_core::exp_certified(-rise);
         }
         if RIGID && cfg.n_points > RIGID_HOT_BODIES {
             orient_window += 1;
@@ -14241,7 +14243,7 @@ pub fn random_cluster<R: Rng + ?Sized>(
 /// whose radius scales with `min_sep` and `n^(1/3)`, the rigid analogue of the
 /// atomic multistart draw. It carries no body-specific geometry.
 pub fn random_rigid_cluster<R: Rng + ?Sized>(n: usize, min_sep: f64, rng: &mut R) -> Array1<f64> {
-    let radius = 1.35 * min_sep * (n.max(1) as f64).cbrt();
+    let radius = 1.35 * min_sep * rgsafemath_core::cbrt_certified(n.max(1) as f64);
     let centres = random_cluster_in_radius(n, radius, min_sep, rng);
     let mut x = Array1::zeros(6 * n);
     for i in 0..(3 * n).min(centres.len()) {

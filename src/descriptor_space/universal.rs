@@ -295,7 +295,7 @@ fn normalize_local_block(block: &mut Array2<f64>) {
 /// spectral norm at most one. It is therefore nonexpansive, retains amplitude
 /// near zero, and cannot promote cancellation-scale signals to unit vectors.
 fn contractive_denominator(raw_norm: f64) -> f64 {
-    raw_norm.hypot(1.0)
+    rgsafemath_core::hypot_certified(raw_norm, 1.0)
 }
 
 struct Environment {
@@ -431,7 +431,9 @@ fn pair_radial(environment: &Environment, block: DescriptorBlockSpec) -> Vec<f64
             for radial in 0..radial_bins {
                 let centre = (radial as f64 + 0.5) * width;
                 let scaled = (distance - centre) / (0.65 * width);
-                let basis = (-0.5 * scaled * scaled).exp() * cutoff_weight * centre_weight;
+                let basis = rgsafemath_core::exp_certified(-0.5 * scaled * scaled)
+                    * cutoff_weight
+                    * centre_weight;
                 for channel in 0..PAIR_CHANNELS {
                     spectrum[channel * radial_bins + radial] += basis * species[channel];
                 }
@@ -460,7 +462,7 @@ fn local_pair_radial(environment: &Environment, block: DescriptorBlockSpec) -> A
             for radial in 0..radial_bins {
                 let shell = (radial as f64 + 0.5) * width;
                 let scaled = (distance - shell) / (0.65 * width);
-                let basis = (-0.5 * scaled * scaled).exp() * cutoff_weight;
+                let basis = rgsafemath_core::exp_certified(-0.5 * scaled * scaled) * cutoff_weight;
                 for channel in 0..PAIR_CHANNELS {
                     spectrum[[centre, channel * radial_bins + radial]] += basis * species[channel];
                 }
@@ -508,7 +510,8 @@ fn three_body_angular(environment: &Environment, block: DescriptorBlockSpec) -> 
                 for radial in 0..radial_bins {
                     let shell = (radial as f64 + 0.5) * width;
                     let scaled = (mean_distance - shell) / (0.7 * width);
-                    let radial_weight = (-0.5 * scaled * scaled).exp() * cutoff_weight;
+                    let radial_weight =
+                        rgsafemath_core::exp_certified(-0.5 * scaled * scaled) * cutoff_weight;
                     for (order, &angular_value) in angular.iter().enumerate() {
                         for channel in 0..TRIPLE_CHANNELS {
                             let index = (channel * radial_bins + radial) * angular_orders + order;
@@ -561,7 +564,8 @@ fn local_three_body_angular(environment: &Environment, block: DescriptorBlockSpe
                 for radial in 0..radial_bins {
                     let shell = (radial as f64 + 0.5) * width;
                     let scaled = (mean_distance - shell) / (0.7 * width);
-                    let radial_weight = (-0.5 * scaled * scaled).exp() * cutoff_weight;
+                    let radial_weight =
+                        rgsafemath_core::exp_certified(-0.5 * scaled * scaled) * cutoff_weight;
                     for (order, &angular_value) in angular.iter().enumerate() {
                         for channel in 0..TRIPLE_CHANNELS {
                             let index = (channel * radial_bins + radial) * angular_orders + order;
@@ -805,7 +809,8 @@ fn chiral_moments(environment: &Environment, block: DescriptorBlockSpec) -> Vec<
             for radial in 0..radial_channels {
                 let radial_centre = (radial as f64 + 0.5) * radial_width;
                 let scaled = (reduced_distance - radial_centre) / (0.65 * radial_width);
-                let radial_weight = (-0.5 * scaled * scaled).exp() * envelope;
+                let radial_weight =
+                    rgsafemath_core::exp_certified(-0.5 * scaled * scaled) * envelope;
                 for channel in 0..SPECIES_CHANNELS {
                     let weight = radial_weight * species[channel];
                     let moment = &mut moments[radial * SPECIES_CHANNELS + channel];
@@ -859,7 +864,8 @@ fn local_chiral_moments(environment: &Environment, block: DescriptorBlockSpec) -
             for radial in 0..radial_channels {
                 let radial_centre = (radial as f64 + 0.5) * radial_width;
                 let scaled = (reduced_distance - radial_centre) / (0.65 * radial_width);
-                let radial_weight = (-0.5 * scaled * scaled).exp() * envelope;
+                let radial_weight =
+                    rgsafemath_core::exp_certified(-0.5 * scaled * scaled) * envelope;
                 for channel in 0..SPECIES_CHANNELS {
                     let weight = radial_weight * species[channel];
                     let moment = &mut moments[radial * SPECIES_CHANNELS + channel];
@@ -914,7 +920,7 @@ fn species_sketch(species: u32) -> [f64; SPECIES_CHANNELS] {
     [
         1.0,
         atomic,
-        (species as f64 * 0.618_033_988_749_894_8 * TAU).cos(),
+        rgsafemath_core::cos_certified(species as f64 * 0.618_033_988_749_894_8 * TAU),
     ]
 }
 
@@ -940,7 +946,7 @@ fn legendre_values(cosine: f64, maximum: usize) -> Vec<f64> {
 
 fn cosine_cutoff(distance: f64, cutoff: f64) -> f64 {
     let phase = 0.5 * PI * (1.0 - distance / cutoff).clamp(0.0, 1.0);
-    phase.sin().powi(2)
+    rgsafemath_core::sin_certified(phase).powi(2)
 }
 
 fn determinant(cell: [f64; 9]) -> f64 {

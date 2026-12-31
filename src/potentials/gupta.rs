@@ -352,7 +352,7 @@ impl Gupta {
             "species slot out of range"
         );
         let r0 = pairs.iter().fold(0.0_f64, |best, pair| best.max(pair.r0));
-        let extent = 4.0 * r0 * (n_points as f64).cbrt();
+        let extent = 4.0 * r0 * rgsafemath_core::cbrt_certified(n_points as f64);
         Ok(Self {
             n_points,
             slot,

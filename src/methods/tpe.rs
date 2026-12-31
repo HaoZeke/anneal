@@ -207,7 +207,7 @@ impl TpeContinuous1d {
         let var = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / xs.len() as f64;
         let std = var.sqrt().max(1e-6);
         // Scott's rule scaled for 1D.
-        std * (xs.len() as f64).powf(-0.2)
+        std * rgsafemath_core::pow_certified(xs.len() as f64, -0.2)
     }
 
     fn kde(xs: &[f64], x: f64, bw: f64) -> f64 {
@@ -219,7 +219,7 @@ impl TpeContinuous1d {
             .iter()
             .map(|&xi| {
                 let z = (x - xi) / bw;
-                inv * (-0.5 * z * z).exp()
+                inv * rgsafemath_core::exp_certified(-0.5 * z * z)
             })
             .sum::<f64>()
             / xs.len() as f64;

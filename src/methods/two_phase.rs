@@ -111,7 +111,7 @@ pub fn inertia_shape(x: ArrayView1<f64>) -> Option<Shape> {
         return None;
     }
     let radii = values.map(f64::sqrt);
-    let mean = (radii[0] * radii[1] * radii[2]).cbrt();
+    let mean = rgsafemath_core::cbrt_certified(radii[0] * radii[1] * radii[2]);
     Some(Shape {
         axes: vectors,
         scale: radii.map(|r| r / mean),

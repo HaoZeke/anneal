@@ -35,9 +35,9 @@ pub fn sigmoid_switch(r: f64, sigma: f64, a: f64, b: f64) -> f64 {
     if r <= 0.0 {
         return 0.0;
     }
-    let c = (2.0_f64).powf(a / b) - 1.0;
-    let t = 1.0 + c * (r / sigma).powf(a);
-    1.0 - t.powf(-b / a)
+    let c = rgsafemath_core::pow_certified(2.0_f64, a / b) - 1.0;
+    let t = 1.0 + c * rgsafemath_core::pow_certified(r / sigma, a);
+    1.0 - rgsafemath_core::pow_certified(t, -b / a)
 }
 
 /// Euclidean distance between two rows.
@@ -154,11 +154,13 @@ impl SketchMap2d {
                     // dG/dd via finite-difference-free analytic chain:
                     // G = 1 - (1 + c (d/σ)^a )^{-b/a}
                     // dG/dd = (b/σ) * c * (d/σ)^{a-1} * (1 + c (d/σ)^a )^{-b/a - 1}
-                    let c = (2.0_f64).powf(a_l / b_l) - 1.0;
+                    let c = rgsafemath_core::pow_certified(2.0_f64, a_l / b_l) - 1.0;
                     let u = dij / sigma_low;
-                    let term = 1.0 + c * u.powf(a_l);
-                    let dg_dd =
-                        (b_l / sigma_low) * c * u.powf(a_l - 1.0) * term.powf(-b_l / a_l - 1.0);
+                    let term = 1.0 + c * rgsafemath_core::pow_certified(u, a_l);
+                    let dg_dd = (b_l / sigma_low)
+                        * c
+                        * rgsafemath_core::pow_certified(u, a_l - 1.0)
+                        * rgsafemath_core::pow_certified(term, -b_l / a_l - 1.0);
                     // d stress / d pos_i ∝ 2 (G-F) dG/dd * (x_i - x_j)/d
                     let coef = 2.0 * diff * dg_dd / dij;
                     grad[[i, 0]] += coef * dx;
@@ -217,13 +219,13 @@ impl SketchMap2d {
                 let dij = (dx * dx + dy * dy).sqrt().max(1e-12);
                 let g = sigmoid_switch(dij, self.sigma_low, self.a_low, self.b_low);
                 let diff = g - f;
-                let c = (2.0_f64).powf(self.a_low / self.b_low) - 1.0;
+                let c = rgsafemath_core::pow_certified(2.0_f64, self.a_low / self.b_low) - 1.0;
                 let u = dij / self.sigma_low;
-                let term = 1.0 + c * u.powf(self.a_low);
+                let term = 1.0 + c * rgsafemath_core::pow_certified(u, self.a_low);
                 let dg_dd = (self.b_low / self.sigma_low)
                     * c
-                    * u.powf(self.a_low - 1.0)
-                    * term.powf(-self.b_low / self.a_low - 1.0);
+                    * rgsafemath_core::pow_certified(u, self.a_low - 1.0)
+                    * rgsafemath_core::pow_certified(term, -self.b_low / self.a_low - 1.0);
                 let coef = 2.0 * diff * dg_dd / dij;
                 g0 += coef * dx;
                 g1 += coef * dy;

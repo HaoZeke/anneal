@@ -600,7 +600,7 @@ pub(crate) fn label_blind(coords: ArrayView1<f64>) -> Array1<f64> {
     if coords.len() < 6 || !(nearest > 0.0) || !nearest.is_finite() {
         return coords.to_owned();
     }
-    let scale = 2f64.powf(1.0 / 6.0) / nearest;
+    let scale = rgsafemath_core::pow_certified(2f64, 1.0 / 6.0) / nearest;
     let reduced = coords.mapv(|value| value * scale);
     let mut solver = crate::methods::warm_lbfgs::WarmLbfgs::default();
     let (energy, relaxed, _) = solver.minimize(reduced.view(), 4 * coords.len(), |point| {

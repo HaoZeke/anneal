@@ -1059,7 +1059,7 @@ fn angle_degrees(left: [f64; 3], right: [f64; 3]) -> Result<f64, PesDbError> {
         .map(|(left, right)| left * right)
         .sum::<f64>()
         / denominator;
-    Ok(cosine.clamp(-1.0, 1.0).acos().to_degrees())
+    Ok(rgsafemath_core::acos_certified(cosine.clamp(-1.0, 1.0)).to_degrees())
 }
 
 fn insert_record<T>(

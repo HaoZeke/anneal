@@ -82,10 +82,10 @@ impl DualAverage {
             gamma: 0.05,
             kappa: 0.75,
             t0: 10.0,
-            mu: (10.0 * eps0).ln(),
+            mu: rgsafemath_core::ln_certified(10.0 * eps0),
             s: 0.0,
-            log_bar: eps0.ln(),
-            log_eps: eps0.ln(),
+            log_bar: rgsafemath_core::ln_certified(eps0),
+            log_eps: rgsafemath_core::ln_certified(eps0),
             counter: 0,
             frozen: false,
         }
@@ -97,15 +97,15 @@ impl DualAverage {
     /// `epsbar_m`, the shrunken average, which is what has converged.
     pub fn epsilon(&self) -> f64 {
         if self.frozen {
-            self.log_bar.exp()
+            rgsafemath_core::exp_certified(self.log_bar)
         } else {
-            self.log_eps.exp()
+            rgsafemath_core::exp_certified(self.log_eps)
         }
     }
 
     /// The shrunken average, whether or not adaptation has stopped.
     pub fn epsilon_bar(&self) -> f64 {
-        self.log_bar.exp()
+        rgsafemath_core::exp_certified(self.log_bar)
     }
 
     /// Updates from one trajectory's acceptance statistic.
@@ -128,7 +128,7 @@ impl DualAverage {
         let eta = 1.0 / (m + self.t0);
         self.s = (1.0 - eta) * self.s + eta * (self.delta - a);
         self.log_eps = self.mu - m.sqrt() * self.s / self.gamma;
-        let w = m.powf(-self.kappa);
+        let w = rgsafemath_core::pow_certified(m, -self.kappa);
         self.log_bar = (1.0 - w) * self.log_bar + w * self.log_eps;
     }
 
@@ -159,10 +159,10 @@ impl DualAverage {
     /// history accumulated under the old one is describing a different problem.
     pub fn restart(&mut self) {
         let eps = self.epsilon();
-        self.mu = (10.0 * eps).ln();
+        self.mu = rgsafemath_core::ln_certified(10.0 * eps);
         self.s = 0.0;
-        self.log_bar = eps.ln();
-        self.log_eps = eps.ln();
+        self.log_bar = rgsafemath_core::ln_certified(eps);
+        self.log_eps = rgsafemath_core::ln_certified(eps);
         self.counter = 0;
     }
 }

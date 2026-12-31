@@ -329,7 +329,7 @@ impl BasinCatalog {
         let scheduled = if initial == 0.0 {
             0.0
         } else {
-            initial * (floor / initial).powf(progress)
+            initial * rgsafemath_core::pow_certified(floor / initial, progress)
         };
         let current = self.packing_threshold.unwrap_or(initial);
         let next = current.min(scheduled);

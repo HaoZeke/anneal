@@ -1059,10 +1059,13 @@ pub fn reconfiguration_plan(
     for value in &mut log_weights {
         *value = (*value - maximum).max(-coefficients.log_weight_clip);
     }
-    let normalizer: f64 = log_weights.iter().map(|value| value.exp()).sum();
+    let normalizer: f64 = log_weights
+        .iter()
+        .map(|&value| rgsafemath_core::exp_certified(value))
+        .sum();
     let weights: Vec<f64> = log_weights
         .iter()
-        .map(|value| value.exp() / normalizer)
+        .map(|&value| rgsafemath_core::exp_certified(value) / normalizer)
         .collect();
 
     let mut parents = systematic_parents(&weights, systematic_offset);

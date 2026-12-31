@@ -131,7 +131,7 @@ impl Tip4pCluster {
             2,
             "a TIP4P cluster needs at least two molecules",
         )?;
-        let extent = 4.0 * SIGMA * (n_molecules as f64).cbrt();
+        let extent = 4.0 * SIGMA * rgsafemath_core::cbrt_certified(n_molecules as f64);
         Ok(Self {
             n_molecules,
             bounds: super::cluster_box(n_molecules, 6, extent)?,
@@ -371,7 +371,7 @@ impl crate::pes_exploration::PesSurface for Tip4pCluster {
 /// Random compact cluster: centres of mass at liquid-like density, random
 /// orientations in the principal rotation ball.
 pub fn random_cluster<R: rand::Rng + ?Sized>(n_molecules: usize, rng: &mut R) -> Array1<f64> {
-    let radius = 1.35 * 2.75 * (n_molecules as f64).cbrt();
+    let radius = 1.35 * 2.75 * rgsafemath_core::cbrt_certified(n_molecules as f64);
     let min_sep = 2.70;
     let mut coms: Vec<[f64; 3]> = Vec::with_capacity(n_molecules);
     let mut tries = 0;
@@ -382,11 +382,12 @@ pub fn random_cluster<R: rand::Rng + ?Sized>(n_molecules: usize, rng: &mut R) ->
         for k in 0..3 {
             let u1: f64 = rng.random::<f64>().max(1e-12);
             let u2: f64 = rng.random::<f64>();
-            v[k] = (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos();
+            v[k] = (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+                * rgsafemath_core::cos_certified(std::f64::consts::TAU * u2);
             norm += v[k] * v[k];
         }
         let norm = norm.sqrt().max(1e-12);
-        let r = radius * rng.random::<f64>().cbrt();
+        let r = radius * rgsafemath_core::cbrt_certified(rng.random::<f64>());
         let p = [v[0] / norm * r, v[1] / norm * r, v[2] / norm * r];
         if coms.iter().all(|q| {
             let d0 = p[0] - q[0];
@@ -517,7 +518,7 @@ pub fn jorgensen_dimer() -> Array1<f64> {
 
 fn body_sites() -> [[f64; 3]; 4] {
     let half = (HOH_DEG * 0.5).to_radians();
-    let (s, c) = half.sin_cos();
+    let (s, c) = rgsafemath_core::sincos_certified(half);
     let h1 = [R_OH * s, 0.0, R_OH * c];
     let h2 = [-R_OH * s, 0.0, R_OH * c];
     let m = [0.0, 0.0, R_OM];
@@ -544,7 +545,8 @@ fn fold_rotations(n: usize, x: &mut [f64]) {
     for i in 0..n {
         let b = 3 * n + 3 * i;
         let w = [x[b], x[b + 1], x[b + 2]];
-        let theta = w[0].hypot(w[1]).hypot(w[2]);
+        let theta =
+            rgsafemath_core::hypot_certified(rgsafemath_core::hypot_certified(w[0], w[1]), w[2]);
         if !theta.is_finite() || theta <= std::f64::consts::PI {
             continue;
         }
@@ -622,7 +624,7 @@ fn rotation_and_left_jacobian_t(w: [f64; 3]) -> ([[f64; 3]; 3], [[f64; 3]; 3]) {
     let theta = theta2.sqrt();
     let k = hat(w);
     let k2 = mat_mul(k, k);
-    let (sin, cos) = theta.sin_cos();
+    let (sin, cos) = rgsafemath_core::sincos_certified(theta);
     let rotation_slope = if theta < 1e-4 {
         1.0 - theta2 / 6.0
     } else {
@@ -660,7 +662,7 @@ pub(crate) fn rotation_matrix(w: [f64; 3]) -> [[f64; 3]; 3] {
     let theta = theta2.sqrt();
     let k = hat(w);
     let k2 = mat_mul(k, k);
-    let (sin, cos) = theta.sin_cos();
+    let (sin, cos) = rgsafemath_core::sincos_certified(theta);
     let a = if theta < 1e-4 {
         1.0 - theta2 / 6.0
     } else {
@@ -686,7 +688,7 @@ pub(crate) fn left_jacobian_t(w: [f64; 3]) -> [[f64; 3]; 3] {
     let theta = theta2.sqrt();
     let k = hat(w);
     let k2 = mat_mul(k, k);
-    let (sin, cos) = theta.sin_cos();
+    let (sin, cos) = rgsafemath_core::sincos_certified(theta);
     let alpha = if theta < 1e-4 {
         0.5 - theta2 / 24.0
     } else {
@@ -746,7 +748,7 @@ pub(crate) fn compose_rotation(increment: [[f64; 3]; 3], omega: [f64; 3]) -> [f6
 pub(crate) fn rotation_vector(r: [[f64; 3]; 3]) -> [f64; 3] {
     let tr = r[0][0] + r[1][1] + r[2][2];
     let cos = ((tr - 1.0) * 0.5).clamp(-1.0, 1.0);
-    let theta = cos.acos();
+    let theta = rgsafemath_core::acos_certified(cos);
     if theta < 1e-12 {
         return [0.0, 0.0, 0.0];
     }
@@ -784,7 +786,7 @@ pub(crate) fn rotation_vector(r: [[f64; 3]; 3]) -> [f64; 3] {
             axis[2] / norm * theta,
         ];
     }
-    let s = 2.0 * theta.sin();
+    let s = 2.0 * rgsafemath_core::sin_certified(theta);
     [
         (r[2][1] - r[1][2]) / s * theta,
         (r[0][2] - r[2][0]) / s * theta,

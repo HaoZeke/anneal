@@ -283,7 +283,11 @@ pub fn swap_probability<S: ReplicaTarget>(
     chains: &[S::Chain],
 ) -> f64 {
     let l = swap_log_ratio(target, temps, i, j, points, chains);
-    if l >= 0.0 { 1.0 } else { l.exp() }
+    if l >= 0.0 {
+        1.0
+    } else {
+        rgsafemath_core::exp_certified(l)
+    }
 }
 
 /// The same ratio written for the common case: one energy, one bias per rung.
@@ -760,7 +764,7 @@ impl Ladder {
         let n = self.betas.len();
         let r = self.rejection_rates();
         let mean = r.iter().sum::<f64>() / r.len() as f64;
-        let factor = (gain * (mean - target_reject)).exp();
+        let factor = rgsafemath_core::exp_certified(gain * (mean - target_reject));
         let b_cold = self.betas[0];
         let b_top = (self.betas[n - 1] * factor).clamp(1e-6 * b_cold, 0.9 * b_cold);
         self.betas[n - 1] = b_top;
@@ -769,7 +773,7 @@ impl Ladder {
         // leave rungs stacked at one end.
         for (k, b) in self.betas.iter_mut().enumerate().take(n - 1).skip(1) {
             let f = k as f64 / (n - 1) as f64;
-            *b = b_cold * (b_top / b_cold).powf(f);
+            *b = b_cold * rgsafemath_core::pow_certified(b_top / b_cold, f);
         }
         self.reset_statistics();
     }
@@ -862,7 +866,7 @@ pub fn inverse_normal_cdf(p: f64) -> f64 {
         return f64::INFINITY;
     }
     if p < P_LOW {
-        let q = (-2.0 * p.ln()).sqrt();
+        let q = (-2.0 * rgsafemath_core::ln_certified(p)).sqrt();
         (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
             / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
     } else if p <= 1.0 - P_LOW {
@@ -871,7 +875,7 @@ pub fn inverse_normal_cdf(p: f64) -> f64 {
         (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
             / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
     } else {
-        let q = (-2.0 * (1.0 - p).ln()).sqrt();
+        let q = (-2.0 * rgsafemath_core::ln_certified(1.0 - p)).sqrt();
         -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
             / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
     }
@@ -961,7 +965,7 @@ impl ReplicaMove for MetropolisWalk {
         let p = if du <= 0.0 {
             1.0
         } else {
-            (-du / temperature).exp()
+            rgsafemath_core::exp_certified(-du / temperature)
         };
         if rng.random::<f64>() < p {
             *point = y;

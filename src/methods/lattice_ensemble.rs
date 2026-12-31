@@ -328,7 +328,7 @@ pub const LEE_ANNEAL_MINIMIZATIONS: u64 = 10_000;
 pub fn lee_cut_fraction(minimizations: u64) -> f64 {
     let horizon = LEE_ANNEAL_MINIMIZATIONS as f64;
     let t = (minimizations as f64 / horizon).min(1.0);
-    0.5 * (2.0_f64 / 5.0).powf(t)
+    0.5 * rgsafemath_core::pow_certified(2.0_f64 / 5.0, t)
 }
 
 /// Shell radii for `kind`.
