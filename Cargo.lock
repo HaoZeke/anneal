@@ -74,7 +74,7 @@ dependencies = [
  "rgpot-core",
  "rgpot-pair",
  "rgsaddle",
- "rgsafemath-core 0.11.0",
+ "rgsafemath-core 0.25.0",
  "serde",
  "serde_json",
  "serde_yaml_ng",
@@ -2629,6 +2629,12 @@ name = "rgsafemath-core"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6cc4efdfba0fa86351d364f5c4a5f55ec799bef11985ba9276b6e434c4eda981"
+
+[[package]]
+name = "rgsafemath-core"
+version = "0.25.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "43ec77f7911ad9d06700d6acd963b703a9636a9fc014779504ad89495042a2ef"
 
 [[package]]
 name = "rustc-hash"
