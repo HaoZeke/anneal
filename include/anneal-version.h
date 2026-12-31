@@ -3,6 +3,6 @@
 
 /* Package version, synchronized with the workspace Cargo.toml. */
 
-#define ANNEAL_CORE_VERSION "0.17.2"
+#define ANNEAL_CORE_VERSION "0.18.0"
 
 #endif

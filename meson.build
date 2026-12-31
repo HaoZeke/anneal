@@ -10,7 +10,7 @@
 project(
     'anneal-core',
     ['rust', 'c'],
-    version: '0.17.2',
+    version: '0.18.0',
     meson_version: '>=1.8.0',
     default_options: [
         'buildtype=debugoptimized',
