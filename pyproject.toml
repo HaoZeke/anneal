@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "anneal"
-description = "A package for various annealing and quenching techniques"
+description = "Template-free global optimisation and simulated annealing for atomic and molecular clusters in Rust and Python"
 authors = [
     { name = "Rohit Goswami",   email = "rgoswami@ieee.org" },
     { name = "Ruhila S",         email = "ruhila@ieee.org" },
@@ -25,11 +25,15 @@ version = "0.14.0"
 requires-python = ">=3.10"
 license = "MIT"
 readme = "README.md"
-keywords = ["optimization", "algorithms", "simulated-annealing"]
+keywords = ["optimization", "simulated-annealing", "basin-hopping", "global-optimization", "computational-chemistry", "atomic-clusters"]
 classifiers = [
     "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Rust",
     "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Chemistry",
+    "Topic :: Scientific/Engineering :: Physics",
 ]
 dependencies = [
     "array-api-compat>=1.12",
@@ -56,8 +60,11 @@ cutest = [
 ]
 
 [project.urls]
-"Homepage"   = "https://github.com/HaoZeke/anneal"
-"Bug Tracker" = "https://github.com/HaoZeke/anneal/issues"
+"Homepage"      = "https://anneal.rgoswami.me/"
+"Documentation" = "https://anneal.rgoswami.me/"
+"Repository"    = "https://github.com/HaoZeke/anneal"
+"Paper"         = "https://arxiv.org/abs/2302.02811"
+"Bug Tracker"   = "https://github.com/HaoZeke/anneal/issues"
 
 [tool.maturin]
 # The wheel crate installs the rgpot kernels, which anneal-core cannot
