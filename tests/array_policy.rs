@@ -67,6 +67,36 @@ fn metropolis_arrays_use_the_native_scalar_rule() {
     }
 }
 
+/// The scalar rule keeps the quotient of the array rule for every input, also
+/// where no temperature has a meaning.
+#[test]
+fn the_scalar_metropolis_rule_covers_every_input() {
+    let (inf, nan) = (f64::INFINITY, f64::NAN);
+    for temperature in [1.0, 1e-300, 0.0, -1.0, inf, nan] {
+        for downhill in [0.0, -0.0, -1.0, -inf] {
+            assert_eq!(Metropolis.accept_prob(downhill, temperature), 1.0);
+        }
+        assert!(Metropolis.accept_prob(nan, temperature).is_nan());
+    }
+    assert_eq!(Metropolis.accept_prob(inf, 1.0), 0.0);
+    assert_eq!(Metropolis.accept_prob(1.0, 0.0), 0.0);
+    assert_eq!(Metropolis.accept_prob(1.0, inf), 1.0);
+    assert_eq!(Metropolis.accept_prob(1.0, 1e-300), 0.0);
+    assert!(Metropolis.accept_prob(inf, inf).is_nan());
+    assert!(Metropolis.accept_prob(1.0, nan).is_nan());
+    for i in 1..2000 {
+        let delta = f64::from(i) * 0.0137;
+        let expected = (-delta / 0.7).exp();
+        let p = Metropolis.accept_prob(delta, 0.7);
+        assert!((p - expected).abs() <= f64::EPSILON * expected);
+        // Single precision rounds the probability and not the exponent.
+        let (narrow, temperature) = (delta as f32, 0.7_f32);
+        let expected = (-f64::from(narrow) / f64::from(temperature)).exp() as f32;
+        let p = Metropolis.accept_prob(narrow, temperature);
+        assert!((p - expected).abs() <= f32::EPSILON * expected);
+    }
+}
+
 #[test]
 fn tsallis_arrays_use_the_native_scalar_rule() {
     let deltas = vec![-100.0, -1.0, 0.0, 0.125, 1.0, 10.0, f64::INFINITY];

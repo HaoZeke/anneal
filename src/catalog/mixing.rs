@@ -15,6 +15,8 @@
 
 use std::cmp::Ordering;
 
+use eindir_sample::{ClassicalRhat, classical_rhat_components};
+
 /// Gelman--Rubin \(\hat R\) on one scalar series per chain.
 ///
 /// Constant traces at the same value are mixed (\(\hat R = 0\)).
@@ -28,47 +30,30 @@ pub fn rhat_series(chains: &[Vec<f64>]) -> f64 {
         .map(Vec::as_slice)
         .filter(|chain| chain.len() >= 2)
         .collect();
-    if usable.len() < 2 {
-        return f64::INFINITY;
-    }
     let n = usable.iter().map(|chain| chain.len()).min().unwrap_or(0);
-    if n < 2 {
-        return f64::INFINITY;
-    }
     let windows: Vec<&[f64]> = usable
         .iter()
         .map(|chain| &chain[chain.len() - n..])
         .collect();
-    let m = windows.len() as f64;
-    let means: Vec<f64> = windows
-        .iter()
-        .map(|chain| chain.iter().sum::<f64>() / n as f64)
-        .collect();
-    let vars: Vec<f64> = windows
-        .iter()
-        .zip(&means)
-        .map(|(chain, mean)| {
-            chain
-                .iter()
-                .map(|value| (value - mean).powi(2))
-                .sum::<f64>()
-                / (n as f64 - 1.0)
-        })
-        .collect();
-    let theta_bar: f64 = means.iter().sum::<f64>() / m;
-    let b: f64 = (n as f64 / (m - 1.0))
-        * means
-            .iter()
-            .map(|mean| (mean - theta_bar).powi(2))
-            .sum::<f64>();
-    let w: f64 = vars.iter().sum::<f64>() / m;
-    // Repeated identical f64 values can leave a residual W after
-    // (n * x) / n, so treat a vanished within-chain variance as zero.
-    if w <= 1e-18 {
-        return if b > 1e-18 { f64::INFINITY } else { 0.0 };
+    match classical_rhat_components(&windows) {
+        // Repeated identical f64 values can leave a residual W after
+        // (n * x) / n, so treat a vanished within-chain variance as zero.
+        ClassicalRhat::Estimate {
+            between, within, ..
+        }
+        | ClassicalRhat::Degenerate { between, within }
+            if within <= 1e-18 =>
+        {
+            if between > 1e-18 {
+                f64::INFINITY
+            } else {
+                0.0
+            }
+        }
+        ClassicalRhat::Estimate { rhat, .. } => rhat,
+        // Fewer than two usable chains.
+        _ => f64::INFINITY,
     }
-    let var_hat = ((n as f64 - 1.0) / n as f64) * w + b / n as f64;
-    (var_hat / w).sqrt()
 }
 
 /// Vehtari split-\(\hat R\): each chain is cut in half, then
