@@ -61,4 +61,8 @@ html_theme_options = {
     "globaltoc_expand_depth": 1,
 }
 
+meerkat_site_description = (
+    "Typed simulated-annealing library in Rust, Python, and C with composable "
+    "objective, cooling, neighbor, move, and acceptance laws."
+)
 meerkat_programming_languages = ["Rust", "Python", "C"]
