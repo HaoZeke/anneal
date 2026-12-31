@@ -417,39 +417,10 @@ fn beta_continued_fraction(a: f64, b: f64, x: f64) -> f64 {
     h
 }
 
-/// `ln B(a, b)` from the Lanczos approximation of `ln Γ`.
+/// `ln B(a, b)` from the certified `ln Γ`.
 fn ln_beta(a: f64, b: f64) -> f64 {
+    use rgsafemath_core::ln_gamma_certified as ln_gamma;
     ln_gamma(a) + ln_gamma(b) - ln_gamma(a + b)
-}
-
-/// Lanczos `ln Γ(z)` for `z > 0`, reflection below `1/2`.
-fn ln_gamma(z: f64) -> f64 {
-    if z < 0.5 {
-        return rgsafemath_core::ln_certified(
-            std::f64::consts::PI / rgsafemath_core::sin_certified(std::f64::consts::PI * z),
-        ) - ln_gamma(1.0 - z);
-    }
-    const COEFFICIENTS: [f64; 9] = [
-        0.999_999_999_999_809_9,
-        676.520_368_121_885_1,
-        -1_259.139_216_722_402_8,
-        771.323_428_777_653_1,
-        -176.615_029_162_140_6,
-        12.507_343_278_686_905,
-        -0.138_571_095_265_720_12,
-        9.984_369_578_019_572e-6,
-        1.505_632_735_149_311_6e-7,
-    ];
-    let z = z - 1.0;
-    let mut acc = COEFFICIENTS[0];
-    for (i, coefficient) in COEFFICIENTS.iter().enumerate().skip(1) {
-        acc += coefficient / (z + i as f64);
-    }
-    let t = z + 7.5;
-    rgsafemath_core::ln_certified((2.0 * std::f64::consts::PI).sqrt())
-        + (z + 0.5) * rgsafemath_core::ln_certified(t)
-        - t
-        + rgsafemath_core::ln_certified(acc)
 }
 
 /// Standard normal CDF via certified complementary error function,
