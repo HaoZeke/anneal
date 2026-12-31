@@ -196,7 +196,11 @@
 //!     type Point = Array1<f64>;           // moved by a swap
 //!     type Chain = HopChain;              // one per rung, never moved
 //!     fn advance<R>(&mut self, rung, temperature, point, chain, rng) -> bool {
-//!         chain.propose(self.cfg, self.ledger, point.view(), .., self.eval, rng)
+//!         let hop = chain.propose(self.cfg, self.ledger, point.view(), .., self.eval, rng);
+//!         let Ok(Some(hop)) = hop else {
+//!             return false;               // an error or a spent budget
+//!         };
+//!         self.quench_and_accept(point, hop.x, temperature)
 //!     }
 //! }
 //! ```
@@ -209,7 +213,9 @@
 //! Both mechanisms are paid out of the same quantity, hops, and neither returns
 //! anything on whether the search finds the minimum. The Hamiltonian numbers
 //! here are measured on the `feat/hmc-hop` arms, whose sampler is
-//! `src/hmc/hop.rs` and whose per-rung chain is the `HopChain` above. A
+//! `src/hmc/hop.rs` and whose per-rung chain is the `HopChain` above. They
+//! come from that earlier campaign, and the [`crate::hmc::hop`] docs hold
+//! current ones. A
 //! Hamiltonian rung costs 76 charged evaluations per hop against 41 for the
 //! shipped move library, and a run of 4e5 takes 5216 hops against 9781. At a
 //! swap every ten hops over four rungs that is 130 sweeps against 245, and 130

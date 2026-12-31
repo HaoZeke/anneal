@@ -231,7 +231,7 @@ pub fn apply_with(
 /// same geometry. Assembling once and factorising beats a matrix-free solve per
 /// step by an order of magnitude at cluster sizes, and the factorisation is
 /// exact where a truncated solve is not. See [`crate::hmc::metric`] for the
-/// flop count and the size at which the ordering reverses.
+/// cost of either.
 ///
 /// The matrix is symmetric and, with [`FLOOR`] on the diagonal, positive
 /// definite.
