@@ -332,95 +332,14 @@ fn quad_form(a: ndarray::ArrayView2<f64>, x: ArrayView1<f64>) -> Option<f64> {
 
 /// Student-t cdf at `t` with `nu` degrees of freedom.
 ///
-/// `P(T ≤ t) = 1 - ½ I_x(ν/2, ½)` for `t ≥ 0`, and the complement for
-/// `t < 0`, with `x = ν / (ν + t²)`. `I_x` is the regularized incomplete
-/// beta. At `ν = 1` this is the Cauchy cdf `½ + arctan(t)/π`.
+/// NaN for a NaN `t` and unless `nu` is positive and finite. The certified
+/// cdf reads an infinite `nu` as the normal distribution, and a posterior
+/// never has one. At `ν = 1` this is the Cauchy cdf `½ + arctan(t)/π`.
 fn student_t_cdf(t: f64, nu: f64) -> f64 {
-    if !nu.is_finite() || nu <= 0.0 {
+    if nu.is_infinite() {
         return f64::NAN;
     }
-    if t.is_nan() {
-        return f64::NAN;
-    }
-    if t.is_infinite() {
-        return if t.is_sign_positive() { 1.0 } else { 0.0 };
-    }
-    let x = nu / (nu + t * t);
-    let tail = 0.5 * regularized_incomplete_beta(0.5 * nu, 0.5, x);
-    if t >= 0.0 { 1.0 - tail } else { tail }
-}
-
-/// Regularized incomplete beta `I_x(a, b)`, by Lentz's continued fraction.
-fn regularized_incomplete_beta(a: f64, b: f64, x: f64) -> f64 {
-    if x <= 0.0 {
-        return 0.0;
-    }
-    if x >= 1.0 {
-        return 1.0;
-    }
-    let ln_prefix = a * rgsafemath_core::ln_certified(x)
-        + b * rgsafemath_core::ln_certified(1.0 - x)
-        - ln_beta(a, b);
-    let prefix = rgsafemath_core::exp_certified(ln_prefix);
-    if x < (a + 1.0) / (a + b + 2.0) {
-        prefix * beta_continued_fraction(a, b, x) / a
-    } else {
-        1.0 - prefix * beta_continued_fraction(b, a, 1.0 - x) / b
-    }
-}
-
-/// Continued fraction for the incomplete beta, Numerical Recipes `betacf`.
-fn beta_continued_fraction(a: f64, b: f64, x: f64) -> f64 {
-    const MAXIT: usize = 200;
-    const EPS: f64 = 3.0e-14;
-    const FPMIN: f64 = 1.0e-30;
-    let qab = a + b;
-    let qap = a + 1.0;
-    let qam = a - 1.0;
-    let mut c = 1.0;
-    let mut d = 1.0 - qab * x / qap;
-    if d.abs() < FPMIN {
-        d = FPMIN;
-    }
-    d = 1.0 / d;
-    let mut h = d;
-    for m in 1..=MAXIT {
-        let m = m as f64;
-        let m2 = 2.0 * m;
-        let mut aa = m * (b - m) * x / ((qam + m2) * (a + m2));
-        d = 1.0 + aa * d;
-        if d.abs() < FPMIN {
-            d = FPMIN;
-        }
-        c = 1.0 + aa / c;
-        if c.abs() < FPMIN {
-            c = FPMIN;
-        }
-        d = 1.0 / d;
-        h *= d * c;
-        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
-        d = 1.0 + aa * d;
-        if d.abs() < FPMIN {
-            d = FPMIN;
-        }
-        c = 1.0 + aa / c;
-        if c.abs() < FPMIN {
-            c = FPMIN;
-        }
-        d = 1.0 / d;
-        let del = d * c;
-        h *= del;
-        if (del - 1.0).abs() < EPS {
-            break;
-        }
-    }
-    h
-}
-
-/// `ln B(a, b)` from the certified `ln Γ`.
-fn ln_beta(a: f64, b: f64) -> f64 {
-    use rgsafemath_core::ln_gamma_certified as ln_gamma;
-    ln_gamma(a) + ln_gamma(b) - ln_gamma(a + b)
+    rgsafemath_core::student_t_cdf_certified(t, nu)
 }
 
 /// Standard normal CDF via certified complementary error function,
@@ -455,6 +374,37 @@ mod tests {
         assert!((student_t_cdf(-2.015_048_373, 5.0) - 0.05).abs() < 1e-8);
         let z = 1.644_853_626_951_472_2;
         assert!((student_t_cdf(z, 1.0e6) - normal_cdf(z)).abs() < 1e-5);
+    }
+
+    /// Reference values from mpmath at 60 digits.
+    #[test]
+    fn student_t_cdf_matches_reference_values() {
+        for (t, nu, want) in [
+            (-9.5367431640625e-7, 400.0, 0.49999961977670704),
+            (-0.5, 12.002, 0.31305799581832106),
+            (2.0, 40.002, 0.9738390006005737),
+            (-3.0, 300.002, 0.0014631091612113444),
+            (-8.0, 3000.002, 8.801830509936618e-16),
+        ] {
+            let got = student_t_cdf(t, nu);
+            assert!(
+                (got / want - 1.0).abs() < 1e-15,
+                "F_{nu}({t}) = {got:e}, expected {want:e}"
+            );
+        }
+    }
+
+    #[test]
+    fn student_t_edge_inputs() {
+        let inf = f64::INFINITY;
+        for nu in [f64::NAN, -inf, -1.0, 0.0, inf] {
+            for t in [f64::NAN, -inf, -2.0, 0.0, 2.0, inf] {
+                assert!(student_t_cdf(t, nu).is_nan(), "t {t} nu {nu}");
+            }
+        }
+        assert!(student_t_cdf(f64::NAN, 5.0).is_nan());
+        assert_eq!(student_t_cdf(inf, 5.0), 1.0);
+        assert_eq!(student_t_cdf(-inf, 5.0), 0.0);
     }
 
     #[test]
