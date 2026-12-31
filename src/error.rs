@@ -15,8 +15,9 @@ pub enum Error {
 
 /// Why a checked entry point (`try_...`) refused its input.
 ///
-/// Every one of them checks its input before the first objective call, so a
-/// refused call has spent nothing. The unchecked functions of the same names
+/// An unusable argument is refused before the first objective call. An error
+/// that a later step finds, as in [`try_run_rs`](crate::try_run_rs), comes
+/// after the calls already made. The unchecked functions of the same names
 /// panic on some of these inputs, abort on others and run on with the rest.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 #[non_exhaustive]

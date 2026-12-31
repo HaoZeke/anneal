@@ -374,7 +374,7 @@ pub use runner::{
     qmc_skip_from_seed, run_rs, run_rs_qmc_variant, run_rs_qmc_variant_from,
     run_rs_qmc_variant_from_position, run_rs_qmc_variant_start, run_rs_variant, run_rs_variant_at,
     run_rs_variant_from, run_rs_variant_from_position, run_rs_variant_resumed,
-    run_rs_variant_start, try_run_rs_qmc_variant_from, try_run_rs_variant_from,
+    run_rs_variant_start, try_run_rs, try_run_rs_qmc_variant_from, try_run_rs_variant_from,
 };
 pub use sampler::Sampler;
 pub use target_tol::{DEFAULT_HIT_TOL, SEARCH_HIT_TOL, energy_hits};
