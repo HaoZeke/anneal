@@ -825,60 +825,13 @@ pub fn beta_step_for_acceptance(sigma_e: f64, target_accept: f64) -> f64 {
 /// and Kofke's analysis of the entropy production per swap.
 pub const TARGET_SWAP_ACCEPT: f64 = 0.23;
 
-/// Standard normal quantile, Acklam's rational approximation. Absolute error
-/// below 1.2e-9 over the open unit interval.
-#[allow(clippy::excessive_precision)]
+/// Standard normal quantile, the `x` with `Phi(x) = p`.
+///
+/// `p` at or below 0 gives negative infinity and `p` at or above 1 gives
+/// positive infinity. NaN gives NaN. The certified quantile is NaN outside
+/// `[0, 1]`, so `p` is clamped to that interval first.
 pub fn inverse_normal_cdf(p: f64) -> f64 {
-    const A: [f64; 6] = [
-        -3.969_683_028_665_376e1,
-        2.209_460_984_245_205e2,
-        -2.759_285_104_469_687e2,
-        1.383_577_518_672_69e2,
-        -3.066_479_806_614_716e1,
-        2.506_628_277_459_239,
-    ];
-    const B: [f64; 5] = [
-        -5.447_609_879_822_406e1,
-        1.615_858_368_580_409e2,
-        -1.556_989_798_598_866e2,
-        6.680_131_188_771_972e1,
-        -1.328_068_155_288_572e1,
-    ];
-    const C: [f64; 6] = [
-        -7.784_894_002_430_293e-3,
-        -3.223_964_580_411_365e-1,
-        -2.400_758_277_161_838,
-        -2.549_732_539_343_734,
-        4.374_664_141_464_968,
-        2.938_163_982_698_783,
-    ];
-    const D: [f64; 4] = [
-        7.784_695_709_041_462e-3,
-        3.224_671_290_700_398e-1,
-        2.445_134_137_142_996,
-        3.754_408_661_907_416,
-    ];
-    const P_LOW: f64 = 0.02425;
-    if p <= 0.0 {
-        return f64::NEG_INFINITY;
-    }
-    if p >= 1.0 {
-        return f64::INFINITY;
-    }
-    if p < P_LOW {
-        let q = (-2.0 * rgsafemath_core::ln_certified(p)).sqrt();
-        (((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
-            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
-    } else if p <= 1.0 - P_LOW {
-        let q = p - 0.5;
-        let r = q * q;
-        (((((A[0] * r + A[1]) * r + A[2]) * r + A[3]) * r + A[4]) * r + A[5]) * q
-            / (((((B[0] * r + B[1]) * r + B[2]) * r + B[3]) * r + B[4]) * r + 1.0)
-    } else {
-        let q = (-2.0 * rgsafemath_core::ln_certified(1.0 - p)).sqrt();
-        -(((((C[0] * q + C[1]) * q + C[2]) * q + C[3]) * q + C[4]) * q + C[5])
-            / ((((D[0] * q + D[1]) * q + D[2]) * q + D[3]) * q + 1.0)
-    }
+    rgsafemath_core::normal_quantile_certified(p.clamp(0.0, 1.0))
 }
 
 // ---------------------------------------------------------------------------
@@ -1416,11 +1369,38 @@ mod tests {
 
     #[test]
     fn the_quantile_matches_known_values() {
-        assert!((inverse_normal_cdf(0.975) - 1.959_963_98).abs() < 1e-7);
-        assert!((inverse_normal_cdf(0.5)).abs() < 1e-12);
-        assert!((inverse_normal_cdf(0.115) + 1.200_359).abs() < 1e-5);
-        // The constant quoted in the module documentation.
-        assert!((beta_step_for_acceptance(1.0, 0.23) - 1.6976).abs() < 1e-3);
+        // mpmath at 60 digits. The first two are the ends of the range that
+        // beta_step_for_acceptance reaches.
+        let reference = [
+            (5e-7, -4.891_638_475_698_59),
+            (0.499_5, -0.001_253_314_465_432_555_7),
+            (1e-300, -37.047_096_299_361_2),
+            (0.024_25, -1.972_961_051_311_885),
+            (0.115, -1.200_358_858_030_859),
+            (0.5, 0.0),
+            (0.975, 1.959_963_984_540_053_8),
+        ];
+        for (p, expected) in reference {
+            let got = inverse_normal_cdf(p);
+            assert!(
+                (got - expected).abs() <= 4.0 * f64::EPSILON * expected.abs(),
+                "inverse_normal_cdf({p}) = {got}, expected {expected}"
+            );
+        }
+        // The constant quoted in the documentation of the step.
+        let step = beta_step_for_acceptance(1.0, 0.23);
+        assert!((step - 1.697_563_776_741_921_4).abs() < 1e-14, "{step}");
+    }
+
+    #[test]
+    fn the_quantile_saturates_outside_the_unit_interval() {
+        for p in [f64::NEG_INFINITY, -1.0, -f64::MIN_POSITIVE, -0.0, 0.0] {
+            assert_eq!(inverse_normal_cdf(p), f64::NEG_INFINITY, "{p}");
+        }
+        for p in [1.0, 1.0 + f64::EPSILON, 2.0, f64::INFINITY] {
+            assert_eq!(inverse_normal_cdf(p), f64::INFINITY, "{p}");
+        }
+        assert!(inverse_normal_cdf(f64::NAN).is_nan());
     }
 
     /// A ladder built from a fluctuation has no hand-set top: the top is
