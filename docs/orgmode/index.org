@@ -5,6 +5,9 @@
 #+OPTIONS: toc:nil todo:nil num:nil author:nil title:nil ^:nil
 
 #+begin_export rst
+.. meta::
+   :description: Typed simulated-annealing library in Rust, Python, and C with composable objective, cooling, neighbor, move, and acceptance laws.
+
 ====================
 anneal Documentation
 ====================

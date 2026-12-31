@@ -62,7 +62,6 @@ html_theme_options = {
 }
 
 meerkat_site_description = (
-    "Typed simulated-annealing library in Rust, Python, and C with composable "
-    "objective, cooling, neighbor, move, and acceptance laws."
+    "Typed simulated-annealing components in Rust, Python, and C."
 )
 meerkat_programming_languages = ["Rust", "Python", "C"]
