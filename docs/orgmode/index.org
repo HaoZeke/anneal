@@ -1,4 +1,5 @@
 #+TITLE: anneal
+#+DESCRIPTION: Typed simulated-annealing library in Rust, Python, and C with composable objective, cooling, neighbor, move, and acceptance laws.
 #+AUTHOR: anneal developers
 #+DATE: 2026
 #+OPTIONS: toc:nil todo:nil num:nil author:nil title:nil ^:nil
