@@ -134,6 +134,7 @@ linkcell    = { version = "0.8.7", default-features = false }
 # rgmin 2.3 asks for eindir-core 0.8. Another release here would be a
 # second, incompatible copy of those types.
 eindir-core = { version = "0.8.1", features = ["capi"] }
+eindir-sample = "0.1.0"
 rgmin = "2.3"
 rgsaddle = { version = "3.1.0", optional = true }
 # readcon-db passes readcon-core types across its API, so the two move

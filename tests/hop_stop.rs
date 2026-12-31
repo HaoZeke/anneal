@@ -370,6 +370,60 @@ fn a_hamiltonian_proposal_without_a_trajectory_says_why() {
     assert_eq!((out.hops, out.charged), (0, 8));
 }
 
+/// A run of Hamiltonian hops whose potential is `eval`.
+fn hamiltonian_run(
+    cfg: &Config,
+    budget: usize,
+    mut eval: impl FnMut(&mut Ledger, ArrayView1<f64>) -> Option<(f64, Array1<f64>)> + Send,
+) -> Outcome {
+    let mut relax = flat;
+    let mut ledger = Ledger::new(budget);
+    let mut rng = StdRng::seed_from_u64(5);
+    run_with_energy_gradient(
+        cfg,
+        triangle().view(),
+        &mut ledger,
+        &mut relax,
+        None,
+        Some(&mut eval),
+        &mut rng,
+    )
+    .expect("finite start")
+}
+
+#[test]
+fn a_hamiltonian_proposal_with_a_short_gradient_ends_the_run() {
+    let mut cfg = bare(3);
+    cfg.hmc = Some(HopConfig::new(3, MetricKind::Identity));
+    for good in [0, 3] {
+        let mut calls = 0;
+        let out = hamiltonian_run(&cfg, 64, |ledger, x| {
+            let (energy, slope) = zero_energy_gradient(ledger, x)?;
+            calls += 1;
+            let keep = if calls > good { 8 } else { 9 };
+            Some((energy, slope.slice(s![..keep]).to_owned()))
+        });
+        assert_eq!(out.stop, Some(HopStop::NoTrajectory));
+        // One charge is the opening quench.
+        assert_eq!((out.hops, out.charged), (0, good + 2));
+    }
+}
+
+#[test]
+fn a_start_without_a_force_does_not_end_the_run() {
+    let mut cfg = bare(3);
+    cfg.max_hops = Some(4);
+    cfg.hmc = Some(HopConfig::new(3, MetricKind::Identity));
+    let out = hamiltonian_run(&cfg, 64, |ledger, x| {
+        let (energy, slope) = zero_energy_gradient(ledger, x)?;
+        Some((energy, slope * f64::NAN))
+    });
+    assert_eq!(out.stop, Some(HopStop::MaxHops));
+    assert_eq!(out.hops, 4);
+    let hmc = &out.hmc[0];
+    assert_eq!((hmc.proposals, hmc.divergences, hmc.leaves), (4, 4, 0));
+}
+
 /// Raises the stop inside the first hop relaxation of `steps` steps.
 fn stop_inside(steps_to_stop: usize) -> (Outcome, usize) {
     let stop = Arc::new(AtomicBool::new(false));

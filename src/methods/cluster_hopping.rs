@@ -593,7 +593,8 @@ pub enum HopStop {
     NveUnavailable,
     /// The run took [`Config::max_hops`] hops.
     MaxHops,
-    /// The Hamiltonian proposal returned no trajectory while budget was left.
+    /// The Hamiltonian proposal returned no trajectory while budget was left,
+    /// or its gradient had the wrong length.
     NoTrajectory,
 }
 
@@ -7647,10 +7648,11 @@ where
     // temperature it was learned at, which is why this is parked with the bias
     // rather than carried with the state.
     let mut hop_parked: Vec<crate::hmc::hop::HopChain> = Vec::new();
-    let mut hop = cfg.hmc.as_ref().map(crate::hmc::hop::HopChain::new);
+    let mut hop = None;
     if let Some(hmc) = cfg.hmc.as_ref() {
+        hop = Some(crate::hmc::hop::HopChain::new(hmc)?);
         for _ in 1..n_rep {
-            hop_parked.push(crate::hmc::hop::HopChain::new(hmc));
+            hop_parked.push(crate::hmc::hop::HopChain::new(hmc)?);
         }
     }
     #[cfg(feature = "ira")]
@@ -10591,18 +10593,13 @@ where
                 (cfg.hmc.as_ref(), hop.as_mut(), energy_grad.as_deref_mut())
         {
             let mut eg_ref: crate::hmc::hop::Energy<'_> = eg;
-            hmc_trial = chain
-                .propose(hc, ledger, x.view(), e, &mut eg_ref, rng)
-                .map(|p| p.x);
-            if hmc_trial.is_none() {
-                // The ledger ran out inside the trajectory, or the sampler
-                // could not start one from this state.
-                break if ledger.remaining() == 0 {
-                    HopStop::of_closed(ledger)
-                } else {
-                    HopStop::NoTrajectory
-                };
-            }
+            hmc_trial = match chain.propose(hc, ledger, x.view(), e, &mut eg_ref, rng) {
+                Ok(Some(proposal)) => Some(proposal.x),
+                Ok(None) if ledger.remaining() == 0 => break HopStop::of_closed(ledger),
+                // The potential declined a point while budget was left, or no
+                // later proposal can repair what the sampler refused.
+                Ok(None) | Err(_) => break HopStop::NoTrajectory,
+            };
         }
         // A high accepted minimum is a poor place to spend the next
         // proposal. Water sets `incumbent_gap` so the hop leaves from
@@ -13707,11 +13704,10 @@ where
                 );
                 parked_history_seen.insert(rep, std::mem::take(&mut history_seen));
                 park_rung_shelf(&mut parked_shelves, rep, &mut shelf);
-                if let (Some(h), Some(hc)) = (hop.take(), cfg.hmc.as_ref()) {
+                if let Some(h) = hop.take() {
                     // The adaptation stays with the rung, not the state; the
                     // destination rung's own sampler is taken below.
                     hop_parked.insert(rep.min(hop_parked.len()), h);
-                    hop = Some(crate::hmc::hop::HopChain::new(hc));
                 }
                 if !ladder_built {
                     // The ladder the run's own energy scale implies, from the

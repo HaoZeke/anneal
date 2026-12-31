@@ -48,30 +48,25 @@
 //! `Z` an orthonormal basis of the rigid generators. That is still a symmetric
 //! positive-definite mass matrix, so the dynamics stay exactly Hamiltonian, and
 //! it needs no modification to the integrator. A projector would have to be
-//! applied inside the kinetic form as `P M^-1 P`, whose square root and inverse
-//! are not the ones the sampler holds.
+//! applied inside the kinetic form as `P M^-1 P`, whose square root is not the
+//! one the sampler holds.
 //!
 //! # Why dense, when the operator is matrix free
 //!
-//! One structure supplies the metric for a whole trajectory, so the operator is
-//! inverted once per leapfrog step at a fixed geometry, and a momentum draw
-//! needs a square root as well. A dense Cholesky supplies both exactly:
-//! `(3N)^3/3` flops once, then `2 (3N)^2` per solve. Matrix-free conjugate
-//! gradients cost `k` operator products per solve at `2 (3N)^2` each with `k`
-//! around 40 for this operator's conditioning, and give a truncated answer
-//! rather than an exact one. Dense wins while `3N < 3 k L`, which for `k = 40`
-//! and a trajectory of `L = 32` leaves is `N < 1280` points: every cluster
-//! anyone runs. Above that the ordering reverses and a matrix-free path is the
-//! right one to write.
+//! One structure supplies the metric for a whole trajectory, and the sampler
+//! needs a factor `L` with `L L^T = M^-1` to move in whitened coordinates.
+//! [`eindir_sample::Metric::dense_plus_modes`] builds it per trajectory, in
+//! `O((3N)^3)`, and every leaf then costs one product with `L` and one with
+//! `L^T`. A matrix-free path would replace each product by about 40 operator
+//! products for this operator's conditioning, and would truncate the answer.
 //!
-//! Identity and diagonal metrics skip the factorisation entirely: both are
-//! diagonal plus a rank-six update, so Woodbury inverts them in `O(3N)` and the
-//! momentum draw is `D^1/2 z + sqrt(c) Z w`, which has covariance
-//! `D + c Z Z^T` exactly.
+//! Identity and diagonal metrics skip the dense factor. Both are diagonal plus
+//! a rank-six update, which [`eindir_sample::Metric::diagonal_plus_modes`]
+//! applies in `O(3N)`.
 
-use ndarray::{Array1, Array2, ArrayView1};
-use rand::Rng;
-use rand_distr::{Distribution, StandardNormal};
+use eindir_sample::{Error, Metric};
+use ndarray::{Array1, ArrayView1};
+use rgsafemath_core::{SpdFactor, StorageOrder};
 
 /// Mass multiplier applied to the six rigid modes.
 ///
@@ -79,7 +74,7 @@ use rand_distr::{Distribution, StandardNormal};
 /// `1e3` leaves a rigid motion at three per cent of an internal one. Larger
 /// buys nothing: the modes are already invisible in the trajectory at that
 /// point, and the metric's condition number is a Cholesky's problem.
-pub const RIGID_MASS: f64 = 1.0e3;
+pub(crate) const RIGID_MASS: f64 = 1.0e3;
 
 /// Which mass matrix a chain runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,8 +92,10 @@ pub enum MetricKind {
     /// under rotating all of them, and the population covariance is therefore
     /// isotropic by symmetry. Whatever anisotropy the estimate shows is a
     /// finite-sample artefact of the particular structures visited.
-    /// [`MetricAdaptation::condition`] reports it, so an inert arm is
+    /// [`HopDiagnostics::metric_condition`] reports it, so an inert arm is
     /// identified as inert rather than read as a weak effect.
+    ///
+    /// [`HopDiagnostics::metric_condition`]: crate::hmc::HopDiagnostics::metric_condition
     Diagonal,
     /// `M = H_model(x)`, the Lindh-type model Hessian at the trajectory's
     /// starting structure.
@@ -121,10 +118,10 @@ impl MetricKind {
 /// Six vectors for a three-dimensional structure, fewer if the points are
 /// collinear or coincident, which the Gram-Schmidt drops by rank rather than by
 /// a special case.
-#[derive(Debug, Clone)]
-pub struct RigidModes {
-    /// Column `k` is the `k`-th orthonormal generator, length `3n`.
-    pub z: Vec<Array1<f64>>,
+pub(crate) struct RigidModes {
+    /// One generator of length `3n` after another.
+    rows: Vec<f64>,
+    dim: usize,
 }
 
 impl RigidModes {
@@ -134,7 +131,7 @@ impl RigidModes {
     /// the centre of mass. Rotations are taken about the centroid because a
     /// rotation about any other point is a rotation about the centroid plus a
     /// translation, which is already in the span.
-    pub fn at(x: ArrayView1<f64>, n: usize) -> Self {
+    pub(crate) fn at(x: ArrayView1<f64>, n: usize) -> Self {
         let dim = 3 * n;
         let mut c = [0.0f64; 3];
         for i in 0..n {
@@ -145,232 +142,67 @@ impl RigidModes {
         for v in c.iter_mut() {
             *v /= n.max(1) as f64;
         }
-        let mut raw: Vec<Array1<f64>> = Vec::with_capacity(6);
-        for k in 0..3 {
-            let mut t = Array1::<f64>::zeros(dim);
-            for i in 0..n {
-                t[3 * i + k] = 1.0;
-            }
-            raw.push(t);
-        }
-        // Rotation about axis a: the displacement of point i is e_a x (x_i - c).
-        for a in 0..3 {
-            let mut r = Array1::<f64>::zeros(dim);
-            for i in 0..n {
-                let d = [x[3 * i] - c[0], x[3 * i + 1] - c[1], x[3 * i + 2] - c[2]];
+        let mut raw = vec![vec![0.0f64; dim]; 6];
+        for i in 0..n {
+            let d = [x[3 * i] - c[0], x[3 * i + 1] - c[1], x[3 * i + 2] - c[2]];
+            for a in 0..3 {
+                raw[a][3 * i + a] = 1.0;
+                // Rotation about axis a displaces point i by e_a x (x_i - c).
                 let b = (a + 1) % 3;
                 let g = (a + 2) % 3;
-                r[3 * i + b] = -d[g];
-                r[3 * i + g] = d[b];
+                raw[3 + a][3 * i + b] = -d[g];
+                raw[3 + a][3 * i + g] = d[b];
             }
-            raw.push(r);
         }
-        // Modified Gram-Schmidt, dropping any generator the structure does not
-        // actually have.
-        let mut z: Vec<Array1<f64>> = Vec::with_capacity(6);
+        // Gram-Schmidt, dropping any generator the structure does not actually
+        // have. The second pass keeps a nearly dependent generator orthogonal
+        // to the tolerance the metric checks.
+        let mut modes = Self {
+            rows: Vec::with_capacity(6 * dim),
+            dim,
+        };
         for mut v in raw {
-            for q in &z {
-                let d = v.dot(q);
-                v.scaled_add(-d, q);
-            }
-            let nrm = v.dot(&v).sqrt();
+            modes.project_out(&mut v);
+            modes.project_out(&mut v);
+            let nrm = v.iter().map(|c| c * c).sum::<f64>().sqrt();
             if nrm > 1e-8 {
-                v /= nrm;
-                z.push(v);
+                modes.rows.extend(v.iter().map(|c| c / nrm));
             }
         }
-        Self { z }
+        modes
     }
 
     /// Number of rigid modes the structure has.
-    pub fn rank(&self) -> usize {
-        self.z.len()
+    pub(crate) fn rank(&self) -> usize {
+        self.rows.len() / self.dim.max(1)
     }
 
-    /// `Z^T v`, the components of `v` along the rigid modes.
-    pub fn coords(&self, v: ArrayView1<f64>) -> Vec<f64> {
-        self.z.iter().map(|q| q.dot(&v)).collect()
-    }
-
-    /// Fraction of `|v|^2` lying in the rigid subspace.
-    ///
-    /// The instrument for the mass choice: a trajectory whose displacement is
-    /// mostly rigid has not moved the structure.
-    pub fn share(&self, v: ArrayView1<f64>) -> f64 {
-        let total = v.dot(&v);
-        if total <= 0.0 {
-            return 0.0;
+    /// Removes the rigid part of `v`.
+    pub(crate) fn project_out(&self, v: &mut [f64]) {
+        for q in self.rows.chunks_exact(self.dim.max(1)) {
+            let c: f64 = q.iter().zip(&*v).map(|(a, b)| a * b).sum();
+            for (slot, a) in v.iter_mut().zip(q) {
+                *slot -= c * a;
+            }
         }
-        let inside: f64 = self.coords(v).iter().map(|c| c * c).sum();
-        inside / total
     }
 }
 
-/// A mass matrix frozen at one structure, ready to draw momenta and integrate.
-///
-/// Construct once per trajectory through [`MetricAdaptation::freeze`]. Every
-/// method is arithmetic on the geometry: nothing here charges the ledger.
-pub struct Metric {
-    kind: MetricKind,
-    dim: usize,
-    /// Diagonal part `D`; all ones for [`MetricKind::Identity`].
-    diag: Array1<f64>,
-    /// Rigid generators, mass-weighted into `M` at [`RIGID_MASS`] times the
-    /// mean diagonal mass.
-    rigid: RigidModes,
-    /// `c` in `M = D + c Z Z^T`, or in `M = H + c Z Z^T`.
-    rigid_c: f64,
-    /// Lower Cholesky factor of the full `M`, for the model-Hessian metric.
-    chol: Option<Array2<f64>>,
-    /// `(c^-1 I + Z^T D^-1 Z)^-1`, precomputed for the Woodbury path.
-    woodbury: Option<Vec<Vec<f64>>>,
-}
-
-impl Metric {
-    /// Which metric this is.
-    pub fn kind(&self) -> MetricKind {
-        self.kind
-    }
-
-    /// The rigid basis this metric was built against.
-    pub fn rigid(&self) -> &RigidModes {
-        &self.rigid
-    }
-
-    /// Draws `p ~ N(0, M)`.
+/// The metric of one trajectory and what the driver reports about it.
+pub(crate) struct Frozen {
+    /// Factor of `M^-1` that the sampler moves with.
+    pub(crate) core: Metric,
+    /// The rigid basis the metric was built against.
+    pub(crate) rigid: RigidModes,
+    /// Bound on the condition number of `M` that leaves out the rigid modes.
     ///
-    /// Exact in both paths. The dense path uses `p = L z`; the diagonal path
-    /// uses `p = D^1/2 z + sqrt(c) Z w`, whose covariance is `D + c Z Z^T` by
-    /// independence of `z` and `w`.
-    pub fn sample<R: Rng + ?Sized>(&self, rng: &mut R) -> Array1<f64> {
-        let z: Array1<f64> = Array1::from_iter((0..self.dim).map(|_| StandardNormal.sample(rng)));
-        match &self.chol {
-            Some(l) => {
-                let mut p = Array1::<f64>::zeros(self.dim);
-                for i in 0..self.dim {
-                    let mut s = 0.0;
-                    for j in 0..=i {
-                        s += l[[i, j]] * z[j];
-                    }
-                    p[i] = s;
-                }
-                p
-            }
-            None => {
-                let mut p = Array1::<f64>::zeros(self.dim);
-                for i in 0..self.dim {
-                    p[i] = self.diag[i].sqrt() * z[i];
-                }
-                let s = self.rigid_c.sqrt();
-                for q in &self.rigid.z {
-                    let w: f64 = StandardNormal.sample(rng);
-                    p.scaled_add(s * w, q);
-                }
-                p
-            }
-        }
-    }
-
-    /// `M^-1 p`, the drift velocity.
-    pub fn velocity(&self, p: ArrayView1<f64>) -> Array1<f64> {
-        match &self.chol {
-            Some(l) => {
-                // Forward then back substitution on L L^T v = p.
-                let mut y = Array1::<f64>::zeros(self.dim);
-                for i in 0..self.dim {
-                    let mut s = p[i];
-                    for j in 0..i {
-                        s -= l[[i, j]] * y[j];
-                    }
-                    y[i] = s / l[[i, i]];
-                }
-                let mut v = Array1::<f64>::zeros(self.dim);
-                for i in (0..self.dim).rev() {
-                    let mut s = y[i];
-                    for j in (i + 1)..self.dim {
-                        s -= l[[j, i]] * v[j];
-                    }
-                    v[i] = s / l[[i, i]];
-                }
-                v
-            }
-            None => {
-                // Woodbury: M^-1 = D^-1 - D^-1 Z W Z^T D^-1 with
-                // W = (c^-1 I + Z^T D^-1 Z)^-1.
-                let mut v = Array1::<f64>::zeros(self.dim);
-                for i in 0..self.dim {
-                    v[i] = p[i] / self.diag[i];
-                }
-                let Some(w) = &self.woodbury else {
-                    return v;
-                };
-                let k = self.rigid.rank();
-                if k == 0 {
-                    return v;
-                }
-                // Z^T D^-1 p, using v which already holds D^-1 p.
-                let zt: Vec<f64> = self.rigid.z.iter().map(|q| q.dot(&v)).collect();
-                let mut wz = vec![0.0f64; k];
-                for (a, row) in w.iter().enumerate() {
-                    for (b, val) in row.iter().enumerate() {
-                        wz[a] += val * zt[b];
-                    }
-                }
-                for (a, q) in self.rigid.z.iter().enumerate() {
-                    for i in 0..self.dim {
-                        v[i] -= wz[a] * q[i] / self.diag[i];
-                    }
-                }
-                v
-            }
-        }
-    }
-
-    /// `K(p) = 1/2 p^T M^-1 p`.
-    pub fn kinetic(&self, p: ArrayView1<f64>) -> f64 {
-        0.5 * p.dot(&self.velocity(p))
-    }
-
-    /// A lower bound on the condition number of `M`, from the factorisation
-    /// already in hand.
-    ///
-    /// The quantity the whole comparison turns on: a metric whose condition
-    /// number is one is the identity wearing another name, and one that is
-    /// large is carrying anisotropy the unit metric cannot. For the dense path
-    /// the squared ratio of the extreme diagonal entries of the Cholesky factor
-    /// bounds `cond(M)` below, which costs nothing beyond a pass over the
-    /// diagonal; for the diagonal path the ratio of the masses is exact.
-    ///
-    /// The rigid modes are excluded. They are given [`RIGID_MASS`] by
-    /// construction, so including them would report the constant this module
-    /// chose rather than the curvature the structure has.
-    pub fn condition_bound(&self) -> f64 {
-        let (mut lo, mut hi) = (f64::INFINITY, 0.0f64);
-        match &self.chol {
-            Some(l) => {
-                for i in 0..self.dim {
-                    let v = l[[i, i]] * l[[i, i]];
-                    if v > 0.0 && v < self.rigid_c * 0.5 {
-                        lo = lo.min(v);
-                        hi = hi.max(v);
-                    }
-                }
-            }
-            None => {
-                for v in self.diag.iter() {
-                    if *v > 0.0 {
-                        lo = lo.min(*v);
-                        hi = hi.max(*v);
-                    }
-                }
-            }
-        }
-        if lo.is_finite() && lo > 0.0 {
-            hi / lo
-        } else {
-            1.0
-        }
-    }
+    /// A metric whose condition number is one is the identity wearing another
+    /// name, and one that is large carries anisotropy the unit metric cannot.
+    /// The diagonal metrics report the exact ratio of their masses. The model
+    /// Hessian reports the ratio of its extreme squared Cholesky pivots. The
+    /// rigid modes carry [`RIGID_MASS`] by construction, not by the curvature
+    /// the structure has.
+    pub(crate) span: f64,
 }
 
 /// Stan's regularised running variance, and the metric choice it feeds.
@@ -381,11 +213,9 @@ impl Metric {
 /// global and nothing in it is keyed on a configuration, so a swap that moves
 /// structures between rungs leaves it alone.
 #[derive(Debug, Clone)]
-pub struct MetricAdaptation {
-    /// Which metric to build.
-    pub kind: MetricKind,
-    /// Points in a structure.
-    pub n_points: usize,
+pub(crate) struct MetricAdaptation {
+    kind: MetricKind,
+    n_points: usize,
     count: u64,
     mean: Array1<f64>,
     m2: Array1<f64>,
@@ -395,7 +225,7 @@ pub struct MetricAdaptation {
 
 impl MetricAdaptation {
     /// A fresh adaptation state for `n_points` points.
-    pub fn new(kind: MetricKind, n_points: usize) -> Self {
+    pub(crate) fn new(kind: MetricKind, n_points: usize) -> Self {
         let dim = 3 * n_points;
         Self {
             kind,
@@ -410,7 +240,7 @@ impl MetricAdaptation {
     /// Records a structure the chain visited.
     ///
     /// Welford, so the running variance needs one pass and no stored sample.
-    pub fn observe(&mut self, x: ArrayView1<f64>) {
+    pub(crate) fn observe(&mut self, x: ArrayView1<f64>) {
         if self.kind != MetricKind::Diagonal || x.len() != self.mean.len() {
             return;
         }
@@ -423,11 +253,6 @@ impl MetricAdaptation {
         }
     }
 
-    /// Observations since the last window close.
-    pub fn samples(&self) -> u64 {
-        self.count
-    }
-
     /// Closes a window: writes the regularised variance into `M^-1` and
     /// restarts the accumulator.
     ///
@@ -435,7 +260,7 @@ impl MetricAdaptation {
     /// variance estimated from few draws towards a unit metric rather than
     /// letting it produce a mass matrix from three points
     /// (`stan/mcmc/var_adaptation.hpp`).
-    pub fn close_window(&mut self) {
+    pub(crate) fn close_window(&mut self) {
         if self.kind != MetricKind::Diagonal || self.count < 2 {
             self.restart();
             return;
@@ -460,7 +285,7 @@ impl MetricAdaptation {
     /// at all. A value near one says the arm is running and doing nothing,
     /// which a solve count cannot distinguish from a mechanism that acts and
     /// does not help.
-    pub fn condition(&self) -> f64 {
+    pub(crate) fn condition(&self) -> f64 {
         let mut lo = f64::INFINITY;
         let mut hi = 0.0f64;
         for v in self.inv_mass.iter() {
@@ -480,169 +305,59 @@ impl MetricAdaptation {
     ///
     /// Charges nothing: the model Hessian is a function of the coordinates and
     /// the diagonal estimate is already held.
-    pub fn freeze(&self, x: ArrayView1<f64>) -> Metric {
+    ///
+    /// # Errors
+    ///
+    /// The error of [`Metric`] for a structure whose mass matrix is not finite.
+    pub(crate) fn freeze(&self, x: ArrayView1<f64>) -> Result<Frozen, Error> {
         let n = self.n_points;
         let dim = 3 * n;
         let rigid = RigidModes::at(x, n);
-        match self.kind {
+        let heavy = |mass: &[f64]| RIGID_MASS * mass.iter().sum::<f64>() / dim as f64;
+        let (core, span) = match self.kind {
+            // The estimate stays at one for the identity.
             MetricKind::Identity | MetricKind::Diagonal => {
-                // M^-1 = diag(inv_mass), so M = diag(1 / inv_mass).
-                let diag: Array1<f64> = match self.kind {
-                    MetricKind::Identity => Array1::ones(dim),
-                    _ => self.inv_mass.mapv(|v| 1.0 / v.max(1e-12)),
-                };
-                let mean_mass = diag.iter().sum::<f64>() / dim.max(1) as f64;
-                let c = RIGID_MASS * mean_mass;
-                let woodbury = woodbury_core(&diag, &rigid, c);
-                Metric {
-                    kind: self.kind,
-                    dim,
-                    diag,
-                    rigid,
-                    rigid_c: c,
-                    chol: None,
-                    woodbury,
-                }
+                let mass: Vec<f64> = self.inv_mass.iter().map(|v| 1.0 / v.max(1e-12)).collect();
+                let masses = vec![heavy(&mass); rigid.rank()];
+                let core = Metric::diagonal_plus_modes(&mass, &rigid.rows, &masses)?;
+                (core, self.condition())
             }
             MetricKind::ModelHessian => {
                 let scale = crate::model_hessian::spacing(x, n);
-                let mut h = crate::model_hessian::dense(x, n, scale);
-                let mean_mass = (0..dim).map(|i| h[[i, i]]).sum::<f64>() / dim.max(1) as f64;
-                let c = RIGID_MASS * mean_mass;
-                for q in &rigid.z {
-                    for i in 0..dim {
-                        if q[i] == 0.0 {
-                            continue;
-                        }
-                        for j in 0..dim {
-                            h[[i, j]] += c * q[i] * q[j];
+                let mut h = crate::model_hessian::dense(x, n, scale)
+                    .into_raw_vec_and_offset()
+                    .0;
+                let mass: Vec<f64> = h.iter().step_by(dim + 1).copied().collect();
+                let rigid_mass = heavy(&mass);
+                let masses = vec![rigid_mass; rigid.rank()];
+                let core = Metric::dense_plus_modes(&h, dim, &rigid.rows, &masses)?;
+                for mode in rigid.rows.chunks_exact(dim) {
+                    for (row, a) in h.chunks_exact_mut(dim).zip(mode) {
+                        for (slot, b) in row.iter_mut().zip(mode) {
+                            *slot += rigid_mass * a * b;
                         }
                     }
                 }
-                let chol = cholesky(&h, mean_mass);
-                Metric {
-                    kind: self.kind,
-                    dim,
-                    diag: Array1::ones(dim),
-                    rigid,
-                    rigid_c: c,
-                    chol: Some(chol),
-                    woodbury: None,
-                }
+                (core, pivot_ratio(&h, dim, 0.5 * rigid_mass)?)
             }
-        }
-    }
-}
-
-/// `(c^-1 I + Z^T D^-1 Z)^-1`, the small matrix Woodbury needs.
-fn woodbury_core(diag: &Array1<f64>, rigid: &RigidModes, c: f64) -> Option<Vec<Vec<f64>>> {
-    let k = rigid.rank();
-    if k == 0 {
-        return None;
-    }
-    let mut a = vec![vec![0.0f64; k]; k];
-    for i in 0..k {
-        for j in 0..k {
-            let mut s = 0.0;
-            for t in 0..diag.len() {
-                s += rigid.z[i][t] * rigid.z[j][t] / diag[t];
-            }
-            a[i][j] = s;
-        }
-        a[i][i] += 1.0 / c;
-    }
-    invert_small(a)
-}
-
-/// Gauss-Jordan inverse of a small dense matrix, with partial pivoting.
-fn invert_small(mut a: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
-    let k = a.len();
-    let mut inv = vec![vec![0.0f64; k]; k];
-    for (i, row) in inv.iter_mut().enumerate() {
-        row[i] = 1.0;
-    }
-    for col in 0..k {
-        let mut piv = col;
-        for r in (col + 1)..k {
-            if a[r][col].abs() > a[piv][col].abs() {
-                piv = r;
-            }
-        }
-        if a[piv][col].abs() < 1e-300 {
-            return None;
-        }
-        a.swap(col, piv);
-        inv.swap(col, piv);
-        let d = a[col][col];
-        for t in 0..k {
-            a[col][t] /= d;
-            inv[col][t] /= d;
-        }
-        for r in 0..k {
-            if r == col {
-                continue;
-            }
-            let f = a[r][col];
-            if f == 0.0 {
-                continue;
-            }
-            for t in 0..k {
-                a[r][t] -= f * a[col][t];
-                inv[r][t] -= f * inv[col][t];
-            }
-        }
-    }
-    Some(inv)
-}
-
-/// Lower Cholesky factor, retrying with a growing diagonal shift.
-///
-/// The model Hessian carries [`crate::model_hessian::FLOOR`] on its diagonal
-/// and is positive definite in exact arithmetic. The retry is for the case the
-/// caller hands in a structure with coincident points, where the exponential
-/// force constant overflows the conditioning rather than the arithmetic.
-fn cholesky(a: &Array2<f64>, scale: f64) -> Array2<f64> {
-    let n = a.nrows();
-    let mut jitter = 0.0f64;
-    for attempt in 0..8 {
-        let mut l = Array2::<f64>::zeros((n, n));
-        let mut ok = true;
-        for i in 0..n {
-            for j in 0..=i {
-                let mut s = a[[i, j]];
-                if i == j {
-                    s += jitter;
-                }
-                for t in 0..j {
-                    s -= l[[i, t]] * l[[j, t]];
-                }
-                if i == j {
-                    if !(s > 0.0) {
-                        ok = false;
-                        break;
-                    }
-                    l[[i, i]] = s.sqrt();
-                } else {
-                    l[[i, j]] = s / l[[j, j]];
-                }
-            }
-            if !ok {
-                break;
-            }
-        }
-        if ok {
-            return l;
-        }
-        jitter = if attempt == 0 {
-            1e-8 * scale.max(1e-12)
-        } else {
-            jitter * 10.0
         };
+        Ok(Frozen { core, rigid, span })
     }
-    // Every shift failed, which means the geometry is degenerate. A unit
-    // metric is a proposal that still runs, and the caller's divergence
-    // counter is what reports the structure.
-    Array2::from_diag(&Array1::from_elem(n, scale.max(1e-12).sqrt()))
+}
+
+/// Ratio of the extreme squared Cholesky pivots of `mass` below `rigid`, the
+/// size from which a pivot belongs to a rigid mode.
+fn pivot_ratio(mass: &[f64], dim: usize, rigid: f64) -> Result<f64, Error> {
+    let factor = SpdFactor::factor(mass, dim, StorageOrder::RowMajor)
+        .map_err(|_| Error::Invalid("the mass matrix is not positive definite"))?;
+    let lower = factor.lower(StorageOrder::RowMajor);
+    let pivots = lower.iter().step_by(dim + 1).map(|p| p * p);
+    let (lo, hi) = pivots
+        .filter(|p| *p < rigid)
+        .fold((f64::INFINITY, 0.0f64), |(lo, hi), p| {
+            (lo.min(p), hi.max(p))
+        });
+    Ok(if hi > 0.0 { hi / lo } else { 1.0 })
 }
 
 #[cfg(test)]
@@ -650,6 +365,19 @@ mod tests {
     use super::*;
     use rand::SeedableRng;
     use rand::rngs::StdRng;
+    use rand_distr::{Distribution, StandardNormal};
+
+    /// Fraction of `|v|^2` in the rigid subspace.
+    fn rigid_share(rigid: &RigidModes, v: &[f64]) -> f64 {
+        let square = |v: &[f64]| v.iter().map(|c| c * c).sum::<f64>();
+        let mut inner = v.to_vec();
+        rigid.project_out(&mut inner);
+        1.0 - square(&inner) / square(v)
+    }
+
+    fn normals(dim: usize, rng: &mut StdRng) -> Vec<f64> {
+        (0..dim).map(|_| StandardNormal.sample(rng)).collect()
+    }
 
     fn blob(n: usize) -> Array1<f64> {
         let mut x = Array1::zeros(3 * n);
@@ -695,13 +423,12 @@ mod tests {
         let x = blob(n);
         let r = RigidModes::at(x.view(), n);
         assert_eq!(r.rank(), 6, "a three-dimensional blob has six rigid modes");
-        // A translation.
-        let mut t = Array1::<f64>::zeros(3 * n);
+        let mut t = vec![0.0; 3 * n];
         for i in 0..n {
             t[3 * i + 1] = 0.7;
         }
         assert!(
-            (r.share(t.view()) - 1.0).abs() < 1e-12,
+            (rigid_share(&r, &t) - 1.0).abs() < 1e-12,
             "translation escaped"
         );
         // A rotation about z, taken about the centroid.
@@ -711,78 +438,104 @@ mod tests {
                 c[k] += x[3 * i + k] / n as f64;
             }
         }
-        let mut w = Array1::<f64>::zeros(3 * n);
+        let mut w = vec![0.0; 3 * n];
         for i in 0..n {
             w[3 * i] = -(x[3 * i + 1] - c[1]);
             w[3 * i + 1] = x[3 * i] - c[0];
         }
-        assert!((r.share(w.view()) - 1.0).abs() < 1e-10, "rotation escaped");
+        assert!(
+            (rigid_share(&r, &w) - 1.0).abs() < 1e-10,
+            "rotation escaped"
+        );
     }
 
-    /// Every metric has to draw momenta whose sample covariance is `M`, which
-    /// is checked against the metric's own kinetic form: `E[p^T M^-1 p] = dim`.
+    /// A line of points has no rotation about itself, and a line that is
+    /// almost straight has one that depends on the others to the last digits.
+    /// The core refuses modes that are not orthonormal.
     #[test]
-    fn momentum_draws_carry_the_metrics_own_covariance() {
+    fn a_nearly_straight_line_still_gives_a_metric() {
+        let n = 5;
+        for (bend, rank) in [(0.0, 5), (1e-6, 6)] {
+            let mut x = Array1::zeros(3 * n);
+            for i in 0..n {
+                x[3 * i] = i as f64;
+            }
+            x[7] = bend;
+            assert_eq!(RigidModes::at(x.view(), n).rank(), rank, "bend {bend}");
+            for kind in [MetricKind::Identity, MetricKind::ModelHessian] {
+                let frozen = MetricAdaptation::new(kind, n).freeze(x.view());
+                assert!(frozen.is_ok(), "{} at bend {bend}", kind.name());
+            }
+        }
+    }
+
+    /// The mass matrix that the documentation of each kind states, built dense.
+    fn stated_mass(ad: &MetricAdaptation, x: &Array1<f64>, n: usize) -> Vec<f64> {
+        let dim = 3 * n;
+        let mut m = vec![0.0; dim * dim];
+        if ad.kind == MetricKind::ModelHessian {
+            let scale = crate::model_hessian::spacing(x.view(), n);
+            let h = crate::model_hessian::dense(x.view(), n, scale);
+            m.copy_from_slice(h.as_slice().unwrap());
+        } else {
+            for i in 0..dim {
+                m[i * dim + i] = 1.0 / ad.inv_mass[i];
+            }
+        }
+        let mean = (0..dim).map(|i| m[i * dim + i]).sum::<f64>() / dim as f64;
+        for q in RigidModes::at(x.view(), n).rows.chunks_exact(dim) {
+            for i in 0..dim {
+                for j in 0..dim {
+                    m[i * dim + j] += RIGID_MASS * mean * q[i] * q[j];
+                }
+            }
+        }
+        m
+    }
+
+    /// The core moves with a factor of `M^-1`, so applying it to `M p` has to
+    /// give `p` back under every kind.
+    #[test]
+    fn the_frozen_metric_inverts_the_stated_mass() {
         let n = 7;
         let x = blob(n);
         let dim = 3 * n;
+        let mut rng = StdRng::seed_from_u64(3);
         for kind in [
             MetricKind::Identity,
             MetricKind::Diagonal,
             MetricKind::ModelHessian,
         ] {
-            let ad = MetricAdaptation::new(kind, n);
-            let m = ad.freeze(x.view());
-            let mut rng = StdRng::seed_from_u64(11);
-            let draws = 4000;
-            let mut acc = 0.0;
-            for _ in 0..draws {
-                let p = m.sample(&mut rng);
-                acc += 2.0 * m.kinetic(p.view());
-            }
-            let mean = acc / draws as f64;
-            // Chi-squared with dim degrees of freedom: relative standard error
-            // of the mean is sqrt(2 / (dim * draws)) = 0.3 per cent here, so
-            // three per cent is ten sigma.
-            assert!(
-                (mean / dim as f64 - 1.0).abs() < 0.03,
-                "{}: E[p^T M^-1 p] came to {mean} against dim {dim}",
-                kind.name()
-            );
-        }
-    }
-
-    /// The Woodbury inverse and the dense factor solve the same system, so the
-    /// two velocity paths have to return the same vector.
-    #[test]
-    fn the_two_inverse_paths_agree() {
-        let n = 6;
-        let x = blob(n);
-        let dim = 3 * n;
-        let ad = MetricAdaptation::new(MetricKind::Identity, n);
-        let m = ad.freeze(x.view());
-        // The same M built densely: I + c Z Z^T.
-        let rigid = RigidModes::at(x.view(), n);
-        let c = RIGID_MASS;
-        let mut dense = Array2::<f64>::eye(dim);
-        for q in &rigid.z {
-            for i in 0..dim {
-                for j in 0..dim {
-                    dense[[i, j]] += c * q[i] * q[j];
+            let mut ad = MetricAdaptation::new(kind, n);
+            for _ in 0..40 {
+                let mut visited = x.clone();
+                for (i, z) in normals(dim, &mut rng).into_iter().enumerate() {
+                    visited[i] += 0.1 * (1 + i % 4) as f64 * z;
                 }
+                ad.observe(visited.view());
             }
-        }
-        let mut rng = StdRng::seed_from_u64(3);
-        let p: Array1<f64> = Array1::from_iter((0..dim).map(|_| StandardNormal.sample(&mut rng)));
-        let v = m.velocity(p.view());
-        let back = dense.dot(&v);
-        for i in 0..dim {
-            assert!(
-                (back[i] - p[i]).abs() < 1e-9,
-                "M (M^-1 p) missed p at {i}: {} against {}",
-                back[i],
-                p[i]
-            );
+            ad.close_window();
+            let frozen = ad.freeze(x.view()).unwrap();
+            assert!(frozen.span >= 1.0);
+            assert_eq!(frozen.span == 1.0, kind == MetricKind::Identity);
+            let p = normals(dim, &mut rng);
+            let mass = stated_mass(&ad, &x, n);
+            let moved: Vec<f64> = mass
+                .chunks_exact(dim)
+                .map(|row| row.iter().zip(&p).map(|(a, b)| a * b).sum())
+                .collect();
+            let (mut half, mut back) = (vec![0.0; dim], vec![0.0; dim]);
+            frozen.core.apply_transpose(&moved, &mut half).unwrap();
+            frozen.core.apply(&half, &mut back).unwrap();
+            for i in 0..dim {
+                assert!(
+                    (back[i] - p[i]).abs() < 1e-8,
+                    "{}: M^-1 (M p) missed p at {i}: {} against {}",
+                    kind.name(),
+                    back[i],
+                    p[i]
+                );
+            }
         }
     }
 
@@ -794,14 +547,14 @@ mod tests {
         let n = 12;
         let x = blob(n);
         let ad = MetricAdaptation::new(MetricKind::ModelHessian, n);
-        let m = ad.freeze(x.view());
+        let m = ad.freeze(x.view()).unwrap();
         let mut rng = StdRng::seed_from_u64(5);
         let mut share = 0.0;
         let draws = 200;
         for _ in 0..draws {
-            let p = m.sample(&mut rng);
-            let v = m.velocity(p.view());
-            share += m.rigid().share(v.view());
+            let mut v = vec![0.0; 3 * n];
+            m.core.apply(&normals(3 * n, &mut rng), &mut v).unwrap();
+            share += rigid_share(&m.rigid, &v);
         }
         share /= draws as f64;
         assert!(

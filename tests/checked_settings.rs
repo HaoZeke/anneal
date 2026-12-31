@@ -97,7 +97,11 @@ const UNUSABLE: &[Change] = changes! {
         Some(LatticeSearchConfig::morse(N, NAN));
     hmc: Some(HopConfig::new(9, MetricKind::Identity)),
         Some(HopConfig { target_reach: Some(-1.0), ..hop() }),
-        Some(HopConfig { trajectory_temperature: Some(NAN), ..hop() });
+        Some(HopConfig { trajectory_temperature: Some(NAN), ..hop() }),
+        Some(HopConfig { max_depth: 21, ..hop() }),
+        Some(HopConfig { target_accept: NAN, ..hop() }),
+        Some(HopConfig { target_accept: 0.0, ..hop() }),
+        Some(HopConfig { target_accept: 1.0, ..hop() });
     continuous_symmetry: ContinuousSymmetry::Measure { interval: 0 };
 };
 

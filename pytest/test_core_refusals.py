@@ -94,6 +94,7 @@ PARTS = [
     ),
     ("hmc", HOP | {"target_accept": 1.0}, "hmc target_accept must lie in (0, 1)"),
     ("hmc", HOP | {"control_step": NAN}, "hmc control_step must be finite and positive"),
+    ("hmc", HOP | {"max_depth": 21}, "hmc max_depth must be at most 20"),
     ("hmc", HOP | {"max_depth": 0}, "hmc max_depth must be at least 1"),
     ("hmc", HOP | {"drift_period": 0}, "hmc drift_period must be at least 1"),
     ("hmc", HOP | {"target_reach": 0.0}, "hmc target_reach must be finite and positive"),

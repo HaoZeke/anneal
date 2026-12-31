@@ -15,6 +15,7 @@ dependencies = [
  "cc",
  "dlpk",
  "eindir-core",
+ "eindir-sample",
  "libm",
  "linkcell",
  "ndarray",
@@ -224,6 +225,18 @@ dependencies = [
  "rand 0.9.5",
  "rand_distr",
  "rayon",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "eindir-sample"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a09493150313fc0c60bf1169db5a00564befb1007e67504546e2c24bf25c5dfa"
+dependencies = [
+ "rand 0.9.5",
+ "rand_distr",
+ "rgsafemath-core 0.25.0",
  "thiserror 2.0.18",
 ]
 
