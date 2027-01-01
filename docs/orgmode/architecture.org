@@ -51,8 +51,8 @@ turning the search into four unrelated restarts.  Each replica owns a monotone
 event sequence and a local hop ledger.  The coordinator admits a candidate only
 after a fresh quench and descriptor validation, deduplicates replayed events,
 and maintains per-replica plus aggregate work totals.  A disconnected replica
-continues locally; its fallback is explicit in the trace rather than silently
-changing the accounting.
+continues locally; its fallback is explicit in the trace rather than changing
+the accounting without notice.
 
 At a synchronization boundary, every replica submits one validated quenched
 representative.  The final submission closes the epoch.  The coordinator ranks
@@ -129,7 +129,7 @@ Source: =src/variant.rs= and the preset constructors in =python/anneal/__init__.
 ** Bayesian pilot (bayesian_pilot.rs)
 
 Slots: only ever writes Cool/Neigh/Move hyperparameters.
-Prior draws (logN on T0/sigma, truncated on q_v), short chains, three-term Laplace posterior (prior + Roberts-Rosenthal 0.234 on logit scale + improvement term), MAP + warm-start. q_v is the continuous model-selection axis between BSA (q_v=1), FSA (q_v=2), and heavy-tail.
+Prior draws (logN on T0/sigma, truncated on q_v), short chains, three-term Laplace posterior (prior + Roberts-Rosenthal 0.234 on logit scale + improvement term), MAP + warm-start. q_v is the continuous model-selection parameter between BSA (q_v=1), FSA (q_v=2), and heavy-tail.
 On a 5-D quadratic the pilot with 20 short chains typically returns a (T0, sigma, q_v) triple that lets a 100-epoch production run beat a hand-tuned classical baseline.
 Source: =src/methods/bayesian_pilot.rs=.
 

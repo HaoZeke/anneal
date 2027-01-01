@@ -191,12 +191,12 @@ Runtimes are the median wall time of three runs.
 Each timing starts from the descriptor rows and includes any distance matrix the method needs.
 
 Settings and the run are =scripts/landfold_survey.py=, with seed 0 throughout.
-The versions measured here are scikit-learn 1.9.1, openTSNE 1.0.4, umap-learn 0.6.0 and PHATE 2.0.0.
+The measured versions are scikit-learn 1.9.1, openTSNE 1.0.4, umap-learn 0.6.0 and PHATE 2.0.0.
 MDS starts from a random layout with one initialisation, Isomap uses ten neighbours, and t-SNE uses perplexity 30.
 
 The methods also differ in thread use.
 landfold, openTSNE and PHATE are given all eight cores.
-UMAP runs on one thread, because a fixed seed forces it.
+UMAP runs on one thread under a fixed seed.
 The scikit-learn methods keep their default threading.
 They thread only inside Basic Linear Algebra Subprograms (BLAS) and OpenMP kernels.
 anneal_landfold_serial is the same fold on one thread.
@@ -209,7 +209,7 @@ It uses the landfold landmarks, sigma and switch exponents 2, 4.
 Landmark weights are Euclidean Voronoi populations to power 1, normalized, as =dimlandmark -w= writes them.
 The fit follows the stages in =utils/sketch-map.sh=, and other points are placed with =dimproj=.
 =scripts/landfold_survey.py= writes =data/landfold_survey.csv= and
-can rewrite the table on this page. The numbers are not copied here.
+can rewrite the table on this page; the CSV file holds the canonical numbers.
 The =umap_learn= column is the umap-learn version of the run.
 
 # landfold-survey-table

@@ -6,7 +6,7 @@
 The =anneal-core= crate provides the typed sampler components, preset drivers, Bayesian pilot and mixer machinery, GLE-Langevin moves, surrogate independence proposals, local polish helpers, and the Rust surfaces behind the Python and C bindings.
 Hopping polish (=methods::warm_lbfgs::WarmLbfgs=) holds an =rgmin::Lbfgs=; the two-loop recursion and strong Wolfe search live in that crate.
 
-The API documentation below is generated from the crate source through =sphinxcontrib_rust= and =sphinx-rustdoc-postprocess=, then linked into this site under the same reference tree as the user-facing parameter tables.
+The generated API documentation comes from the crate source through =sphinxcontrib_rust= and =sphinx-rustdoc-postprocess=, then links into this site under the same reference tree as the user-facing parameter tables.
 
 #+begin_export rst
 See also:
@@ -73,7 +73,7 @@ Every symbol re-exported at =src/lib.rs= is grouped below by role and documented
 A plain driver panics or aborts on a box, a start or a count that it cannot use. Its checked form takes the same arguments and refuses such input with an =InputError= before the first call of the objective.
 
 - =InputError= :: the refusal of a box or a start, of another argument, or of a count that no memory holds.
-- =try_bounds=, =try_search_box=, =try_search_box_with_fixed_axes=, =try_low_discrepancy_points= :: boxes, starts and points. A search box has finite sides with the low bound below the high one, and the form with fixed axes also takes equal bounds.
+- =try_bounds=, =try_search_box=, =try_search_box_with_fixed_axes=, =try_low_discrepancy_points= :: boxes, starts and points. A search box has finite sides with the low bound below the high one, and the fixed-coordinate form also takes equal bounds.
 - =try_boltzmann_in_box=, =try_fast_in_box=, =try_gsa_in_box=, =try_run_rs=, =try_run_rs_variant_from=, =try_run_rs_qmc_variant_from=, =try_hmc_sa= :: annealing variants and their runs. =try_run_rs= checks no arguments. It returns the error of a sampler that stops the run, which can come after calls of the objective. =try_hmc_sa= can return such an error too.
 - =try_projected_gradient_polish=, =try_qmc_projected_gradient_polish=, =try_shifted_qmc_projected_gradient_polish=, =try_qmc_best1bin_scout=, =try_qmc_gsa_global_search=, =try_qmc_gsa_global_search_from=, =try_qmc_trust_region_poll=, =try_pilot_draws_qmc= :: polishes, scouts and pilot draws.
 - =try_estimate_gle_omega0=, =try_gle_langevin_sa=, =try_gle_langevin_adaptive_sa=, =try_gle_langevin_preconditioned_sa=, =try_additive_independence_sa=, =try_dmc_population_optimize=, =try_run_dmc_population_seeded=, =try_gpmd_optimize=, =try_amsa_optimize=, =try_bfwt_optimize= :: single searches.

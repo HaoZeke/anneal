@@ -34,7 +34,7 @@ It favours the moves that have paid off on this run.
 In a water cluster each hydrogen bond has a donor and an acceptor.
 The donor points one of its hydrogens at the acceptor's oxygen.
 Two clusters can put every oxygen in the same place and still differ in which way the bonds point.
-Their energies differ, because the charges sit in different places.
+Their energies differ: the charges sit in different places.
 
 The molecules around a ring of bonds must all turn at once to change one arrangement into another.
 A move that turns one molecule breaks its bonds.

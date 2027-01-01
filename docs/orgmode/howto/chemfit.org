@@ -56,7 +56,7 @@ print(res.nfev, res.njev, res.diagnostics["history_observations"])
 
 The three output fields are objective calls, gradient calls and certified
 minimum reports. They are =256 0 0= for this example. The coverage assertion
-checks actual received peer samples, not merely a requested replica count.
+checks actual received peer samples, rather than only a requested replica count.
 
 ~jac=None~ means no caller-supplied derivatives. Scalar local refinement
 can still estimate derivatives through function evaluations; every such
@@ -80,7 +80,7 @@ regions without a minimum ledger. The independent =coverage_radius= sets
 normalized RMS distance in parameter space. Fixed coordinates contribute
 zero distance and remain fixed in every callback. Nearby peer samples can
 repel proposals; neither distance nor repulsion requires forces. See
-[[file:../explanation/communication.org][the communication contract]] for the geometry, budget and counter definitions.
+[[file:../explanation/communication.org][communication rules]] for the geometry, budget and counter definitions.
 
 ~coverage_neighbors=1~ limits both sampled-position and coverage-deposit
 delivery to adjacent chain identities on a ring. Zero selects all-to-all;

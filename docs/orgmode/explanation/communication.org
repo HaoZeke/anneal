@@ -113,7 +113,7 @@ assert_eq!(result.n_grads, 0);
 assert!(result.n_evals <= config.budget);
 #+end_src
 
-The =portfolio_values_api= regression supplies a concrete objective-only
+The =portfolio_values_api= regression supplies a standalone objective-only
 client and checks actual calls for both one and four replicas.
 
 The Python =global_optimize= wrapper selects this driver when =replicas > 1=.
@@ -162,7 +162,7 @@ callback evaluates its finite feasible value. Other portfolio arm internals
 do not acquire peer steering merely by being present in the library.
 
 The population-diffusion arm (=dmc_pop=) uses continuous refinement rather
-than an assumed integer lattice. Its scalar regression translates the box
+than a fixed integer lattice. Its scalar regression translates the box
 and initial point together and checks corresponding paid positions. This
 coordinate-origin contract is separate from peer steering. Its population
 starts, walker moves, control reseeds, recombination and global escape
@@ -174,7 +174,7 @@ launches preserve their active coordinate. =portfolio_dmc_proposals= locates
 population starts by their seeded generator and compares shared correction
 with private and zero-height paid-position controls.
 
-GSA's coordinate strategy carries its active axis through this boundary.
+GSA's coordinate strategy carries its active coordinate through this boundary.
 Peer correction moves only that coordinate; all other physical coordinates
 retain their values. Distance and radius still use the full normalized
 parameter space. Both radial separation and its feasible fallback respect
@@ -226,7 +226,7 @@ graph: zero is all-to-all; positive =k= admits cyclic replica-index distances
 up to =k=. The Python keyword is =coverage_neighbors=. It does not read the
 =CensusBus= environment settings or use the NNG minimum-history transport.
 It changes proposals, not
-acceptance energies or occupied states by peer adoption. Coverage height gates
+acceptance energies or occupied states by peer adoption. Coverage height controls
 sample separation but supplies no well-depth bias to this driver. A radius is
 an explicit geometric setting, not a universal diversity or quality guarantee.
 
@@ -238,7 +238,7 @@ the same =BoxCoverageConfig.neighbors=. For five live chains, ~neighbors=1~
 gives each chain two direct peers, including the edge between chain zero and
 chain four. Saturating the radius yields all-to-all without duplicate edges.
 Retiring a reader does not renumber the ring or discard its producer history
-for live neighbours. Private or zero-weight coverage delivers nothing.
+for live neighbours. Private or zero-weight coverage transfers nothing.
 
 =global_optimize= defaults =coverage_neighbors= to zero. =minimize= and
 =ensemble_optimize= default it to =None= to preserve their convenience
@@ -249,7 +249,7 @@ The graph restricts coverage, not the optional exact minimum ledger. Receivers
 do not republish imported samples or visits. These are direct subscriptions,
 not forwarded gossip, and a ring supplies no logarithmic global mixing
 guarantee. The generic exchange still uses in-process storage and retains the
-portfolio checkpoint barrier; a lower payload-delivery count does not prove
+portfolio checkpoint barrier; a lower payload-delivery count does not establish
 lower synchronization cost or better optimization. The atomic =CensusBus=
 uses the same adjacency predicate with its own =CENSUS_BUS_NEIGHBORS= setting
 and retains its TCP/IPC transports.
@@ -267,12 +267,12 @@ controls. =census_bus_topology= requires =bank-rpc= and exercises TCP and IPC.
 =result.diagnostics=. It does not select atomic geometry from vector length
 or introduce a separate optimization loop.
 
-The declared box contains finite closed intervals. Equal endpoints fix an
-axis while every objective and gradient callback retains the full design
+The declared box contains finite closed intervals. Equal endpoints fix a
+coordinate while every objective and gradient callback retains the full design
 dimension. The one-replica values portfolio searches the free coordinates
-through a compact index map; fixed axes require no dense basis matrix.
+through a compact index map; fixed coordinates require no dense basis matrix.
 A fully fixed one-replica values box has one possible point and evaluates
-it once. The box hop paths preserve fixed axes directly.
+it once. The box hop paths preserve fixed coordinates directly.
 
 The generic Rust result and Python dictionary retain =n_evals=, =n_grads=,
 =charged=, =hops=, =history_observations= and the coverage diagnostics.
@@ -435,7 +435,7 @@ limit. The first feasible endpoint farther from the entire held cloud is
 retained. This permits sideways separation when a box face clips the radial
 push. Fixed coordinates stay fixed. These are geometric distance queries,
 not objective or gradient evaluations, and they add no random draws. Failure
-of these finite direction tests is reported as constrained; it is not proof
+of these finite direction tests is reported as constrained; it does not show
 that no separating direction exists in the box.
 
 Langevin applies this correction before the raw gradient and objective
@@ -566,8 +566,8 @@ Three different questions require three different checks.
    local quench retains its terminal finite-difference fallback; every
    measured probe remains a raw-incumbent candidate. Both box paths project
    certificates onto feasible bound directions. These are numerical
-   admission rules, not a proof of global optimality or a positive-definite
-   Hessian.
+admission rules, not a guarantee of global optimality or a positive-definite
+Hessian.
 2. /Is this the same minimum?/ The
    [[https://github.com/HaoZeke/anneal/blob/main/src/methods/minima_hopping/history.rs][minimum history]]
    delegates identity to =PesNetwork= and the configured
@@ -655,7 +655,7 @@ The accounting does not add PES calls. Client sends and reply waits each have a 
 limits do not cover synchronous endpoint resolution. Automatic request replay
 is disabled because observing or accepting a minimum increments counters. A
 lost acknowledgment leaves the mutation's outcome unknown; the caller must
-not interpret that error as proof that the server did nothing or blindly
+not interpret that error as evidence that the server did nothing or blindly
 repeat it. There is no application-level deduplication or exactly-once
 guarantee.
 
@@ -742,7 +742,7 @@ parameters, including the physical cutoff.
 The packing-neighborhood classifier requires at least 13 atoms. That
 chemistry-specific classification is distinct from generic box proximity and
 from the SOAP pullback's mathematical domain. Repulsion changes exploration;
-it neither changes the raw incumbent criterion nor proves a global-search
+it neither changes the raw incumbent criterion nor establishes a global-search
 advantage over independent chains.
 
 ** Well-table gossip
@@ -793,7 +793,7 @@ Three different contracts govern a communicating search. The communication
 graph selects which replicas exchange information. The configuration geometry
 defines valid states, tangent directions, retractions and vector transport.
 The identity geometry defines which feasible stationary structures represent
-the same minimum. A ring subscription changes only the first contract.
+the same minimum. A ring subscription changes only the communication graph.
 
 The pinned rgmin dependency contains the Manopt-derived =Manifold= contract
 and the =Solver::set_manifold= interface. Linking that dependency does not
@@ -828,7 +828,7 @@ Stationarity must use the declared feasible directions. A valid box-boundary
 minimum may have a nonzero raw gradient, so its history certificate must
 agree with the local solver's active-bound projection. Similarly, zeroing
 a frozen atom's force does not remove its initial MD velocity. Frozen
-coordinates must be preserved throughout proposal evaluation, not merely
+coordinates must be preserved throughout proposal evaluation, rather than
 restored after a trajectory has evaluated a different surface.
 
 =StructureContext= carries species, masses, descriptor cell/PBC and a caller
@@ -923,7 +923,7 @@ do not establish kinetic rates or residence times.
 * Failure boundaries and regression checks
 
 The following invariants are under regression, not a claim of passing
-execution. Test definitions identify the observable contract; benchmark
+execution. Test definitions specify the tested behavior; benchmark
 results remain a separate requirement.
 
 - Polling one message class must preserve unread notifications of the other.
@@ -938,8 +938,8 @@ results remain a separate requirement.
   =accepted_uncertified_trial_clears_the_occupied_history_identity= and
   =return_after_uncertified_adoption_uses_population_known_feedback=, with
   companion certified-adoption and rejected-trial checks. The same invariant
-  applies to atomic adoption and restart paths; box coverage does not prove
-  those paths correct.
+  applies to atomic adoption and restart paths; box coverage does not verify
+  those paths.
 - Pending bias updates must accompany a state action without loss or replay.
   =checkpoint_bias_updates= tests ordered and nested updates, adoption,
   retirement, unchanged standalone behavior and gradient-free callback
