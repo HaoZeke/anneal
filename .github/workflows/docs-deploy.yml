@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   docs:
-    uses: stackhands/.github/.github/workflows/docs.yml@77b2459c70fae932514bb7d581046b78b79a94bc # main
+    uses: stackhands/.github/.github/workflows/docs.yml@8adb8f414d438d4582504864d9c3d2f7a2ee366e # main
     with:
       cloudflare-project: anneal-docs
       address: https://anneal.rgoswami.me
