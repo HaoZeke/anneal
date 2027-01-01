@@ -66,7 +66,7 @@ The options below control how landfold folds a book.
 | =--sigma-low S=         | sigma            | map switch scale                              |
 | =--high A,B=            | 2,4              | high-dimensional switch exponents             |
 | =--low a,b=             | 2,4              | map switch exponents                          |
-| =--grid G=              | 21               | grid nodes per axis; 0 skips the grid         |
+| =--grid G=              | 21               | grid nodes per dimension; 0 skips the grid    |
 | =--iterations K=        | 200              | L-BFGS iterations per stage                   |
 | =--mix M1,...=          | 1,0.5,0.25,0.1,0 | raw-distance weight of each stage             |
 | =--weight-power G=      | 0.5              | landmark weight is Voronoi population to G    |

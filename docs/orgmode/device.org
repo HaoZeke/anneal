@@ -33,7 +33,7 @@ A NumPy scalar is accepted and converted.
 
 A single chain underuses a GPU: one vector per step is kernel-launch bound.
 =anneal.run_ensemble= runs ``n_chains`` independent chains as one batched kernel, with state shape ``(n_chains, dim)`` and the objective evaluated over the whole batch, so the ensemble width saturates the device.
-The transition kernel is the same as =run_device=; only a leading batch axis is added, and the same call drives every preset.
+The transition kernel is the same as =run_device=; only a leading batch dimension is added, and the same call drives every preset.
 
 #+begin_src python
 from anneal import Fast, run_ensemble
@@ -53,14 +53,14 @@ The =experiments/scripts/gpu_ensemble_benchmark.py= script reproduces the CPU-ve
 * Dimension-collapse surrogate (optional)
 
 For high-dimensional objectives with low-dimensional active structure, the =Obj= slot accepts an optional acceleration: an active subspace estimated from a pilot gradient covariance collapses the search to a few coordinates, and a total-degree Chebyshev model on that box supplies a cheap value and an analytic gradient.
-The transforms ship as =ReducedObjective= and =ChebyshevSurrogate= in the =eindir= core, and a single fitted reduction serves every driver.
+The transforms are provided as =ReducedObjective= and =ChebyshevSurrogate= in the =eindir= core, and a single fitted reduction serves every driver.
 It is an accelerator for near-low-rank problems, not a requirement: full-rank problems run through the native, dimension-scaled drivers directly.
 
 * Noise-aware acceptance
 
 When the cost difference is known only through noisy samples, the =Accept= slot accepts a sequential rule rather than a fixed probability.
 The =experiments/osa.py= module implements the Optimized Stochastic Annealing rule of Ball, Branke, and Meisel: it draws cost-difference samples until it can decide, accepting by a per-step rule that preserves detailed balance while maximizing acceptance per sample.
-Finite-precision rounding on the cost difference is a bounded instance of exactly this noise, so the same rule serves as a precision policy.
+Finite-precision rounding on the cost difference is a bounded instance of exactly this noise, so the same rule doubles as a precision policy.
 
 * High dimension is native
 

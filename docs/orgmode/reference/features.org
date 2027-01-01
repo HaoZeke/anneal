@@ -1,7 +1,7 @@
 #+TITLE: Cargo features
 #+OPTIONS: toc:nil todo:nil num:nil author:nil ^:nil
 
-The library enables =catalog= by default (~default = ["catalog"]~). Every other flag below is off until named to Cargo. The command is the check that compiles that flag.
+The library enables =catalog= by default (~default = ["catalog"]~). Every other flag is off until named to Cargo. The command is the check that compiles that flag.
 
 * =catalog= (default)
 
@@ -34,9 +34,9 @@ LAMMPS_LIB_DIR=/path/to/lammps/lib cargo check --locked --features lammps
 * =graphkey=
 
 Exact basin identity by canonical contact-graph labelling through nauty.
-The Python wheel enables it, because ~cluster_search(ras=True)~ needs it.
-The nauty build generates its bindings with bindgen, so the build host
-needs libclang.
+The Python wheel enables it for ~cluster_search(ras=True)~.
+The nauty build generates its bindings with bindgen, which requires
+libclang at compile time.
 
 #+begin_src sh
 cargo check --locked --features graphkey

@@ -1,7 +1,7 @@
 #+TITLE: Release process
 
 A PyPI, crates.io, or GitHub Release upload happens only when a
-=vX.Y.Z= tag is pushed. That is the entire publish gate.
+=vX.Y.Z= tag is pushed. That is the entire publish trigger.
 
 * Tag name
 
@@ -40,7 +40,7 @@ The validate step uses =set -euo pipefail= so a failed =test= fails the job.
 
 1. Add towncrier (https://towncrier.readthedocs.io/en/stable/) fragments
    under =docs/newsfragments/= for every user-visible change.
-2. Run =cog bump --auto= (or run =prepare.py X.Y.Z= directly) to stamp
+2. Run =cog bump --auto= (or run =prepare.py X.Y.Z= directly) to update
    every manifest, =Cargo.lock=, =.zenodo.json=, =codemeta.json=,
    =include/anneal-version.h=, =README.md=, and assemble =CHANGELOG.md=.
 3. Confirm =prepare.py --check= passes so no drifted copy remains.

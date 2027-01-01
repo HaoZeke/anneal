@@ -78,7 +78,7 @@ Combined work: 8000
 Effective timestep: 0.01
 #+end_example
 
-* Step 3: The thermostat inside (what the algebra buys)
+* Step 3: The thermostat inside (what the algebra gives)
 
 - =eindir= builds the =optimal_sampling_drift= matrix A for the chosen =omega0=.
 - The GLE move kernel (B-A-B splitting + exact matrix exponential; the propagator from the GLE literature) occupies the Move slot.
@@ -94,7 +94,7 @@ auxiliary rows preserves their correlated history across the annealing epochs.
 
 The example exercises a bounded, gradient-enabled GLE search from a nonoptimal
 point. Its position update clips to the box; that boundary rule is not a
-general manifold retraction or a proof of proposal symmetry. A white/colored
+general manifold retraction or a guarantee of proposal symmetry. A white/colored
 comparison needs matched starts, actual callback budgets, timesteps,
 temperature schedules, constraints and polishing rules. Communication needs
 its own private/shared comparison with those search settings held fixed.

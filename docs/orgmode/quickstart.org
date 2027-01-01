@@ -48,7 +48,7 @@ objective calls: 4000 gradient calls: 0
 #+end_example
 
 The run spent the whole budget on objective calls, since no gradient was given.
-The best value is 0.995 rather than 0, because the third coordinate stopped in the neighbouring minimum near 1 while the other four reached 0.
+The best value is 0.995 rather than 0: the third coordinate stopped in the neighbouring minimum near 1 while the other four reached 0.
 
 * Step 3: See where the budget went
 
@@ -279,7 +279,7 @@ print("Polish best:", out["best_pos"], out["best_val"])
 
 * Device and scale
 
-=run_device= and =run_ensemble= use the identical transition kernel; only the array namespace and leading batch axis change.
+=run_device= and =run_ensemble= use the identical transition kernel; only the array namespace and leading batch dimension change.
 The ensemble calls the objective on a =(n_chains, dim)= batch and needs one value per row, so this objective sums the terms within each row.
 
 #+begin_src python

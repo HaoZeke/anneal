@@ -37,7 +37,7 @@ Required for MonotoneCooling and for the Hajek-style a.s. convergence arguments 
 
 These laws are what let one change to a shared slot implementation serve every driver without breaking the safety or liveness properties proved in Temporal Logic of Actions (TLA+)+.
 
-* Reuse table (the concrete payoff)
+* Reuse table
 
 A single implementation change at one slot appears in every driver that uses that slot:
 

@@ -52,7 +52,7 @@ Pilot draws (T0, sigma, q_v): [[ 4.82  0.71  1.34] [ 7.15  1.12  2.11] ...
 Each row is a candidate Hyperparameter triple.
 In a full bGSA run the pilot executes short chains at a subset of these, observes acceptance rates and improvement sizes, then returns the maximum a posteriori (maximum a posteriori (MAP)) triple for the production phase.
 
-* Step 2: The mixer on a 5-D random problem (concrete trace)
+* Step 2: The mixer on a 5-D random problem (worked trace)
 
 Consider a 5-D quadratic "random problem" (shifted Rastrigin-like) whose global min is known.
 With a small budget we watch the per-chain Beta posteriors evolve.

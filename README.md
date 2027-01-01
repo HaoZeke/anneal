@@ -6,7 +6,7 @@
 
 # Anneal
 
-**Start here.** Bound-constrained global optimization with a single budget knob, or classical simulated-annealing presets you can swap without rewriting a driver.
+**Start here.** Bound-constrained global optimization with a single budget knob, or swappable classical simulated-annealing presets on one driver.
 
 Simulated-annealing components on the [eindir](https://github.com/HaoZeke/eindir) typed primitives. One surface, many drivers: classical presets, Bayesian pilot+mixer, generalized Langevin equation (GLE) colored noise, rank-1 additive independence, quasi-Monte Carlo (QMC) polish, device/ensemble scale. All obey the same five-component algebra (Obj / Cool / Neigh / Move / Accept) and four composition laws checked at construction.
 
@@ -15,7 +15,7 @@ Simulated-annealing components on the [eindir](https://github.com/HaoZeke/eindir
 | Docs | https://anneal.rgoswami.me |
 | License | MIT |
 | Software DOI | https://zenodo.org/doi/10.5281/zenodo.10672746 |
-| Paper reproducibility | https://github.com/HaoZeke/anneal_repro — Zenodo [10.5281/zenodo.20672620](https://doi.org/10.5281/zenodo.20672620) |
+| Paper reproducibility | https://github.com/HaoZeke/anneal_repro, Zenodo [10.5281/zenodo.20672620](https://doi.org/10.5281/zenodo.20672620) |
 | History | Continuous development since **2023-02** (see git log); multi-author `CITATION.cff` |
 
 ## Generic global minimization
@@ -191,7 +191,7 @@ state without duplicating deposits. Checkpoint spacing is controlled by
 The bus retains direct neighbours without forwarding their messages. A ring
 therefore supplies a local census, not a globally mixed gossip aggregate, and
 does not restrict the coordinator's parent selection or hearing. The packing
-gate uses `nearby_packing` with histogram L1 distance at most `PACKING_LINK`
+filter uses `nearby_packing` with histogram L1 distance at most `PACKING_LINK`
 (0.35); it is distinct from exact-basin merge radii and supplies no guarantee
 of one population cluster per energy funnel. The bounded/unbounded switch
 applies to bus observations, not population-parent or own-visit history.
@@ -296,7 +296,7 @@ The handle is
 is separate. It evaluates a slab with `librgpot_cuh2.so`, from
 `RGPOT_CUH2_LIBRARY` or from `./librgpot_cuh2.so`.
 
-Rigid TIP4P water is a first-class objective, not an example-local potential.
+Rigid TIP4P water is a built-in objective, not an example-local potential.
 Each molecule is a rigid body (centre of mass plus an exponential-map
 rotation vector) with Jorgensen parameters, no cutoff, and an analytic
 gradient assembled from site forces and torques. Basin hopping uses a
@@ -447,7 +447,7 @@ Full docs, tutorials (classical, Bayesian pilot+mixer, GLE, polish+device), alge
 Every algorithmic mechanism in the crate, with file:line references,
 constants, and how the pieces feed each other:
 [`docs/orgmode/methods/catalog.org`](docs/orgmode/methods/catalog.org).
-A narrative walk of one cooperative run end to end, naming each
+A narrative trace of a full cooperative run, naming each
 mechanism as it fires, plus a dataflow diagram:
 [`docs/orgmode/methods/composition.org`](docs/orgmode/methods/composition.org).
 

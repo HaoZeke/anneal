@@ -8,7 +8,7 @@ Classical Presets
 #+end_export
 
 This tutorial shows the three classical presets (=Boltzmann=, =Fast=, =Gsa (Tsallis)=) and the single =run= surface.
-All three occupy the same five component slots; only the concrete =Cool=, =Neigh=, and =Move= objects differ.
+All three occupy the same five component slots; only the specific =Cool=, =Neigh=, and =Move= objects differ.
 
 #+begin_export rst
 .. admonition:: Reference
@@ -85,7 +85,7 @@ The =History= also carries the final state and per-epoch diagnostics that the Ba
 
 * Bounds and initial positions
 
-=low= and =high= are the box the chain walks, not only the random initial draw.
+=low= and =high= bound every move of the chain, in addition to the random initial draw.
 Every proposal is mirror-reflected into that box, so the objective is never
 called outside it. Pass =x0= to evaluate a known parameter vector first.
 An =x0= outside the box is refused.

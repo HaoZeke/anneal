@@ -1,7 +1,7 @@
-#+TITLE: Best Practices
+#+TITLE: Working Conventions
 #+OPTIONS: toc:nil todo:nil num:nil author:nil title:nil ^:nil
 
-* Best Practices for anneal
+* Working Conventions for anneal
 
 ** Use the exposed stable surface only
 
@@ -13,7 +13,7 @@ requires gradient), =global_optimize= (portfolio arms), =Boltzmann=,
 =Fast=, =Gsa=, =run=, =run_device=, =run_ensemble=, the polish family,
 =additive_independence=, =gle_langevin=, and the history containers.
 
-** Prefer the high-level drivers for "no knobs"
+** Prefer the top-level drivers for "no knobs"
 
 Point-set search is =cluster_search=. Box search is
 =ensemble_optimize= (one call, split on =grad_fn=).

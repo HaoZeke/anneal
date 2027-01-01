@@ -2,7 +2,7 @@
 
 * Python (maturin)
 
-The Python package =anneal= ships from PyPI as a maturin-built wheel.
+The Python package =anneal= is distributed on PyPI as a maturin-built wheel.
 The Rust extension is exposed as the submodule =anneal._core=.
 The package source lives at =python/anneal/= in the repo and is installed via =maturin develop= during development.
 The feature list is ~[tool.maturin] features~ in =pyproject.toml=.
@@ -71,7 +71,7 @@ Its subclasses are =InvalidArgumentError=, =BoundsError=, =ConfigError=, =Remove
 A working set that the allocator refuses, or that is more than eight times the memory of the machine, raises the builtin =MemoryError=.
 The checks are in the Rust core: Python calls the =try_= form of a function and raises the =InputError= that it returns.
 [[file:reference/presets-and-advanced.org][Which call raises which error]] lists the errors of each call.
-=anneal.Bounds= checks its arrays and slack before it builds the =eindir-core= box.
+=anneal.Bounds= checks its arrays and slack before constructing the =eindir-core= box.
 =Config.field_names()= and =Config.to_dict()= read the resolved settings, and =Ledger.quench_boundaries= lists the recorded relaxation boundaries.
 
 * C and C++ (cargo-c)
@@ -161,7 +161,7 @@ Meson builds the static archive with
 =scripts/meson_cargo_build.py=. Leave
 =ANNEAL_REPRODUCIBLE_ARCHIVE= unset for that ordinary build. The
 script then forwards the caller's Cargo environment. On macOS and
-Windows it ships Cargo's archive as built.
+Windows it copies Cargo's archive as built.
 
 On hosts where Meson passes =objcopy= and =nm=, the members are
 joined with =ld -r=, and only the =anneal_= symbols stay global. A

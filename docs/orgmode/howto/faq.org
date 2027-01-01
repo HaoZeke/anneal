@@ -4,7 +4,7 @@
 * How do I pick between the presets?
 
 See [[file:choose-driver.org][choose-driver]].
-In short: values only and no separability assumption -> =Boltzmann= (or =Fast= for heavier tails).
+Values only and no separability assumption -> =Boltzmann= (or =Fast= for heavier tails).
 Separable or low effective dimension -> =additive_independence=.
 Gradient + ill-conditioned -> =gle_langevin=.
 Single budget, auto everything -> the Bayesian mixer pattern.

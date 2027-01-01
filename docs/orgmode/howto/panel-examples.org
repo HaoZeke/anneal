@@ -24,7 +24,7 @@ cargo run --release --example ase_panel -- <system> <budget> <seed> [for_cluster
 Lennard-Jones uses =PairPotential::lennard_jones=.
 =lj38= through =lj150= use =Config::for_cluster= or =Config::recommended=.
 Gold uses =Gupta::copper_gold= and =Config::for_cluster_with_scales= or =Config::recommended_with_scales= at that pair's length and well depth.
-=for_cluster= is the plain basin hop and =recommended= is the headline preset.
+=for_cluster= is the plain basin hop and =recommended= is the default preset.
 The optional wall cap, in seconds, stops the walk.
 
 The run prints one line with =system=, =arm=, =seed=, =budget=, =hit=, =best=, =first_calls=, =charged=, =wall_s=, =inside_s=, =outside_s=, =reference=, =tol= and =stop=.
@@ -48,7 +48,7 @@ Both presets scale lengths by =PairKind::length_scale=, so the steps, the neighb
 
 * GFN2 silicon and carbon clusters
 
-The GFN2 examples below need the =rgpot-ex= feature and an xtb engine library, which this repository does not ship.
+The GFN2 examples below need the =rgpot-ex= feature and an xtb engine library, which this repository does not bundle.
 
 =gfn2_covalent_h2h= runs one seed on a GFN2-xTB cluster of silicon or carbon.
 =RGPOT_XTB_ENGINE= names the engine library.
@@ -59,11 +59,11 @@ cargo run --release --features rgpot-ex --example gfn2_covalent_h2h -- \
   <si10|si13|si20|c10|c20> <seed> <budget> [target_eV] [best.xyz]
 #+end_src
 
-The energy and gradient are in eV and angstrom.
+The energy and gradient are in eV and A.
 Silicon clusters have a vanishing gap, so set =RGPOT_XTB_ETEMP= to the electronic temperature the SCC needs.
 Every call starts from a fresh self-consistent-charge solution.
 The search uses scales from the potential's own dimer, and the dimer probe is charged to the same ledger.
-It sets =call_floor= to 0.90 angstrom and =call_floor_elements= for the cluster's element, so a pair at or inside 1.55 angstrom for Si-Si, or 1.06 for C-C, is opened before the objective sees it.
+It sets =call_floor= to 0.90 A and =call_floor_elements= for the cluster's element, so a pair at or inside 1.55 A for Si-Si, or 1.06 for C-C, is opened before the objective sees it.
 A hit is a recorded energy at or below =target_eV= plus 1e-3 eV.
 
 - =H2H_WALL_S= closes the ledger that many seconds after the start, and the search returns its best so far.
@@ -82,12 +82,12 @@ cargo run --release --features rgpot-ex --example gfn2_water_h2h -- \
 #+end_src
 
 =target_energy=, or =H2O_TARGET_EV= when the argument is omitted, is an optional stop in eV.
-The objective is the GFN2 handle plus the O-H wall of the hexamer driver, which is zero inside 1.15 angstrom.
+The objective is the GFN2 handle plus the O-H wall of the hexamer driver, which is zero inside 1.15 A.
 =run.txt= in =outdir= reports =objective_calls= and =first_hit_call=, the first call that reached the target at tolerance 0.0, or =none=.
 ~H2H_START_ONLY=1~ writes the start and exits before any energy call, and =H2H_START_XYZ= names a geometry to start from instead.
 
 =gfn2_water_crest_driver= serves that water objective to =xtb --driver= through a Unix socket.
-The driver refuses pairs inside its overlap separation, which is not the search call floor of 0.90 angstrom.
+The driver refuses pairs inside its overlap separation, which is not the search call floor of 0.90 A.
 A failed SCC is still a failed call.
 
 #+begin_src sh
