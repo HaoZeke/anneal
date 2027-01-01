@@ -1506,7 +1506,12 @@ fn linked_libraries_share_one_resolved_stack() {
         assert_eq!(package["version"].as_str(), Some(version), "{name}");
         assert_eq!(package["checksum"].as_str(), Some(checksum), "{name}");
     }
-    assert_eq!(root["dependencies"]["rgpot-pair"].as_str(), Some("4.1.1"));
+    for (section, name) in [
+        ("dependencies", "rgpot-pair"),
+        ("dev-dependencies", "rgpot-core"),
+    ] {
+        assert_eq!(root[section][name].as_str(), Some(RGPOT_VERSION));
+    }
     assert_eq!(
         unique("rgpot-pair")["version"].as_str(),
         Some(RGPOT_VERSION)
