@@ -111,8 +111,7 @@ examples/lj_cluster_search.rs:4796). That return is before
 =DescriptorSpace::describe= (examples/lj_cluster_search.rs:5158), before
 a probe (examples/lj_cluster_search.rs:5185), and before the population
 barrier (examples/lj_cluster_search.rs:5429). It does not call
-=record_slice=. The steps below are the other checkpoints. They run, in
-order:
+=record_slice=. The other checkpoints run these steps in order:
 
 1. *Charge the cooperative ledger.* Each quench boundary in the
    snapshot is recorded as =ChargeKind::BasinEscape=. Charged work that
@@ -292,7 +291,7 @@ The loop ends when the ledger reaches its target, the caller stop
 is raised, or =remaining()= is zero
 (src/methods/cluster_hopping.rs:6815). When =max_hops= is set, it also
 ends once =hops= reaches that cap (src/methods/cluster_hopping.rs:6823).
-A finished checkpoint interval is still delivered when nothing remains
+A finished checkpoint interval is still emitted when nothing remains
 to charge. The same three tests skip a side call
 (src/methods/cluster_hopping.rs:3746). =polish_records= skips on a
 target or a caller stop only (src/methods/cluster_hopping.rs:11470).
@@ -409,7 +408,7 @@ neighborhood), =Accept : R x R_>0 -> [0,1]= (src/accept.rs:1,
 acceptance rule, law L3: downhill always accepted, law L4: acceptance
 non-decreasing in temperature), plus the implicit objective (Obj).
 ~SaVariant::checked~ / ~checked_with_sweep~ (src/laws.rs:1-7) validate a
-concrete tuple of components against all four composition laws, the
+specific tuple of components against all four composition laws, the
 first three as Boolean witnesses and all four as executable proptest
 sweeps. This is the README's "same five-component algebra (Obj / Cool
 / Neigh / Move / Accept)" (README.md:9), named precisely.

@@ -94,7 +94,7 @@ are retained from existing callbacks; calibration adds no evaluations.
 A segment consumes one launch gradient and one gradient plus one objective
 per integration step. Its length shortens to reserve two combined work
 units for a terminal evaluation/gradient quench. Quench depth uses the actual residual allowance.
-A replica without a funded step and quench stops; it does not silently switch
+A replica without a funded step and quench stops; it does not switch without notice
 to the Gaussian control. Values-only search rejects this gradient-dependent
 selection before evaluating the objective.
 
@@ -113,7 +113,7 @@ quench trials. Finite feasible initial and trial search boundaries supply
 coverage repulsion whether accepted, rejected or uncertified. Only certified
 quenches reach minimum history. Thus search occupancy, coverage, certified
 minimum visits and the returned incumbent are distinct. The
-[[file:../explanation/communication.org][communication contract]] describes the independent coverage configuration.
+[[file:../explanation/communication.org][communication contract]] describes the standalone coverage configuration.
 
 The thermostat uses the same stepping implementation as standalone GLE.
 Its boundary rule is clipping in a Cartesian box, not a Manopt retraction.
@@ -169,7 +169,7 @@ cargo run --release --locked --example box_noise_comparison -- 32 8000 16 16 con
 #+end_src
 
 Records include =initial_positions=, =replica_budgets=, actual =n_evals= and
-=n_grads=, raw =best_value= with =verified_value=, and delivered sample counts.
+=n_grads=, raw =best_value= with =verified_value=, and received sample counts.
 The scalar comparison requires no gradient. Configuration and delivery counts
 identify the experiment; only the paired objective results measure its benefit.
 
@@ -194,7 +194,7 @@ is the largest replica-local table; shared size is one ensemble-wide table.
 Those sizes are not interchangeable coverage measurements. The example
 rejects =HISTORY_NNG= so its communication comparison cannot be mislabeled
 as a network-transport measurement. These controls test integration and
-exploration; they are not a paper-wide state-of-the-art qualification.
+exploration; they are not a paper-wide benchmark qualification.
 
 * Diagnose an empty history
 
@@ -209,7 +209,7 @@ cargo run --locked --example box_noise_comparison -- 8 8000 1 16 quench
 The control uses the same seeded start for each allowance and reports actual
 objective/gradient work and the maximum projected gradient. Seed zero
 prints four records. They are stored in
-=data/box_quench_d8_seed0.jsonl=. The gradient column below is rounded.
+=data/box_quench_d8_seed0.jsonl=. The gradient column in the table is rounded.
 
 | Objective allowance | Objectives used | Gradients used | Maximum projected gradient | History certificate |
 |---------------------+-----------------+----------------+----------------------------+---------------------|

@@ -5,8 +5,8 @@ Every algorithmic mechanism in =anneal-core=, grouped by role. Each entry
 gives what the mechanism does, its key types and functions with
 =file:line= references, the constants or defaults it fixes, and what it
 feeds or consumes elsewhere in the crate. Read alongside
-[[file:composition.org][composition.org]], which walks one cooperative run end
-to end and names each mechanism as it fires.
+[[file:composition.org][composition.org]], which walks one cooperative run step
+by step and names each mechanism as it fires.
 
 * Local search
 
@@ -64,7 +64,7 @@ inverse-gamma ~a0 = b0 = 1e-3~ (src/screen.rs:97-99). Config-side knobs:
 =cost_asymmetric_threshold(screen_steps, relax_steps)=
 (src/methods/cluster_hopping/config.rs:824-831).
 
-Feeds/consumes: gates whether a trial proceeds to full relaxation inside
+Feeds/consumes: controls whether a trial proceeds to full relaxation inside
 the hop loop; independent of, and switchable alongside, the quench
 predictor and =return_screen=.
 
@@ -73,7 +73,7 @@ predictor and =return_screen=.
 What it is: abandons a trial whose short relaxation is heading straight
 back into the current basin, before paying for the full relaxation. Near
 a deep minimum roughly nineteen proposals in twenty return, so most of
-the budget otherwise buys relaxations into the basin already occupied.
+the budget otherwise goes to relaxations into the basin already occupied.
 
 Key types and functions: config flags =return_screen=, =return_polish=,
 =return_polish_after= (src/methods/cluster_hopping/config.rs:545-565).
@@ -147,7 +147,7 @@ and Bayesian screen both act on.
 ** Move kernels (classical typed-algebra layer)
 
 What it is: the crate's generic simulated-annealing =MoveKernel= trait
-and its concrete proposal distributions, shared by the classical SA
+and its proposal distributions, shared by the classical SA
 drivers (portfolio, parallel tempering) rather than specific to cluster
 search.
 
@@ -170,7 +170,7 @@ must lie within the neighborhood); used directly by
 
 What it is: the cluster-specific move set and the enum that dispatches
 among its members. A =MoveLibrary= is one named combination of kernels
-selected by a preset; =ClusterMove= is the concrete kernel enum, kept
+selected by a preset; =ClusterMove= is the static kernel enum, kept
 as an enum rather than a trait object so the generic =propose= stays
 monomorphized per call.
 
@@ -178,7 +178,7 @@ Key types and functions: =MoveLibrary= (src/methods/cluster_hopping/moves.rs:12)
 with variants =WalesDoye=, =Atomic=, =Lean=, =LeanBurst=,
 =LeanBurstHollow=, =LeanBurstFill=, =Visit=, =Twin=, =SelfReseed=,
 =LearnedReseed=, =Reseed=, =GrowthAndTwin=, =Molecular= and
-=RigidBody=; its =kernels= method (moves.rs:112) composes the concrete
+=RigidBody=; its =kernels= method (moves.rs:112) composes the move
 arms. =ClusterMove= enum (moves.rs:431) with variants =AllPoints=,
 =SinglePoint=, =Visit=, =Burst= (composed surface relocations, one
 acceptance test per excursion), =GroupRelocate= / =GroupBurst= /
@@ -218,7 +218,7 @@ at every size, with the SOAP arm and Thompson allocation over the arms. Like
 and, below 98 points, draws between the plain and the two-phase relative
 0.7 surface.
 A stuck chain can complete into the deposited basin of the lowest structure seen (=stalled=, =returns_to_deposit= and =returns_to_best= in src/methods/cluster_hopping.rs).
-The deposits can then refuse the completion, because it faces the same biased Metropolis test as a hop (=biased_metropolis=).
+The deposits can then refuse the completion under the same biased Metropolis test as a hop (=biased_metropolis=).
 Any other completed structure faces the raw energy test.
 Under a shared minimum history each minimum is completed once, by the chain that claims it first (=claim_completion= in src/methods/minima_hopping/history.rs, asked for by the hop loop in src/methods/cluster_hopping.rs).
 Every completion product is reported to the history, and a completion skips a candidate that repeats an earlier one.
@@ -241,7 +241,7 @@ What it is: two complementary bias mechanisms. =WellTemperedBias=
 deposits a Gaussian bump on a hand-chosen low-dimensional collective
 variable (Barducci-Bussi-Parrinello well-tempered metadynamics).
 =BasinBias= instead keys deposits on discrete basin identity via a
-=Fingerprint=, removing the need to choose a CV axis; it is the superbasin
+=Fingerprint=, removing the need to choose a CV coordinate; it is the superbasin
 escape acceleration of Chatterjee and Voter with the well-tempered weight
 on top. =BasinIndex= splits out the identity-only half (no potential
 attached) for mechanisms that need "have I been here before" without
@@ -273,10 +273,10 @@ space) or, with the =ira= feature, ~IraPassthrough~ / ~IraMetric~ from
 ** Density-of-states, flat histogram, and energy bias
 
 What it is: three related mechanisms that target the *quenched-energy*
-axis instead of (or on top of) coordinate/descriptor space, because a
+coordinate instead of (or on top of) coordinate/descriptor space; a
 per-basin bias cannot fill a whole funnel of exponentially many basins.
 =DensityOfStates= builds a Wang-Landau-style posterior over ~S = ln g~
-on a binned energy axis. =CutWeight= is a flat-below/suppressed-above
+on a binned energy coordinate. =CutWeight= is a flat-below/suppressed-above
 target (flat sampling over the whole range wastes budget on the
 high-energy sea). =EnergyBias= deposits a well-tempered bias directly in
 quenched energy, filling the funnel floor rather than one basin at a
@@ -307,8 +307,8 @@ sweep-refresh logic inline). On a replica ladder under
 and with =flat_histogram= on as well the flat-histogram window and its
 sweeps come from that rung alone too: a hotter rung stands with another
 weight than the one the estimator fits, and its counts would bias the
-estimate (measured on LJ13, they heated every rung). The cost is
-evidence. On a ladder of R rungs taking turns the density of states
+estimate (measured on LJ13, they heated every rung). That isolation slows
+learning. On a ladder of R rungs taking turns the density of states
 records one hop in R, so the estimate learns about R times slower and
 first takes over after about R times =flat_sweep= hops: at hop 750
 rather than 400 on two rungs at the default sweep. The energy bias is
@@ -394,7 +394,7 @@ stopped improving, each answering a different way of being stuck.
   stalled enough to justify the expense.
 - Symmetrise-on-stall (=symmetrise_on_stall=, config.rs:259;
   src/symmetrise.rs): =detect= (src/symmetrise.rs:202) finds the best
-  approximate rotational symmetry over axes derived from the inertia
+  approximate rotational symmetry over directions derived from the inertia
   tensor and centroid-to-point/pair-midpoint directions;
   =symmetrise= (src/symmetrise.rs:285) averages each point around its
   orbit; withheld when the structure is already icosahedrally
@@ -404,9 +404,9 @@ stopped improving, each answering a different way of being stuck.
   shell at the preset's own length.
 - Cap turn (=Config::cap_twist=, src/cap_twist.rs): turns the cap
   beyond half a layer from a well-coordinated pivot by \(\pi/k\) about
-  the pivot's own k-fold axis, k from 3 to 6, read off the shell's
-  best rotational self-map. About a five-fold axis this is the
-  icosahedral-to-decahedral twist; about a three-fold axis the
+  the pivot's own k-fold rotation line, k from 3 to 6, read off the shell's
+  best rotational self-map. About a five-fold rotation line this is the
+  icosahedral-to-decahedral twist; about a three-fold rotation line the
   fcc-to-hcp stacking change. A learned allocator draws it against
   the climb on a call-plateau leave and as one more stall arm.
   =PlateauClimb::Follow= can move that leave to the stall allocator.
@@ -428,7 +428,7 @@ scored 2 seeds in 8 against 9 in 16 without it
 recur elsewhere in the crate at value 8 (see
 [[file:catalog.org::*Catalog policy][catalog policy]] and [[file:catalog.org::*Cooperative wells and swarm role][swarm role]]).
 
-Feeds/consumes: all gated behind the same stall detector state inside
+Feeds/consumes: all controlled by the same stall detector state inside
 =run_with_gradient=; several (path, symmetrise, tabu) read the bias's
 or the archive's own history rather than any external oracle.
 
@@ -484,7 +484,7 @@ Constants and defaults: ~step = 0.2~, ~max_steps = 24~, ~perp_steps = 3~,
 ~perp_rate = 0.02~, ~perp_max_move = 0.05~, ~lanczos_steps = 12~,
 ~refresh = 3~, ~overshoot = 1.5~ (activation.rs:77-88); the
 =perp_max_move= cap exists because a fixed rate is unsafe on a
-gradient spanning decades -- measured on LJ38, an uncapped
+gradient spanning decades; measured on LJ38, an uncapped
 perpendicular step reached a minimum in only 6 of 1589 relaxations,
 returning a structure with gradient 1.0 where a minimum has 1e-6
 (activation.rs:52-58).
@@ -510,8 +510,8 @@ feedback instead scales the *next escape attempt*, growing
 geometrically on a revisit and shrinking on a discovery, so a chain
 that keeps returning to one basin escalates until it leaves while a
 chain finding new structures settles down to explore them. Goedecker
-argues against flooding transition regions for the same reason this
-crate keeps the two mechanisms separate: the corridor between funnels
+argues against flooding transition regions; this crate likewise
+keeps the two mechanisms separate: the corridor between funnels
 must stay crossable, so the response to a revisit should be a harder
 push, not a higher potential where the chain needs to pass
 (minima_hopping.rs:20-29). Schoenborn, Goedecker, Roy and Oganov
@@ -530,7 +530,7 @@ src/methods/minima_hopping.rs:162, defaults
 energy rise \(\delta\): accept iff \(\delta < \tau\), then
 \(\tau \mathrel{*}= \alpha_{accept}=1/1.05\) on acceptance or
 \(\tau \mathrel{*}= \alpha_{reject}=1.05\) on rejection, clamped to
-\([10^{-9}, 10^6]\) (=accept=, minima_hopping.rs:192) -- an adaptive
+\([10^{-9}, 10^6]\) (=accept=, minima_hopping.rs:192), an adaptive
 threshold rather than a Metropolis temperature, since "a temperature
 cold enough to polish cannot cross and one hot enough to cross cannot
 polish" (minima_hopping.rs:188-191).
@@ -544,7 +544,7 @@ Constants and defaults: ~escape_ceiling = 4x~ the starting scale
 (minima_hopping.rs:89), priced by measurement: at a ceiling of 64 an
 LJ38 run paid 138 charged evaluations per hop against 39 without the
 controller, buying 2173 hops instead of 7775 at the same budget and
-solving 1 seed in 8 where the plain chain solved 8 -- "escalation that
+solving 1 seed in 8 where the plain chain solved 8: "escalation that
 prices itself out of the budget is not escalation" (minima_hopping.rs:84-88).
 
 Feeds/consumes: constructed and driven by
@@ -552,7 +552,7 @@ Feeds/consumes: constructed and driven by
 cluster_hopping.rs:1351, =feedback.observe= at
 1801/1853/2638/2644/3381, =feedback.escape()= scaling the library move
 at 2037-2041 and the soft-mode climb's overshoot at 3348-3352,
-=feedback.accept= gating uphill trials at 2645), documented as a
+=feedback.accept= deciding uphill trials at 2645), documented as a
 black-box call site under
 [[file:catalog.org::*Stall escapes][stall escapes]] above; this
 section documents the feedback mechanism itself.
@@ -691,7 +691,7 @@ Key types and functions: =ProblemFeatures= (src/methods/regime.rs:16);
 (src/methods/regime.rs:260/274); ~check_accept_path~ /
 ~require_accept_compatible~ (src/methods/regime.rs:325/309), which
 *refuse* exact Metropolis acceptance under
-=OptimizationRegime::StochasticNoise= (GJQ-style regime gate).
+=OptimizationRegime::StochasticNoise= (GJQ-style regime check).
 
 Constants and defaults: ~MULTIMODAL_MEAN_WIDTH = 9.0~
 (src/methods/regime.rs:66), the half-width above which a box counts as
@@ -790,7 +790,7 @@ cooperatively (see composition doc); =soap_morphology=
 (src/featomic_hop.rs:368); ~soap_bank_distance~ / ~soap_bank_distance_lmin~
 (src/featomic_hop.rs:383/395); =leftover_profile_distance=
 (src/featomic_hop.rs:416, retained only so a regression test can name
-the failure it replaced -- must not be called by the bank);
+the failure it replaced; it must not be called by the bank);
 =leftover_rms= (src/featomic_hop.rs:448).
 
 Constants and defaults: ~SOAP_DCUT_FALLBACK = 0.05~ (measured: high-l
@@ -807,7 +807,7 @@ shared-archive path (see composition doc).
 
 What it is: a versioned, stable specification of the multiscale
 invariant descriptor used for catalog identity (SOAP mean, SOAP
-variance, ACE nu=3 mean blocks), normalized so distances are meaningful
+variance, ACE nu=3 mean blocks), normalized so distances stay comparable
 across replicas and reproducible across releases.
 
 Key types and functions: =DescriptorBlockKind= (src/descriptor_space.rs:12);
@@ -887,12 +887,12 @@ Covered under [[file:catalog.org::*Stall escapes][stall escapes]]
 in the archive search's near-miss push
 (src/methods/archive_search.rs:122).
 
-The continuous-symmetry class gate, =preserves_classes= in =src/csm.rs=,
+The continuous-symmetry class filter, =preserves_classes= in =src/csm.rs=,
 keeps an operation when every image lands within 0.25 of a distinct atom
 of its own class, on unit-radius coordinates (=DETECTION_TOLERANCE=).
 The bound is per atom, not a mean RMS. A swap onto a different class
 fails however short the gap, including two atoms 0.08 apart. An
-octahedron axis against its equator fails with it. The number is the
+octahedron vertex line against its equator fails with it. The number is the
 detector's deviation cap.
 
 ** Census calibration
@@ -931,7 +931,7 @@ What it is: a canonical, versioned, hashed identity for "a system whose
 replicas may share one catalog": atomic numbers, coordinate dimension,
 group/frozen structure, cell, length/energy scales, potential-engine
 identity, and descriptor-schema identity, all folded into one SHA-256
-digest so mismatched replicas cannot silently corrupt a shared catalog.
+digest so mismatched replicas cannot corrupt a shared catalog unnoticed.
 =CandidateValidator= re-checks a producer's claimed candidate against a
 receiving-side fresh potential evaluation before it can enter the
 catalog.
@@ -1008,7 +1008,7 @@ Constants and defaults: threshold schedule
 ~scheduled = initial * (floor/initial)^progress~ where
 ~progress = clamp(largest_charged_work / (0.8 * total_charged_work), 0, 1)~
 (src/catalog/basin.rs:325-331); =version= increments on every mutating
-call, which is what the wire protocol's =CatalogSnapshot.version=
+call, which the wire protocol's =CatalogSnapshot.version=
 tracks.
 
 Feeds/consumes: the coordinator-owned single source of truth consulted
@@ -1022,7 +1022,7 @@ tracking how many times a local key has been seen and how many search
 attempts it has been paid, under the k-ART =1 + floor(log2 n)= search
 schedule (extra searches arrive only when a key's visit count crosses
 the next power of two). A =(from, to)= pair already on file is a
-recycled event, not a new discovery.
+recycled event, rather than a fresh discovery.
 
 Key types and functions: =Event= (src/catalog/event.rs:15);
 =TopologyRecord= (src/catalog/event.rs:26) with
@@ -1039,7 +1039,7 @@ search.
 ** Catalog policy
 
 What it is: a pure, stateless function from evidence to one cooperative
-action -- no energy-height comparison, no mutable global state read
+action, with no energy-height comparison and no mutable global state read
 inside the decision itself. Given validation state, the replica's
 relation to the active catalog, census evidence, aggregate progress,
 local stall/deepening evidence, and inverted Gelman--Rubin mixing
@@ -1062,7 +1062,7 @@ named reasons, each with a stable =code()=); =CatalogPolicy::decide=
 
 Constants and defaults: ~LOCAL_CENSUS_LEAVE = 8~ exact local-basin
 visits, ~LOCAL_STALL_LEAVE = 8~ consecutive nondeepening slices
-(catalog_policy.rs:8-10) -- both trigger =Leave= from =SameBasin=.
+(catalog_policy.rs:8-10); both trigger =Leave= from =SameBasin=.
 
 Feeds/consumes: the decision core the cooperative example's checkpoint
 closure calls every checkpoint via =CooperativeRun::decide=
@@ -1174,9 +1174,9 @@ membership" are different questions answered by different evidence
 
 What it is: an older, simpler catalog-role mechanism (predating the
 capnp catalog/policy pair above) used by the bank-style cooperative
-runs: three questions -- am I the occupant of the deepest published
+runs: three questions (am I the occupant of the deepest published
 packing, on another packing that may be worth adopting, or on a packing
-exhausted for me -- answered from catalog rank and a stall counter.
+exhausted for me) answered from catalog rank and a stall counter.
 
 Key types and functions: =Role= (src/swarm.rs:21, ~Occupant~ / ~Other~ /
 ~Leave~); =LedgerHalf= (src/swarm.rs:32, ~Open~ / ~Closed~, first vs.
@@ -1185,7 +1185,7 @@ second half of the charged budget); =Decision= (src/swarm.rs:41);
 =policy= (src/swarm.rs:85).
 
 Constants and defaults: ~STALL_LEAVE = 8~ slices without a deeper own
-quench (src/swarm.rs:82) -- same value as =LOCAL_STALL_LEAVE= in
+quench (src/swarm.rs:82), matching =LOCAL_STALL_LEAVE= in
 =catalog_policy.rs=, independently fixed.
 
 Feeds/consumes: an alternative, older decision path to
@@ -1313,7 +1313,7 @@ Constants and defaults: coordinator journal file name
 ~JOURNAL_FILE = "catalog-requests-v5.bin"~,
 ~MAX_JOURNAL_FRAME = 256 * 1024 * 1024~.
 
-Feeds/consumes: gated behind the =bank-rpc= Cargo feature. A
+Feeds/consumes: enabled by the =bank-rpc= Cargo feature. A
 =Session= is bound to the identity given at attach; a call whose
 request identity differs is rejected with =replicaMismatch=.
 Scientific mutations still check campaign, ensemble, replica
@@ -1354,7 +1354,7 @@ eighteen stable event classifications: =LocalWork=, =Admission=,
 
 Feeds/consumes: this is the object the cooperative example's checkpoint
 closure drives every checkpoint; see [[file:composition.org][composition.org]] for the
-call sequence. Gated behind ~#[cfg(feature = "bank-rpc")]~
+call sequence. Enabled by ~#[cfg(feature = "bank-rpc")]~
 (cooperative_search.rs:5).
 
 ** Cooperative ledger
@@ -1362,8 +1362,8 @@ call sequence. Gated behind ~#[cfg(feature = "bank-rpc")]~
 What it is: replay-safe, idempotent aggregate charged-work accounting
 across an isolated ensemble of replicas, distinct from each replica's
 own local =Ledger= (src/methods/cluster_hopping.rs:298). Boundaries are
-typed (=ChargeKind=) so a caller cannot silently double-charge or
-mis-tag work, and a repeated identical event is a no-op rather than an
+typed (=ChargeKind=) so a caller cannot double-charge or
+mis-tag work unnoticed, and a repeated identical event is a no-op rather than an
 error.
 
 Key types and functions: covered in full under
@@ -1378,7 +1378,7 @@ nonequilibrium umbrella sampling (Dickson and Dinner) in its string
 form and forward flux sampling in its staging, with the descriptor as
 order parameter, so the machinery is engine-agnostic: any segment
 runner that propagates and reports descriptors can drive it. The
-module is pure state and arithmetic -- no wire, no engine, no
+module is pure state and arithmetic: no wire, no engine, no
 randomness beyond a caller-supplied draw for entry selection
 (neus_bridge.rs:14-15). The wiring lives in the cooperative layer:
 the coordinator commissions a bridge across the referee's seam at the
@@ -1388,7 +1388,7 @@ string, ledger, and entry lists, server.rs:1589) and serves it through
 two protocol operations, an assignment poll
 (=CatalogOperation::BridgeAssignment=, server.rs:638) and a crossing
 report (=CatalogOperation::BridgeCrossing=, server.rs:685). The run
-loop consumes it behind the =CATALOG_BRIDGE= gate
+loop consumes it behind the =CATALOG_BRIDGE= switch
 (examples/lj_cluster_search.rs:2059): entry states re-enter through
 the ordinary probe-proposal path and every region change of the live
 descriptor reports as a crossing (=bridge_region_of=,
@@ -1433,8 +1433,8 @@ What it is: the coordinator-side companion to
 [[file:catalog.org::*Transition graph and attraction regions][the transition graph]]:
 an undirected, weighted graph over census basins built from every
 observed =RecordVisit= transition, answering the questions a
-coordinator faces at a population-epoch boundary -- is the ensemble
-confined, where is the seam, which pair of basins deserves a bridge,
+coordinator faces at a population-epoch boundary: is the ensemble
+confined, where is the seam, which pair of basins deserves a bridge, and
 is local work still worth its price (landscape_graph.rs:8-11). Same
 Fiedler-vector mathematics as =crate::spectral=
 (~TransitionGraph~ / ~DiffusionDirection~), but a different use:
@@ -1465,7 +1465,7 @@ Key types and functions: =LandscapeGraph= (landscape_graph.rs:52);
 undirected accumulation: confinement is a property of the seam, not
 the direction it was crossed in); =SpectralSplit=
 (landscape_graph.rs:34, =algebraic_connectivity=, ~left~ / ~right~
-basin sets, =conductance=, =representatives= -- the highest-degree
+basin sets, =conductance=, =representatives=, the highest-degree
 anchor on each side).
 
 Feeds/consumes: fed by =CatalogOperation::RecordVisit= in
@@ -1787,7 +1787,7 @@ Key types and functions: =WarmLbfgs= (src/methods/warm_lbfgs.rs),
 
 Feeds/consumes: the =Relax= closure most examples and =csa_cluster=
 build around; consumed throughout the cluster-hopping call sites as the
-concrete quasi-Newton engine.
+default quasi-Newton engine.
 
 ** CSA bank population (=Bank=)
 
@@ -1827,18 +1827,18 @@ the =catalog_rpc= cooperative protocol).
 
 ** Committor population resampling (=committor_pop=, measured negative)
 
-What it is: *measured negative* -- kept as a reproducibility record
+What it is: *measured negative*, kept as a reproducibility record
 of a mechanism that was built, measured against paired controls, and
 refuted (numbers and failure mode in =docs/derivations/=); not part
 of the recommended configuration. Each walker in a population carries
 a Beta posterior over "a segment from here produces a new lower
-minimum before it ends" -- an improvement committor, defined by energy
+minimum before it ends" (an improvement committor, defined by energy
 and history alone, rather than a rare-event committor with a named
-product. Resampling is Thompson: the walker with the worst posterior
-draw is replaced by a clone of the walker with the best. The point of
-contrast is diffusion Monte Carlo depth weighting
+product). Resampling is Thompson: the walker with the worst posterior
+draw is replaced by a clone of the walker with the best. Unlike
+diffusion Monte Carlo depth weighting
 (\(\exp(-\beta E)\)), which clones the deepest walker even when that
-walker is pinned at the deepest wrong minimum; an improvement-
+walker is pinned at the deepest wrong minimum, an improvement-
 committor posterior culls a deep-but-dead walker that depth weighting
 would multiply instead (committor_pop.rs:9-22).
 
@@ -1854,7 +1854,7 @@ path.
 
 ** Archive-ratcheted exploration (=ffs=, measured negative)
 
-What it is: *measured negative* -- kept as a reproducibility record
+What it is: *measured negative*, kept as a reproducibility record
 of a refuted mechanism (numbers and failure mode in
 =docs/derivations/=), not part of the recommended configuration.
 Adapts forward flux sampling (Allen, Warren and ten Wolde,
@@ -1884,7 +1884,7 @@ comparison arm.
 
 ** Nested search under a descending ceiling (=nested=, measured negative)
 
-What it is: *measured negative* -- kept as a reproducibility record
+What it is: *measured negative*, kept as a reproducibility record
 of a refuted mechanism (numbers and failure mode in
 =docs/derivations/=), not part of the recommended configuration.
 Applies nested sampling (Skilling, doi:10.1214/06-BA127; Partay,
@@ -1958,7 +1958,7 @@ Bayes-factor comparisons).
 
 Covered under [[file:catalog.org::*Basin census][basin census]] above;
 ~singleton_count~ / ~unseen_mass~ / ~is_saturated~ are the accounting
-surface a policy or an operator consults to answer "has this ensemble
+interface a policy or an operator consults to answer "has this ensemble
 seen most of what it will see."
 
 ** System signature digests
@@ -1968,7 +1968,7 @@ listed here because =SystemSignature::digest= is the accounting
 primitive that makes cross-replica catalog sharing auditable: any
 divergence in engine config, descriptor schema, or physical setup
 changes the digest and is refused at the wire boundary rather than
-silently corrupting shared state.
+corrupting shared state unnoticed.
 
 ** Paired-seed evaluation methodology
 
@@ -1992,7 +1992,7 @@ time, and never an unmatched budget.
 
 * Portfolio arms and standalone algebra points
 
-Points of the typed Sampler algebra that ship as both a
+Points of the typed Sampler algebra that act as both a
 =portfolio::run_capnp_catalog=-adjacent portfolio arm and a standalone,
 directly callable solver, none of them specific to the cluster/catalog
 domain above. Grouped here as one section because they share a common
@@ -2004,10 +2004,10 @@ picks between) rather than a common mechanism.
 What it is: the unified MCMC+SA point enabled by a separable
 surrogate. A pilot fits an =AdditiveSurrogate= over all =d=
 coordinates from a uniform design; each temperature epoch then draws
-a block of proposals two ways -- a global independence move sampling
+a block of proposals two ways (a global independence move sampling
 every coordinate's own tempered marginal by independent per-coordinate
 inverse-CDF draws from the surrogate, and a local Gaussian random walk
-around the incumbent -- and every proposal is Metropolis-accepted
+around the incumbent), and every proposal is Metropolis-accepted
 against the *true* objective, which removes the mean-field bias the
 surrogate introduces. Because the surrogate factorises across
 coordinates for a separable objective, one global draw places every
@@ -2102,7 +2102,7 @@ q_v)\) with a Laplace-approximated Bayesian pilot: run =n_pilot=
 chains at prior draws, observe acceptance and improvement, fit a 3x3
 Hessian-inverse Laplace posterior over \((\log T_0, \log\sigma, q_v)\),
 and use the MAP estimate for the production run. \(q_v\) is the
-GSA visiting-index model-selection axis: \(q_v=1\) is BSA
+GSA visiting-index model-selection coordinate: \(q_v=1\) is BSA
 (Boltzmann/Gaussian), \(q_v=2\) is FSA (Cauchy), and \((1,3)\)
 interpolates continuously; the pilot fits the exponent to the
 objective's geometry instead of committing to a fixed literature
@@ -2196,8 +2196,8 @@ which reads the ledger incumbent for every run's mean.
 
 What it is: a budgeted multi-walker global search borrowing diffusion
 Monte Carlo's population bookkeeping (Reynolds-Ceperley-Alder-Lester;
-Foulkes et al.) for classical \(f(x)\) only -- no trial wavefunction,
-no electronic Hamiltonian. Walkers propose via adaptive differential
+Foulkes et al.) for classical \(f(x)\) only, with no trial wavefunction
+and no electronic Hamiltonian. Walkers propose via adaptive differential
 evolution (SHADE-style F/CR memory; current-to-pbest/best/rand
 variants), Tsallis/GSA long jumps, and isotropic diffusion; residual
 resampling controls population size under a D8 entropy-calibrated
@@ -2274,7 +2274,7 @@ the GLE shapes a frequency-dependent friction from a few auxiliary
 momenta to flatten sampling efficiency across the curvature band,
 while temperature annealing settles the trajectory into a basin.
 Conditioning is handled by the noise spectrum exactly as a
-\(1/\sqrt{D}\) proposal scale handles dimension -- both are Move-slot
+\(1/\sqrt{D}\) proposal scale handles dimension; both are Move-slot
 transforms any driver could read (gle_langevin.rs:1-14).
 
 Key types and functions: =GleLangevinResult=
@@ -2374,7 +2374,7 @@ scan.
 ** Multimodality routing probe (=routing_probe=)
 
 What it is: evidence-gathering for portfolio regime routing. A static
-mean-box-width rule cannot separate a genuinely multi-basin box
+mean-box-width rule cannot separate a true multi-basin box
 (Styblinski-class) from a single deep least-squares valley of the same
 width, and the two want opposite regimes (global heavy-tailed
 visiting versus deep local descent). This module spends a small,

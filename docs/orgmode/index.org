@@ -51,7 +51,7 @@ The surrogate proposes from a cheap approximation and the Metropolis correction 
                                 Cluster hops quench through rgmin.
 This turns a stochastic incumbent into a reproducible local finish when the objective exposes enough smoothness.
 - *Device, ensemble, reuse* :: =run_device= (NumPy or CuPy) and =run_ensemble= (batched) execute the identical transition kernel.
-The reuse table (dimension scale, rank-1 independence, GLE drift, batched device, noise-aware Accept, QMC polish) is the concrete payoff of the factoring: one implementation change serves every preset and advanced driver.
+The reuse table (dimension scale, rank-1 independence, GLE drift, batched device, noise-aware Accept, QMC polish) shows the direct payoff of the factoring: one implementation change serves every preset and advanced driver.
 
 See the [[file:architecture.org][architecture]] page for the five signatures and L1-L4, and the [[file:explanation/algebra.org][algebra]] explanation (T4) for the TLA+ invariants they enable.
 

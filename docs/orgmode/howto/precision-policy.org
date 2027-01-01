@@ -11,7 +11,7 @@ Any =Accept= that claims to implement the exact Metropolis (or =Tsallis=) rule u
 
 The crate builds with the safe default.
 The experiments under =experiments/exp1_underflow.py= ...
-=exp4_compensated.py= demonstrate the failure modes each channel closes (underflow in the ratio, cancellation when the incumbent is already the best-so-far, etc.).
+=exp4_compensated.py= reproduce the failure modes each channel closes (underflow in the ratio, cancellation when the incumbent is already the best-so-far, etc.).
 
 See the IISE manuscript section on finite-precision effects and the SymPy witnesses in =proofs/= for the exact identities that the three channels preserve.
 

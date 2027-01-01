@@ -3,7 +3,7 @@
 
 * Rust cluster presets
 
-Each constructor below is =anneal_core::methods::cluster_hopping::Config=.
+Each listed constructor is =anneal_core::methods::cluster_hopping::Config=.
 The block under the constructor is the example =cargo test --doc= runs.
 
 - =recommended(n)= :: LeanBurst at every size, a 1000-step quench, and one lattice-site exchange.
@@ -130,7 +130,7 @@ The block under the constructor is the example =cargo test --doc= runs.
   assert!(!cfg.depth_reward && !cfg.return_screen);
   #+end_src
 
-- =for_molecular(species, groups, energy)= :: one rigid group per molecule. The species here are one water.
+- =for_molecular(species, groups, energy)= :: one rigid group per molecule. This example defines one water molecule.
 
   #+begin_src rust
   use anneal_core::methods::cluster_hopping::Config;
@@ -330,7 +330,7 @@ Unset, it keeps =recommended=.
 ~H2H_PLATEAU_HEAT=1~ sets =plateau_heat= on =h2h_morse=, =h2h_metal=,
 and =h2h_gmin_proof=.
 ~H2H_BRANCH=1~ sets =branch_on_stall= on those three.
-The ~h2h_morse~ harness reads ~H2H_PRIORS~ when it builds ~Config~.
+The ~h2h_morse~ harness reads ~H2H_PRIORS~ when constructing ~Config~.
 ~H2H_PRIORS=0~ turns off the SOAP proposal, stall symmetrisation, and
 the continuous-symmetry proposal there; ~soap~ turns off only the SOAP
 proposal. The library API does not apply this variable. The
@@ -354,7 +354,7 @@ All return dicts with =best_pos=, =best_val=, =n_evals= (or the rich =History= /
 
 * Public exports
 
-The Python names below are =anneal.__all__= plus the =anneal._core= stub list.
+The listed Python names are =anneal.__all__= plus the =anneal._core= stub list.
 Every crate-root re-export is on the [[file:rust-api.org][Rust API]] page.
 A name that is not exported is not listed.
 

@@ -345,7 +345,7 @@ times the default population and a box-wide step at each phase brings
 threshold brings =rastR100@20000= to 825, still behind (5/0/35), and
 two fixed =gsa= slices short of the opening budget leave it at 873.
 
-* Regimes → preferred portfolio arms / kernels
+* Regimes -> preferred portfolio arms / kernels
 
 These rows govern runs with a gradient or a declared noise scale; Legacy
 always uses =Default=.
@@ -353,19 +353,19 @@ always uses =Default=.
 | Regime | When | Prefer |
 |--------+------+--------|
 | =StochasticNoise= | noise_sigma set | OSA accept required; explore + GSA; refuse exact-only accept path |
-| =MultimodalGlobal= | mean box width > 9 and dim ≥ 2 | GSA and DE first, after a short multimodality probe on boxes narrower than 50 |
-| =LowDimSmooth= | dim ≤ 5 and gradient | shift/hop/GLE polish-heavy; early QMC polish |
-| =HighDimIllConditioned= | dim ≥ 20 and gradient | GLE, reduced-space, hop; surrogates deprioritized |
-| =MultimodalNoGrad= | no gradient, dim ≥ 5 or aspect ≥ 8 | reported by =select_regime= but never run by the driver (values-only Auto runs take the loop above) |
+| =MultimodalGlobal= | mean box width > 9 and dim >= 2 | GSA and DE first, after a short multimodality probe on boxes narrower than 50 |
+| =LowDimSmooth= | dim <= 5 and gradient | shift/hop/GLE polish-heavy; early QMC polish |
+| =HighDimIllConditioned= | dim >= 20 and gradient | GLE, reduced-space, hop; surrogates deprioritized |
+| =MultimodalNoGrad= | no gradient, dim >= 5 or aspect >= 8 | reported by =select_regime= but never run by the driver (values-only Auto runs take the loop above) |
 | =Default= | else | balanced library order (explore first for restart floor) |
 
 The rows are tested in this order, so a wide box with a gradient is
-=MultimodalGlobal= even when dim ≤ 5.
+=MultimodalGlobal= even when dim <= 5.
 
 * Safety
 
 - In the main bandit the restart arm (=explore=) always remains first so
-  Borel–Cantelli restart still fires. In the values-only loop the floor
+  Borel-Cantelli restart still fires. In the values-only loop the floor
   the guarantee needs is asymptotic in the budget. From the opening
   budget on, the opening goes on only while its slices succeed, a phase
   ends once it has gone eight slices, or as long as its last gain took,

@@ -7,8 +7,8 @@ ChemFit Integration
 ===================
 #+end_export
 
-ChemFit owns parameter reconstruction, callbacks, exception penalties, and
-the best evaluated parameter set. =anneal= owns the bounded proposal chain.
+ChemFit manages parameter reconstruction, callbacks, exception penalties, and
+the best evaluated parameter set. =anneal= drives the bounded proposal chain.
 Keep those responsibilities separate: call =fitter.step()= exactly once after
 each =fitter.evaluate()= and return =fitter.finish()= rather than rebuilding
 the result from =History.best_pos=.
