@@ -179,7 +179,7 @@ rgsafemath-core = "0.25"
 # Free-cluster Morse, Lennard-Jones, and Gupta. Binaries here install the
 # kernels through anneal_core::install_rgpot_kernels!. The library takes
 # them from its caller, so this is a dev-dependency.
-rgpot-pair = "3.8.0"
+rgpot-pair = "4.3.0"
 criterion = { version = "0.6", features = ["html_reports"] }
 proptest  = "1"
 tempfile = "3"
