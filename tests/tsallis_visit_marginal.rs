@@ -7,7 +7,7 @@
 //! reference statistics below were generated from SciPy's `visit_fn` and an
 //! identical NumPy reimplementation (KS two-sample stat <= 0.005, p >= 0.2 for
 //! q_v in {1.5, 2.0, 2.62, 2.9}); these tests pin the Rust port (including the
-//! Lanczos `gamma_fn` used for the normalization constant) to those references.
+//! log-gamma function in the normalization constant) to those references.
 
 use anneal_core::movekernel::{MoveKernel, TsallisVisit};
 use ndarray::array;
@@ -65,7 +65,7 @@ fn temperature_scales_qv2() {
 fn matches_scipy_reference_qv262_default() {
     // GenSA / SciPy dual_annealing default q_v = 2.62, T = 1. Reference from
     // SciPy visit_fn: median|x| ~ 15.84, P(|x| <= 1) ~ 0.211. This pins the
-    // Lanczos gamma_fn normalization and the Schuur exponent.
+    // log-gamma normalization and the Schuur exponent.
     let s = increments(2.62, 1.0, 1_000_000, 13);
     let med = median_abs(&s);
     let p1 = fraction_within(&s, 1.0);

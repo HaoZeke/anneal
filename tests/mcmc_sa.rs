@@ -37,6 +37,40 @@ fn gelman_rubin_diverging_chains_yields_large() {
 }
 
 #[test]
+fn gelman_rubin_needs_two_chains_of_one_length() {
+    let chain = |values: &[f64]| values.iter().map(|&v| vec![v]).collect::<Vec<_>>();
+    let (long, short) = (chain(&[0.0, 1.0, 2.0]), chain(&[0.0, 1.0]));
+    for traces in [
+        vec![],
+        vec![long.clone()],
+        vec![chain(&[0.0]), chain(&[1.0])],
+        vec![long.clone(), short.clone()],
+        vec![short.clone(), long.clone()],
+    ] {
+        assert_eq!(GelmanRubin::compute(&traces), f64::INFINITY);
+    }
+    assert!(GelmanRubin::compute(&[long.clone(), long]).is_finite());
+}
+
+/// A coordinate that no chain moves does not count, and the worst of the
+/// others does.
+#[test]
+fn gelman_rubin_reports_the_worst_moving_coordinate() {
+    let pair = |shift: f64| {
+        let chain = |at: f64| {
+            (0..8)
+                .map(|i| vec![at, f64::from(i % 3) + at, f64::from(i % 2)])
+                .collect::<Vec<_>>()
+        };
+        GelmanRubin::compute(&[chain(0.0), chain(shift)])
+    };
+    assert!(pair(0.0) < 1.0);
+    // Within-chain variance 39/56 and between-chain variance 64.
+    let expected = (7.0_f64 / 8.0 + 8.0 / (39.0 / 56.0)).sqrt();
+    assert!((pair(4.0) - expected).abs() < 1e-12, "{}", pair(4.0));
+}
+
+#[test]
 fn mcmc_sa_finds_global_minimum_with_rhat_termination() {
     let variant = boltzmann(StybTang2D::new(), 5.0, 0.5).expect("variant");
     let cooling = variant.cool.clone();

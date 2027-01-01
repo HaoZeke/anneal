@@ -329,10 +329,7 @@ pub use exchange::{Exchange, MetropolisExchange, TsallisExchange};
 pub use free_energy::BarEstimator;
 pub use grad::{AnalyticGradient, DifferentiableObjective, FiniteDiffGradient, Gradient};
 pub use history::{EpochLine, History, State, trajectory_stationarity_flags};
-pub use hmc::{
-    HmcIntegrator, HmcSaSampler, LeapfrogIntegrator, LeapfrogResult, NutsSaSampler, NutsTransition,
-    OMELYAN_LAMBDA, OmelyanIntegrator, try_hmc_sa,
-};
+pub use hmc::{HmcSaSampler, HmcTrajectory, try_hmc_sa};
 pub use input::{
     try_bounds, try_low_discrepancy_points, try_search_box, try_search_box_with_fixed_axes,
 };
@@ -374,7 +371,7 @@ pub use runner::{
     qmc_skip_from_seed, run_rs, run_rs_qmc_variant, run_rs_qmc_variant_from,
     run_rs_qmc_variant_from_position, run_rs_qmc_variant_start, run_rs_variant, run_rs_variant_at,
     run_rs_variant_from, run_rs_variant_from_position, run_rs_variant_resumed,
-    run_rs_variant_start, try_run_rs_qmc_variant_from, try_run_rs_variant_from,
+    run_rs_variant_start, try_run_rs, try_run_rs_qmc_variant_from, try_run_rs_variant_from,
 };
 pub use sampler::Sampler;
 pub use target_tol::{DEFAULT_HIT_TOL, SEARCH_HIT_TOL, energy_hits};

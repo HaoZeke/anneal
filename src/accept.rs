@@ -144,11 +144,9 @@ impl Metropolis {
 
 impl<T: Float + Send + Sync> AcceptRule<T> for Metropolis {
     fn accept_prob(&self, delta_e: T, temp: T) -> T {
-        let arithmetic = ScalarArithmetic(std::marker::PhantomData);
-        match self.probabilities_with(&delta_e, temp, &arithmetic) {
-            Ok(value) => value,
-            Err(never) => match never {},
-        }
+        let wide = |value: T| value.to_f64().unwrap_or(f64::NAN);
+        let p = eindir_sample::probability(wide(delta_e), wide(temp));
+        T::from(p).unwrap_or_else(T::nan)
     }
 }
 

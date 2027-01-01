@@ -47,6 +47,21 @@ pub trait Sampler<T: Float>: Send + Sync {
     /// in place and returns `true` iff the proposal was accepted.
     fn step<R: Rng>(&self, state: &mut State, epoch: usize, rng: &mut R) -> bool;
 
+    /// [`Self::step`] for a sampler that can fail for a reason no later step
+    /// repairs. The `run_rs` drivers call this one.
+    ///
+    /// # Errors
+    ///
+    /// The default never fails.
+    fn try_step<R: Rng>(
+        &self,
+        state: &mut State,
+        epoch: usize,
+        rng: &mut R,
+    ) -> Result<bool, crate::InputError> {
+        Ok(self.step(state, epoch, rng))
+    }
+
     /// Best-seen pair for the given state. Default impl returns `state.best`.
     fn best_pair(&self, state: &State) -> FPair<f64> {
         state.best.clone()

@@ -10,86 +10,27 @@
 use rand::Rng;
 
 /// Exact Student-t probability density function `f_nu(z)` with `nu > 0` degrees of freedom.
+///
+/// 0 when `z` or `nu` is not finite and when `nu <= 0`.
 pub fn student_t_pdf(z: f64, nu: f64) -> f64 {
     if !z.is_finite() || !nu.is_finite() || nu <= 0.0 {
         return 0.0;
     }
-    let log_norm = libm::lgamma(0.5 * (nu + 1.0))
-        - libm::lgamma(0.5 * nu)
-        - 0.5 * libm::log(nu * std::f64::consts::PI);
-    let log_kernel = -0.5 * (nu + 1.0) * libm::log1p((z * z) / nu);
-    libm::exp(log_norm + log_kernel)
+    // The normaliser is 1 / (sqrt(nu) B(nu / 2, 1 / 2)).
+    let log_norm = -rgsafemath_core::ln_beta_certified(0.5 * nu, 0.5)
+        - 0.5 * rgsafemath_core::ln_certified(nu);
+    let log_kernel = -0.5 * (nu + 1.0) * rgsafemath_core::ln1p_certified((z * z) / nu);
+    rgsafemath_core::exp_certified(log_norm + log_kernel)
 }
 
-/// Lentz's continued fraction for the regularized incomplete beta function `I_x(a, b)`.
-fn betacf(a: f64, b: f64, x: f64) -> f64 {
-    const MAX_IT: usize = 200;
-    const EPS: f64 = 3e-13;
-    const FPMIN: f64 = 1e-300;
-    let qab = a + b;
-    let qap = a + 1.0;
-    let qam = a - 1.0;
-    let mut c = 1.0;
-    let mut d = 1.0 - qab * x / qap;
-    if d.abs() < FPMIN {
-        d = FPMIN;
-    }
-    d = 1.0 / d;
-    let mut h = d;
-    for m in 1..=MAX_IT {
-        let mf = m as f64;
-        let m2 = 2.0 * mf;
-        let aa = mf * (b - mf) * x / ((qam + m2) * (a + m2));
-        d = 1.0 + aa * d;
-        if d.abs() < FPMIN {
-            d = FPMIN;
-        }
-        c = 1.0 + aa / c;
-        if c.abs() < FPMIN {
-            c = FPMIN;
-        }
-        d = 1.0 / d;
-        h *= d * c;
-        let aa2 = -(a + mf) * (qab + mf) * x / ((a + m2) * (qap + m2));
-        d = 1.0 + aa2 * d;
-        if d.abs() < FPMIN {
-            d = FPMIN;
-        }
-        c = 1.0 + aa2 / c;
-        if c.abs() < FPMIN {
-            c = FPMIN;
-        }
-        d = 1.0 / d;
-        let del = d * c;
-        h *= del;
-        if (del - 1.0).abs() < EPS {
-            break;
-        }
-    }
-    h
-}
-
-/// Regularized incomplete beta function `I_x(a, b)` for `0 <= x <= 1`, `a > 0, b > 0`.
-fn betai(a: f64, b: f64, x: f64) -> f64 {
-    if x <= 0.0 {
-        return 0.0;
-    }
-    if x >= 1.0 {
-        return 1.0;
-    }
-    let bt = libm::exp(
-        libm::lgamma(a + b) - libm::lgamma(a) - libm::lgamma(b)
-            + a * libm::log(x)
-            + b * libm::log1p(-x),
-    );
-    if x < (a + 1.0) / (a + b + 2.0) {
-        bt * betacf(a, b, x) / a
-    } else {
-        1.0 - bt * betacf(b, a, 1.0 - x) / b
-    }
-}
-
-/// Exact Student-t cumulative distribution function `F_nu(z)` for `nu > 0`.
+/// Exact Student-t cumulative distribution function `F_nu(z)` for finite `nu > 0`.
+///
+/// Two rules hold for every `nu`. A `z` that is not finite, NaN included,
+/// gives 1 or 0 by its sign bit, and `z == 0` gives 1/2. For any other `z`,
+/// a `nu` that is not finite gives NaN. A finite `nu <= 0` has no
+/// distribution and keeps the result of the earlier implementation: 1/2
+/// where `z * z < -nu`, NaN where `nu` is 0 and `z * z` underflows to 0,
+/// and 1 or 0 by the sign of `z` elsewhere.
 pub fn student_t_cdf(z: f64, nu: f64) -> f64 {
     if !z.is_finite() {
         return if z.is_sign_positive() { 1.0 } else { 0.0 };
@@ -97,9 +38,20 @@ pub fn student_t_cdf(z: f64, nu: f64) -> f64 {
     if z == 0.0 {
         return 0.5;
     }
-    let x = nu / (nu + z * z);
-    let ib = betai(0.5 * nu, 0.5, x);
-    if z > 0.0 { 1.0 - 0.5 * ib } else { 0.5 * ib }
+    if !(nu > 0.0 && nu.is_finite()) {
+        // `x` is at most 0, at least 1, or NaN for every such `nu`.
+        let x = nu / (nu + z * z);
+        return if x.is_nan() {
+            f64::NAN
+        } else if x >= 1.0 {
+            0.5
+        } else if z > 0.0 {
+            1.0
+        } else {
+            0.0
+        };
+    }
+    rgsafemath_core::student_t_cdf_certified(z, nu)
 }
 
 /// Exact Student-t Expected Value of Quench Continuation `E[(tau - Y)_+]` where
@@ -428,6 +380,90 @@ impl VoiQuenchScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// mpmath at 60 digits, over the degrees of freedom the screen reaches:
+    /// `nu = 2 a_n` with `a_n` in [2, 200], and 12 for the fused score.
+    #[test]
+    fn student_t_matches_reference_values() {
+        let density = [
+            (0.0, 2.5, 0.361_808_724_029_565_04),
+            (1.5, 2.5, 0.117_668_504_217_197_18),
+            (-40.0, 2.5, 4.430_752_414_491_523e-06),
+            (-0.75, 6.0, 0.279_693_529_944_993),
+            (3.0, 6.0, 0.015_491_933_384_829_668),
+            (-1000.0, 6.0, 2.024_957_475_574_081e-19),
+            (-2.0, 12.0, 0.060_224_175_453_186_035),
+            (25.0, 12.0, 2.396_869_779_646_449_5e-12),
+            (-6.0, 150.0, 3.522_483_904_170_156e-08),
+            (1e-06, 400.0, 0.398_693_019_637_729_4),
+            (-8.0, 400.0, 4.751_292_770_127_266_4e-14),
+            (-60.0, 400.0, 1.260_778_029_266_096_7e-201),
+        ];
+        for (z, nu, expected) in density {
+            let got = student_t_pdf(z, nu);
+            assert!(
+                (got - expected).abs() <= 1e-12 * expected,
+                "f_{nu}({z}) = {got:e}, expected {expected:e}"
+            );
+        }
+        let cdf = [
+            (-40.0, 2.5, 7.097_817_145_246_691e-05),
+            (1.5, 2.5, 0.876_081_773_456_851_9),
+            (-0.75, 6.0, 0.240_808_907_156_077_33),
+            (-1000.0, 6.0, 3.374_946_844_324_082e-17),
+            (-2.0, 12.0, 0.034_327_507_019_042_97),
+            (-6.0, 150.0, 7.094_604_506_623_342e-09),
+            (1e-06, 400.0, 0.500_000_398_693_019_6),
+            (-9.536_743_164_062_5e-7, 400.0, 0.499_999_619_776_707_04),
+            (-8.0, 400.0, 6.786_888_267_656_063_5e-15),
+            (-60.0, 400.0, 2.100_716_404_404_202_7e-202),
+            (2.5, 400.0, 0.993_590_566_618_284_3),
+        ];
+        for (z, nu, expected) in cdf {
+            let got = student_t_cdf(z, nu);
+            assert!(
+                (got - expected).abs() <= 1e-15 * expected,
+                "F_{nu}({z}) = {got:e}, expected {expected:e}"
+            );
+        }
+    }
+
+    #[test]
+    fn student_t_edge_inputs() {
+        let inf = f64::INFINITY;
+        let nan = f64::NAN;
+        let every_nu = [nan, -inf, -4.0, -1.0, 0.0, 1e-12, 5.0, inf];
+        for nu in every_nu {
+            assert_eq!(student_t_cdf(inf, nu), 1.0, "nu {nu}");
+            assert_eq!(student_t_cdf(-inf, nu), 0.0, "nu {nu}");
+            assert_eq!(student_t_cdf(nan.copysign(1.0), nu), 1.0, "nu {nu}");
+            assert_eq!(student_t_cdf(nan.copysign(-1.0), nu), 0.0, "nu {nu}");
+            assert_eq!(student_t_cdf(0.0, nu), 0.5, "nu {nu}");
+            for z in [nan, -inf, inf] {
+                assert_eq!(student_t_pdf(z, nu), 0.0, "z {z} nu {nu}");
+            }
+        }
+        for z in [-2.0, -0.5, 0.5, 2.0] {
+            let step = if z > 0.0 { 1.0 } else { 0.0 };
+            for nu in [nan, -inf, inf] {
+                assert!(student_t_cdf(z, nu).is_nan(), "z {z} nu {nu}");
+                assert_eq!(student_t_pdf(z, nu), 0.0, "z {z} nu {nu}");
+            }
+            for nu in [-1.0, 0.0] {
+                assert_eq!(student_t_pdf(z, nu), 0.0, "z {z} nu {nu}");
+            }
+            assert_eq!(student_t_cdf(z, 0.0), step, "z {z}");
+            let inside = z * z < 1.0;
+            assert_eq!(student_t_cdf(z, -1.0), if inside { 0.5 } else { step });
+        }
+        // z^2 underflows to 0.
+        assert!(student_t_cdf(1e-170, 0.0).is_nan());
+        // The value of continuing falls back to the deterministic gain.
+        for nu in [nan, -1.0, 0.0, 1.0, inf] {
+            assert_eq!(evqc_student_t(0.0, 1.0, 2.0, nu), 2.0, "nu {nu}");
+            assert_eq!(evqc_student_t(0.0, 1.0, -2.0, nu), 0.0, "nu {nu}");
+        }
+    }
 
     #[test]
     fn student_t_cdf_and_evqc_satisfy_lean_verified_properties() {

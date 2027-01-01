@@ -13,6 +13,7 @@
 //! This is the same fixed-temperature kernel used by parallel tempering; only
 //! the epoch stopping rule changes.
 
+use eindir_sample::{ClassicalRhat, classical_rhat_components};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
@@ -34,7 +35,8 @@ pub struct MultiChainState {
 /// within-chain variance, between-chain variance, pooled variance estimate, and
 /// Rhat = sqrt(Var / W).
 ///
-/// M >= 2 and N >= 2 are required; otherwise returns `f64::INFINITY`.
+/// M >= 2 chains of one length N >= 2 are required; otherwise returns
+/// `f64::INFINITY`.
 /// We track per-coordinate Rhat and return the maximum across coords;
 /// SA practice converges on the worst-mixing coordinate.
 pub struct GelmanRubin;
@@ -43,40 +45,21 @@ impl GelmanRubin {
     /// Computes max-per-coordinate Rhat from a `(n_chains, n_draws, dim)` view
     /// passed as a flat slice with row-major `(chain, draw, dim)` layout.
     pub fn compute(traces: &[Vec<Vec<f64>>]) -> f64 {
-        let m = traces.len();
-        if m < 2 {
+        if traces.len() < 2 || traces[0].len() < 2 {
             return f64::INFINITY;
         }
-        let n = traces[0].len();
-        if n < 2 {
-            return f64::INFINITY;
-        }
-        let dim = traces[0][0].len();
         let mut max_rhat: f64 = 0.0;
-        for d in 0..dim {
-            let mut chain_means = Vec::with_capacity(m);
-            let mut chain_vars = Vec::with_capacity(m);
-            for chain in traces.iter().take(m) {
-                let mean: f64 = chain.iter().map(|x| x[d]).sum::<f64>() / n as f64;
-                chain_means.push(mean);
-                let var: f64 =
-                    chain.iter().map(|x| (x[d] - mean).powi(2)).sum::<f64>() / (n as f64 - 1.0);
-                chain_vars.push(var);
-            }
-            let theta_bar: f64 = chain_means.iter().sum::<f64>() / m as f64;
-            let b: f64 = (n as f64 / (m as f64 - 1.0))
-                * chain_means
-                    .iter()
-                    .map(|t| (t - theta_bar).powi(2))
-                    .sum::<f64>();
-            let w: f64 = chain_vars.iter().sum::<f64>() / m as f64;
-            if w <= 0.0 {
-                continue;
-            }
-            let var_hat = ((n as f64 - 1.0) / n as f64) * w + b / n as f64;
-            let rhat = (var_hat / w).sqrt();
-            if rhat > max_rhat {
-                max_rhat = rhat;
+        for d in 0..traces[0][0].len() {
+            let coordinate: Vec<Vec<f64>> = traces
+                .iter()
+                .map(|chain| chain.iter().map(|x| x[d]).collect())
+                .collect();
+            let chains: Vec<&[f64]> = coordinate.iter().map(Vec::as_slice).collect();
+            match classical_rhat_components(&chains) {
+                ClassicalRhat::Estimate { rhat, .. } => max_rhat = max_rhat.max(rhat),
+                // A coordinate that no chain moves says nothing about mixing.
+                ClassicalRhat::Degenerate { .. } => {}
+                ClassicalRhat::Unavailable => return f64::INFINITY,
             }
         }
         max_rhat

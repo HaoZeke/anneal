@@ -93,11 +93,12 @@ assert with_grad["n_evals"] + with_grad["n_grads"] <= 4000
 
 #+begin_example
 best value: 0.0
-objective calls: 3107 gradient calls: 362
+objective calls: 3098 gradient calls: 371
 #+end_example
 
 =grad_fn= enables the gradient arms and a final polish.
-This run reached the global minimum, and its 3107 objective calls and 362 gradient calls stay inside the budget of 4000.
+This run reached the global minimum, and its objective and gradient calls together stay inside the budget of 4000.
+The two counts can differ with the NumPy version and the processor.
 
 * Step 6: Start from a known point
 

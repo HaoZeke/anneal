@@ -38,7 +38,7 @@ checksum = "4b46cbb362ab8752921c97e041f5e366ee6297bd428a31275b9fcf1e380f7299"
 
 [[package]]
 name = "anneal-core"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "capnp 0.20.6",
  "capnp 0.21.7",
@@ -48,6 +48,7 @@ dependencies = [
  "criterion",
  "dlpk",
  "eindir-core 0.8.1",
+ "eindir-sample",
  "featomic",
  "futures",
  "libc",
@@ -88,7 +89,7 @@ dependencies = [
 
 [[package]]
 name = "anneal-python"
-version = "0.18.0"
+version = "0.19.0"
 dependencies = [
  "anneal-core",
  "pyo3",
@@ -733,6 +734,18 @@ dependencies = [
  "rand 0.9.5",
  "rand_distr",
  "rayon",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "eindir-sample"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a09493150313fc0c60bf1169db5a00564befb1007e67504546e2c24bf25c5dfa"
+dependencies = [
+ "rand 0.9.5",
+ "rand_distr",
+ "rgsafemath-core 0.25.0",
  "thiserror 2.0.18",
 ]
 
@@ -2588,11 +2601,12 @@ dependencies = [
 
 [[package]]
 name = "rgpot-pair"
-version = "3.8.0"
+version = "4.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01a2c15ee1589a5f0b095626fd98ea87bde883c1983936d23da97b5342f40596"
+checksum = "da5a473d6d99f2dc61da37e057951101c62e8e1ee6fa098873f2c1b5b4a4712b"
 dependencies = [
  "cc",
+ "rgsafemath-core 0.25.0",
 ]
 
 [[package]]

@@ -65,7 +65,7 @@ use crate::bias::Bias;
 use crate::cool::{Cooling, LogCool, TsallisCool};
 use crate::error::InputError;
 use crate::exchange::TsallisExchange;
-use crate::hmc::{HmcSaSampler, OmelyanIntegrator, QGaussianMomentum};
+use crate::hmc::{HmcSaSampler, HmcTrajectory};
 use crate::input;
 use crate::methods::amsa::{AM_ALPHA_TARGET, AM_BARRIER_EMA, AM_STAGNANT_RESEED, AmSaState};
 use crate::methods::bayesian_pilot::{
@@ -3292,7 +3292,10 @@ fn run_arm<O, G>(
             let q_max = 1.0 + 2.0 / dim as f64;
             let q = (1.0 + 1.5 / dim as f64).min(q_max - 1e-6);
             let cool = LogCool::new(t0, 2.0);
-            let integrator = OmelyanIntegrator::new(epsilon, HMC_L_STEPS, t0);
+            let trajectory = HmcTrajectory::omelyan(epsilon, HMC_L_STEPS, t0);
+            let Ok(trajectory) = trajectory.and_then(|omelyan| omelyan.with_q(q)) else {
+                return;
+            };
             let fresh_obj = BudgetedObjective {
                 inner: obj.inner,
                 ledger,
@@ -3301,14 +3304,11 @@ fn run_arm<O, G>(
                 inner: grad.inner,
                 ledger,
             };
-            let sampler = HmcSaSampler::with_momentum(
-                fresh_obj,
-                fresh_grad,
-                cool.clone(),
-                QGaussianMomentum::new(q),
-                integrator,
-            )
-            .with_initial_pos(ledger.incumbent(&bounds));
+            let sampler = HmcSaSampler::new(fresh_obj, fresh_grad, cool.clone(), trajectory)
+                .and_then(|sampler| sampler.with_initial_pos(ledger.incumbent(&bounds)));
+            let Ok(sampler) = sampler else {
+                return;
+            };
             run_rs(sampler, &cool, epochs, steps, seed);
         }
         ArmKind::Metad => {
@@ -6747,6 +6747,75 @@ mod tests {
         assert!(result.n_evals <= 200);
         assert!(obj.calls_inside_box() <= 200);
         assert!(result.best_val.is_finite());
+    }
+
+    /// Units that the HMC arm charges for `slice` out of `budget` on a sphere
+    /// in the cube of half-width `half`, and the objective calls among them.
+    fn arm_units(dim: usize, half: f64, slice: usize, budget: usize) -> (usize, usize) {
+        let obj = RecordingSphere::new(vec![-half; dim], vec![half; dim]);
+        let grad = eindir_core::AnalyticGradient::new(dim, |x: ArrayView1<f64>| &x * 2.0);
+        let ledger = BudgetLedger::new(budget, dim);
+        let budgeted_obj = BudgetedObjective {
+            inner: &obj,
+            ledger: &ledger,
+        };
+        let budgeted_grad = BudgetedGradient {
+            inner: &grad,
+            ledger: &ledger,
+        };
+        let mut rng = StdRng::seed_from_u64(9);
+        run_arm(
+            ArmKind::Hmc,
+            &budgeted_obj,
+            Some(&budgeted_grad),
+            &ledger,
+            &mut ArmStates::default(),
+            &mut rng,
+            slice,
+            budget,
+        );
+        (ledger.used_get(), obj.calls_inside_box())
+    }
+
+    /// The arm sizes its run by 13 units a trajectory: 11 gradients, one
+    /// objective call and a share of the start.
+    #[test]
+    fn the_hmc_arm_stays_inside_its_slice() {
+        for dim in [1, 2, 24] {
+            for slice in [13, 104, 1040] {
+                let (used, calls) = arm_units(dim, 5.0, slice, 10_000);
+                let trajectories = slice / 13;
+                assert!(used <= 1 + 12 * trajectories && used <= slice);
+                assert!(calls > 1 && calls <= 1 + trajectories);
+            }
+        }
+    }
+
+    #[test]
+    fn a_budget_that_ends_inside_the_hmc_arm_is_a_normal_end() {
+        for budget in 0..=30 {
+            let (used, _) = arm_units(3, 5.0, 104, budget);
+            assert_eq!(used, budget);
+        }
+    }
+
+    /// The arm derives its step, temperature and momentum index, and none of
+    /// them may be one that the sampler refuses.
+    #[test]
+    fn the_hmc_arm_runs_in_boxes_of_every_size() {
+        for dim in [1, 2, 3, 24, 2500] {
+            for half in [1e-150, 1e-8, 1.0, 1e8, 1e150, 1e308] {
+                let (used, _) = arm_units(dim, half, 26, 1000);
+                assert!(used > 1, "dim {dim}, half-width {half:e}");
+            }
+        }
+        // A mean width that overflows leaves no step, so the arm passes and
+        // the other arms spend the budget.
+        assert_eq!(arm_units(24, 4e307, 26, 1000), (0, 0));
+        let obj = RecordingSphere::new(vec![-4e307; 24], vec![4e307; 24]);
+        let grad = eindir_core::AnalyticGradient::new(24, |x: ArrayView1<f64>| &x * 2.0);
+        let run = portfolio_optimize(&obj, Some(&grad), 2000, 0, None);
+        assert!(run.n_evals > 0 && obj.calls_inside_box() <= 2000);
     }
 
     #[test]

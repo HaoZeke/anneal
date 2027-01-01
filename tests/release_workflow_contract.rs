@@ -342,7 +342,7 @@ fn every_dependency_of_the_published_crate_names_a_registry_version() {
     let workflow = include_str!("../.github/workflows/ci.yml");
 
     assert!(!manifest.contains("git ="));
-    assert!(manifest.contains("rgpot-pair = \"3.8.0\""));
+    assert!(manifest.contains("rgpot-pair = \"4.3.0\""));
     assert!(manifest.contains("rgpot-core = \"4.1.0\""));
     assert!(manifest.contains("linkcell    = { version = \"0.8.7\", default-features = false }"));
     assert!(manifest.contains("eindir-core = { version = \"0.8.1\", features = [\"capi\"] }"));

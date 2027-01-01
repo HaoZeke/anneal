@@ -6,6 +6,106 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 <!-- towncrier release notes start -->
 
+## [0.19.0](https://github.com/HaoZeke/anneal/tree/v0.19.0) - 2027-01-01
+
+### Removed
+
+- The modules ``hmc::integrator``, ``hmc::momentum`` and ``hmc::nuts`` are
+  gone, and ``HmcTrajectory`` replaces them.
+  The traits ``Momentum`` and ``HmcIntegrator`` go with their
+  implementations.
+  ``NutsSaSampler``, ``NutsTransition`` and ``nuts_step`` are gone.
+  ``LeapfrogResult`` and ``OMELYAN_LAMBDA`` are gone.
+  ``HmcSaSampler::with_momentum`` is gone, and the fields of
+  ``HmcSaSampler`` are private.
+- ``hmc::DualAverage``, ``hmc::WarmupSchedule`` and ``hmc::Metric`` are
+  gone; ``eindir-sample`` has them.
+  ``HopChain``, ``HopProposal``, ``hop::Energy``, ``MetricAdaptation``,
+  ``RigidModes``, ``RIGID_MASS`` and ``MAX_DELTA_H`` are no longer public.
+  Only the cluster search used them.
+  ``HopConfig``, ``HopDiagnostics`` and ``MetricKind`` stay as they were.
+
+### Added
+
+- ``Sampler::try_step`` is the checked form of ``Sampler::step``.
+  ``try_run_rs`` is the checked form of ``run_rs``.
+  A sampler returns an ``InputError`` from ``try_step`` when no later step
+  can repair the failure.
+  ``try_run_rs`` ends the run at that step and returns the error.
+  ``run_rs`` panics with the text of the error.
+  Samplers that define only ``step`` need no change.
+- ``HmcTrajectory`` states how a Hamiltonian proposal moves.
+  ``leapfrog``, ``omelyan`` and ``no_u_turn`` pick the map and its length.
+  ``with_q`` picks q-Gaussian momentum.
+  Each of them checks its arguments and returns an ``InputError``.
+
+### Changed
+
+- ``Metropolis``, ``GelmanRubin`` and ``rhat_series`` use the formulas of
+  ``eindir-sample``.
+  A Metropolis probability can differ by one unit in the last place.
+  An ``f32`` probability can differ by more.
+  Its exponent is formed in double precision and rounded once.
+  ``GelmanRubin::compute`` returns infinity for chains of unequal length.
+- ``TsallisVisit`` takes ``ln Gamma`` from ``rgsafemath-core``.
+  The visiting scale moves in its last few digits.
+  A seeded search that refines a point from this kernel can follow another
+  path.
+  That includes the portfolio, ``dmc_population``, ``nd_hybrid`` and
+  ``MoveLibrary::Visit``.
+  Pure GSA, such as the ``Gsa`` preset, nearly always keeps its path.
+- ``tempering::inverse_normal_cdf`` evaluates the certified quantile of
+  ``rgsafemath-core`` and is within one unit in the last place.
+  An argument at or below 0 still gives negative infinity and one at or
+  above 1 gives positive infinity.
+  The ladder step from ``beta_step_for_acceptance`` moves by a relative
+  ``1.2e-9`` at most.
+- The refinement screen and ``info_rl`` evaluate the certified Student-t
+  cdf of ``rgsafemath-core``.
+  Both cdfs are within one unit in the last place.
+  They keep their results for infinite and NaN arguments and for ``nu`` at
+  or below 0.
+  ``info_rl::student_t_pdf`` takes its normaliser from the certified
+  ``ln Beta``.
+- ``HmcSaSampler`` runs an ``HmcTrajectory`` on the kernels of
+  ``eindir-sample``, and it covers the no-U-turn tree as well.
+  ``HmcSaSampler::new`` and ``with_initial_pos`` return a ``Result``.
+  A tree depth has to lie in 1 to 20.
+  The same seed gives another ``run_hmc`` and ``try_hmc_sa`` run.
+  The portfolio also takes another path once its HMC arm has run.
+
+  An accepted step calls the objective once, where it called it twice.
+  A trajectory that ends outside the box costs no call at its end.
+  A gradient that is not finite ends the trajectory at once.
+  A temperature that is not finite and positive ends the run as an error.
+  Such a run went on before, with every step rejected.
+  A gradient of the wrong length is an ``InputError`` from ``try_hmc_sa``,
+  where it panicked before.
+  ``run_hmc`` keeps its ``TypeError`` for one.
+- The Hamiltonian proposal of the cluster search now uses the no-U-turn
+  sampler, step search and warmup of ``eindir-sample``.
+  A search with ``hmc`` set and the same seed takes another path.
+  The step size, acceptance, reach and charges per hop stay the same
+  within their spread over seeds.
+  A proposal that searches for its step charges one evaluation fewer.
+  Warmups of 1 to 9 hops follow the schedule of ``eindir-sample``.
+
+  Every search refuses a target acceptance outside (0, 1).
+  Every search refuses a tree depth above 20.
+  A gradient of the wrong length ends the search with
+  ``HopStop::NoTrajectory``, where it panicked before.
+  A start without a finite gradient counts as a divergence, and the step
+  search waits for a start that has one.
+
+### Fixed
+
+- The no-U-turn sampler for annealing now samples the density of its
+  temperature and stays inside the box of the objective.
+  A divergence keeps the point drawn from the valid part of the tree.
+- The wheel and test cluster kernels now pin ``rgpot-pair`` 4.3.0, so
+  Morse pair evaluations share the certified ``rgsafemath-core``
+  exponential identically across glibc versions and macOS.
+
 ## [0.18.0](https://github.com/HaoZeke/anneal/tree/v0.18.0) - 2026-12-31
 
 ### Added

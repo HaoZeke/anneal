@@ -43,7 +43,7 @@ fn drive_rs<S: Sampler<f64>>(
     n_epochs: usize,
     steps_per_epoch: usize,
     rng: &mut StdRng,
-) -> History {
+) -> Result<History, InputError> {
     drive_rs_capped(
         sampler,
         cooling,
@@ -65,7 +65,7 @@ fn drive_rs_capped<S: Sampler<f64>>(
     steps_per_epoch: usize,
     rng: &mut StdRng,
     max_steps: usize,
-) -> History {
+) -> Result<History, InputError> {
     let init_pair = state.best.clone();
     let mut history = History::with_capacity(n_epochs, init_pair);
     let mut steps_left = max_steps;
@@ -82,7 +82,7 @@ fn drive_rs_capped<S: Sampler<f64>>(
             if crate::caller_stop::raised() {
                 break;
             }
-            if sampler.step(&mut state, epoch, rng) {
+            if sampler.try_step(&mut state, epoch, rng)? {
                 accepted += 1;
             } else {
                 rejected += 1;
@@ -101,7 +101,12 @@ fn drive_rs_capped<S: Sampler<f64>>(
 
     history.refresh_stationarity_flags();
     history.best = state.best;
-    history
+    Ok(history)
+}
+
+/// The history of a run whose caller has no way to return an error.
+fn unstopped(run: Result<History, InputError>) -> History {
+    run.unwrap_or_else(|err| panic!("the sampler stopped the run: {err}"))
 }
 
 /// Proposals left once the start has been charged against `max_evals`.
@@ -120,6 +125,11 @@ fn steps_within(max_evals: Option<usize>) -> usize {
 ///
 /// Determinism: same `seed` produces bitwise-identical `History.best.pos`
 /// and per-epoch `accepted` / `rejected` counters.
+///
+/// # Panics
+///
+/// Panics when [`Sampler::try_step`] returns an error. [`try_run_rs`] returns
+/// that error instead.
 pub fn run_rs<S: Sampler<f64>>(
     sampler: S,
     cooling: &dyn Cooling<f64>,
@@ -127,6 +137,28 @@ pub fn run_rs<S: Sampler<f64>>(
     steps_per_epoch: usize,
     seed: u64,
 ) -> History {
+    unstopped(try_run_rs(
+        sampler,
+        cooling,
+        n_epochs,
+        steps_per_epoch,
+        seed,
+    ))
+}
+
+/// Checked form of [`run_rs`].
+///
+/// # Errors
+///
+/// The first [`InputError`] that [`Sampler::try_step`] returns. The run ends
+/// at that step.
+pub fn try_run_rs<S: Sampler<f64>>(
+    sampler: S,
+    cooling: &dyn Cooling<f64>,
+    n_epochs: usize,
+    steps_per_epoch: usize,
+    seed: u64,
+) -> Result<History, InputError> {
     let mut rng = StdRng::seed_from_u64(seed);
     let state = sampler.initial_state(&mut rng);
     drive_rs(
@@ -185,7 +217,7 @@ where
             .unwrap_or_else(|| panic!("SaVariant constructs a state from any position")),
         None => variant.initial_state(&mut rng),
     };
-    drive_rs_capped(
+    unstopped(drive_rs_capped(
         &variant,
         &cooling,
         state,
@@ -193,7 +225,7 @@ where
         steps_per_epoch,
         &mut rng,
         steps_within(max_evals),
-    )
+    ))
 }
 
 /// Resumable variant driver: runs epochs `[start_epoch, start_epoch + n_epochs)`
@@ -319,7 +351,7 @@ where
             .unwrap_or_else(|| panic!("SaVariant constructs a state from any position"));
         let chain_seed = seed.wrapping_add(0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(idx as u64 + 1));
         let mut rng = StdRng::seed_from_u64(chain_seed);
-        let history = drive_rs_capped(
+        let history = unstopped(drive_rs_capped(
             &variant,
             &cooling,
             state,
@@ -327,7 +359,7 @@ where
             steps_per_epoch,
             &mut rng,
             steps_within(share),
-        );
+        ));
         if best_history
             .as_ref()
             .is_none_or(|best: &History| improves(history.best.val, best.best.val))
@@ -572,7 +604,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::drive_rs_capped;
+    use super::{InputError, drive_rs_capped, run_rs, try_run_rs};
     use crate::cool::{Cooling, ReciprocalCool};
     use crate::history::State;
     use crate::sampler::Sampler;
@@ -624,7 +656,7 @@ mod tests {
         let cooling = ReciprocalCool::new(1.0);
         let mut rng = StdRng::seed_from_u64(1);
         let state = sampler.initial_state(&mut rng);
-        let history = drive_rs_capped(&sampler, &cooling, state, 40, 50, &mut rng, 10_000);
+        let history = drive_rs_capped(&sampler, &cooling, state, 40, 50, &mut rng, 10_000).unwrap();
         let steps = sampler.steps.load(Ordering::SeqCst);
         assert!(steps <= 20, "steps {steps}");
         assert!(history.best.val < 1.0);
@@ -670,9 +702,70 @@ mod tests {
             let cooling = ReciprocalCool::new(2.0);
             let mut rng = StdRng::seed_from_u64(9);
             let state = sampler.initial_state(&mut rng);
-            let history = drive_rs_capped(&sampler, &cooling, state, 3, 7, &mut rng, 100);
+            let history = drive_rs_capped(&sampler, &cooling, state, 3, 7, &mut rng, 100).unwrap();
             (sampler.steps.load(Ordering::SeqCst), history.best.val)
         }
         assert_eq!(once(false), once(true));
+    }
+
+    /// Fails at step `fails_at` and counts the steps it was asked for.
+    struct Failing {
+        fails_at: usize,
+        steps: Arc<AtomicUsize>,
+    }
+
+    impl Sampler<f64> for Failing {
+        fn initial_state<R: rand::Rng>(&self, _rng: &mut R) -> State {
+            let pair = FPair {
+                pos: Array1::zeros(1),
+                val: 1.0,
+            };
+            State {
+                cur: pair.clone(),
+                best: pair,
+            }
+        }
+
+        fn step<R: rand::Rng>(&self, state: &mut State, epoch: usize, rng: &mut R) -> bool {
+            self.try_step(state, epoch, rng).unwrap()
+        }
+
+        fn try_step<R: rand::Rng>(
+            &self,
+            _state: &mut State,
+            _epoch: usize,
+            _rng: &mut R,
+        ) -> Result<bool, InputError> {
+            let n = self.steps.fetch_add(1, Ordering::SeqCst) + 1;
+            if n == self.fails_at {
+                return Err(InputError::Argument("no metric".into()));
+            }
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn a_failed_step_ends_the_run_with_its_error() {
+        let steps = Arc::new(AtomicUsize::new(0));
+        let sampler = Failing {
+            fails_at: 5,
+            steps: Arc::clone(&steps),
+        };
+        let run = try_run_rs(sampler, &ReciprocalCool::new(1.0), 4, 3, 1);
+        assert_eq!(
+            run.unwrap_err(),
+            InputError::Argument("no metric".to_string())
+        );
+        assert_eq!(steps.load(Ordering::SeqCst), 5);
+    }
+
+    #[test]
+    #[should_panic(expected = "the sampler stopped the run: no metric")]
+    fn run_rs_panics_with_the_error_of_a_failed_step() {
+        let sampler = Failing {
+            fails_at: 2,
+            steps: Arc::default(),
+        };
+        run_rs(sampler, &ReciprocalCool::new(1.0), 1, 3, 1);
     }
 }

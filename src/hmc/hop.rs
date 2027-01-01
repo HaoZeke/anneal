@@ -12,7 +12,7 @@
 //! gradient through Hamiltonian dynamics, the trajectory length comes from the
 //! no-U-turn criterion, and the step size comes from dual averaging against a
 //! target acceptance. What is left for a human to set is which mass matrix to
-//! use, and this module makes that a measurement rather than a choice.
+//! use, which this module measures, and in practice the depth cap.
 //!
 //! # What this is, and what it is not
 //!
@@ -27,8 +27,8 @@
 //! facts, stated plainly because each is a place a reader could be misled:
 //!
 //! 1. The trajectory is a valid HMC proposal for `exp(-E/T_traj)` on the raw
-//!    surface. Reversibility and volume preservation are asserted by test, not
-//!    argued.
+//!    surface. The integrator and the no-U-turn tree are those of
+//!    [`eindir_sample`], which tests the integrator's reversibility.
 //! 2. The quench `Q` in front of the acceptance test is many-to-one: a whole
 //!    basin of trial points maps to one minimum. So the induced proposal kernel
 //!    on minima is not symmetric, and the chain is not a Metropolis chain for
@@ -40,12 +40,12 @@
 //!    to proposal and adds a second asymmetry on top of the quench's. That one
 //!    *is* introduced here, so it is measured:
 //!    [`HopDiagnostics::metric_drift`] reports how much the kinetic form
-//!    changes across a trajectory, and it is subordinate to the quench's
-//!    asymmetry rather than comparable to it.
+//!    changes across a trajectory.
 //!
 //! The stationary distribution of the resulting chain is the one the acceptance
-//! rule defines, and the reason to run it is that it reaches further per
-//! charged evaluation, not that it samples a named measure.
+//! rule defines. The reason to run it is that the gradient chooses the
+//! direction of a hop at a reach matched to the kick's, not that it samples a
+//! named measure.
 //!
 //! # What a proposal costs
 //!
@@ -53,12 +53,14 @@
 //! charged. On a pairwise potential the two share the pair loop, so a leaf is
 //! one charge rather than two. A trajectory of `2^d - 1` leaves therefore costs
 //! that many charges against zero for a random kick, and both are followed by a
-//! quench costing about twenty-five under the screen. The comparison the
-//! campaign makes is at equal *total* charge, so the HMC arm takes fewer hops
-//! and each has to be worth more.
+//! quench. In the LJ38 runs below the quench takes 76 charges per hop after a
+//! kick and 64 after a trajectory with `M = I`, 27 and 28 of them in the
+//! screen. The comparison the campaign makes is at equal *total* charge, so the
+//! HMC arm takes fewer hops and each has to be worth more.
 //!
 //! [`HopConfig::max_depth`] defaults to 5, capping a trajectory at 31 leaves,
-//! which puts a hop within a factor of two of the control's cost. That is a
+//! which puts a hop within a factor of two of the control's cost. The gradient
+//! at the start costs one more charge, and each step search a few. The cap is a
 //! budget decision and it silently truncates the no-U-turn criterion whenever
 //! it binds, so [`HopDiagnostics::depth_capped`] counts how often, and a rate
 //! near one means the arm is running fixed-length HMC with the label of NUTS.
@@ -70,20 +72,19 @@
 //! runs on an energy shell that far above the minimum it started in. Something
 //! has to set it, and the two obvious candidates are both wrong.
 //!
-//! The chain's Metropolis temperature is wrong by two orders of magnitude and
-//! in the direction that destroys the structure. The 0.8 that Wales and Doye
-//! use is a threshold on differences between *minima*; 0.8 times 114 halves of
-//! a degree of freedom is 45.6 units of kinetic energy on a 38-point cluster,
-//! against a pair well depth of 1. That does not perturb a cluster, it
-//! evaporates it.
+//! The chain's Metropolis temperature has nothing to do with it. The 0.8 that
+//! Wales and Doye use is a threshold on differences between *minima*, and it
+//! does not say how far a trajectory moves a structure. On LJ38 the scale that
+//! does so settles at 3.2 with `M = I` and 2.6 with the model Hessian, and it
+//! changes with the depth cap.
 //!
 //! Matching the energy the control's kick injects is also wrong, and this one
-//! is worth stating because it looks right. Measured on a relaxed 13-point
-//! Lennard-Jones structure at the library's own half-width of 0.38, a uniform
-//! kick raises the energy by a median of 3.3e3 and a mean of 1.4e5 in units
-//! where the pair well is 1. Neither number describes a small perturbation:
-//! both are dominated by the kick driving some pair onto the `r^-12` wall,
-//! which costs 1.75e3 per pair at 0.6 of the equilibrium separation. Basin
+//! is worth stating because it looks right. A uniform kick of half-width 0.38
+//! moves each coordinate of a Lennard-Jones cluster by up to a third of the
+//! equilibrium separation `2^(1/6)` and often drives some pair onto the
+//! `r^-12` wall. One pair there costs 417 at 0.6 of that separation and 3968
+//! at half of it, in units where the pair well is 1. That is no small
+//! perturbation, and the closest pairs dominate the energy injected. Basin
 //! hopping tolerates that because the trial configuration is never evaluated
 //! for acceptance, only its quench is, so the wall energy is absorbed by the
 //! relaxation and never appears in the chain. An HMC trajectory carrying that
@@ -103,104 +104,97 @@
 //!
 //! # What it measured
 //!
-//! LJ38 at 4e5 charged evaluations, 24 seeds an arm, Wilson 95 per cent
-//! intervals, one binary and one relaxer.
+//! LJ38 at 4e5 charged evaluations, seeds 0 to 23 in each arm, with Wilson 95
+//! per cent intervals. The row without an `ARM` leaves that argument out:
 //!
-//! | arm | proposal | solved | 95% CI | charged/hop |
-//! |-----|----------|--------|--------|-------------|
-//! | `uniform` | the five-kernel library | 14/24 | [0.39, 0.76] | 41 |
-//! | `hmc-hess` | trajectory, model Hessian | 6/24 | [0.12, 0.45] | 76 |
-//! | `hmc` | trajectory, `M = I` | 5/24 | [0.09, 0.41] | 84 |
-//! | `kick` | the uniform displacement alone | 1/24 | [0.01, 0.20] | 29 |
-//! | `hmc-diag` | trajectory, Stan's estimated diagonal | 0/24 | [0.00, 0.14] | 148 |
+//! ```text
+//! cargo run --release --example cluster_bench -- lj 38 400000 24 ARM
+//! ```
 //!
-//! Two comparisons, and they point opposite ways.
+//! | `ARM` | proposal | solved | 95% CI | charged/hop |
+//! |-------|----------|--------|--------|-------------|
+//! | `kick` | the uniform displacement alone | 20/24 | [0.64, 0.93] | 76 |
+//! | `hmc-hess` | trajectory, model Hessian | 17/24 | [0.51, 0.85] | 96 |
+//! | none | the default five-kernel library | 14/24 | [0.39, 0.76] | 62 |
+//! | `hmc` | trajectory, `M = I` | 9/24 | [0.21, 0.57] | 96 |
+//! | `hmc-diag` | trajectory, Stan's estimated diagonal | 1/24 | [0.01, 0.20] | 91 |
 //!
-//! Against the uniform displacement it was written to replace, the Hamiltonian
-//! proposal is ahead: 6/24 and 5/24 against 1/24. Neither gap clears a
-//! two-sided Fisher exact test at 24 seeds (p = 0.097 and p = 0.19), so the
-//! honest statement is that the trajectory is not worse than the kick and looks
-//! better, at 2.6 times the cost per hop.
+//! Charges per hop, here and above and below, are all such charges of the 24
+//! runs over all their hops, rounded down as the example prints them.
 //!
-//! Against the library the driver actually ships, which adds surface
-//! relocation, shell rotation and symmetrisation to the kick, the trajectory
-//! loses and the loss is significant (p = 0.039 and p = 0.017). Replacing the
-//! library with Hamiltonian dynamics gives up more than the dynamics returns.
-//! That is consistent with what eleven previous mechanisms in this crate
-//! measured: what pays is changing what a hop can reach, and a trajectory
-//! matched to the kick's reach reaches exactly as far as the kick, in a better
-//! direction, while surface relocation and symmetrisation move a point to
-//! somewhere a displacement of that amplitude cannot put it.
+//! The p values here are from two-sided Fisher exact tests, uncorrected for
+//! the ten pairs of arms.
+//!
+//! The trajectory does not beat the kick it was written to replace. It solves
+//! fewer runs with `M = I` (p = 0.003) and with the estimated diagonal
+//! (p < 1e-6), and both gaps survive a Bonferroni correction for ten pairs.
+//! With the model Hessian 17 against 20 is within chance (p = 0.49), at a
+//! quarter more charge per hop. The reach is matched, so such a hop covers
+//! less distance per charge than a kick.
+//!
+//! The default library draws from the kick, a single-point step, surface
+//! relocation, shell rotation and symmetrisation. Only `hmc-diag` differs from
+//! it (p = 9e-5). The other arms do not: p = 0.55 for `hmc-hess`, 0.25 for
+//! `hmc` and 0.11 for `kick`. The model Hessian solves more runs than `M = I`
+//! at p = 0.04, which that correction would not leave standing.
+//!
+//! So 24 seeds show large gaps only. Against 20/24 an arm has to fall to 12/24
+//! before p drops below 0.05. These runs do not rank the kick, the model
+//! Hessian and the library, and they say nothing about another size or
+//! potential.
 //!
 //! # Which parts fired, and which did not
 //!
 //! A solve count cannot tell a mechanism that works poorly from one that does
-//! not run, so each part carries its own instrument.
+//! not run, so each part carries its own instrument. The values are means over
+//! the same 24 seeds, apart from charges per hop.
 //!
-//! Dual averaging works. Both the identity and model-Hessian arms froze at an
-//! acceptance statistic of 0.801 against a target of 0.800, from step sizes
-//! they found themselves, with a seed-to-seed spread of 2.1e-2 to 2.6e-2 and
-//! 4.9e-2 to 5.8e-2 respectively.
+//! Dual averaging works. The acceptance statistic is 0.813 with `M = I` and
+//! 0.807 with the model Hessian against a target of 0.8, at step sizes the
+//! chains found themselves: 2.1e-2 to 2.4e-2 and 4.9e-2 to 5.8e-2.
 //!
-//! The metric matters, and by the amount the theory predicts. The model Hessian
-//! carries a condition number of 1.3e2 over the structures visited
+//! The metric matters. The model Hessian carries a condition bound of 1.2e2
 //! ([`HopDiagnostics::metric_span`]) and buys a step 2.4 times larger at the
 //! same acceptance, which is what a preconditioner is for.
 //!
-//! The no-U-turn criterion does not fire. The depth cap bound on 99.2 per cent
-//! of identity proposals and 95.5 per cent of model-Hessian ones, and raising
-//! the cap does not help: swept from 4 to 10, the cap still bound on 87 to 99
-//! per cent at every setting, at a cost rising to 1098 charged evaluations per
-//! hop. So the trajectory length is set by the cap and not by the geometry, and
-//! the claim to have removed the trajectory-length parameter does not hold. The
-//! cause is the reach adaptation: it drives `T_traj` down as the cap rises,
-//! from 14.9 at a cap of 4 to 0.57 at a cap of 10, holding the distance
-//! covered fixed. A trajectory told to cover a fixed short distance in 114
-//! dimensions does not turn around. The two adaptive rules are in conflict and
-//! reach wins. The preconditioner does move the number in the right direction,
-//! U-turning 5.7 times more often than the unit metric, which is the expected
-//! sign: the U-turn time is set by the slowest mode and the step size by the
-//! fastest, so a metric that closes the gap makes the criterion reachable.
+//! The no-U-turn criterion rarely fires. The depth cap of 5 bound on 99.2 per
+//! cent of identity proposals and 95.2 per cent of model-Hessian ones. Runs of
+//! both arms with `HMC_MAX_DEPTH` at 4, 7 and 10 still hit it on 79 to 99.9 per
+//! cent, at up to 1010 charges per hop, and none of them solved more than its
+//! arm does at 5. The reach adaptation can account for this: with `M = I` it
+//! lowers `T_traj` from 17 at a cap of 4 to 0.61 at a cap of 10, and a
+//! trajectory told to cover a fixed short distance seldom turns around. So the
+//! cap sets the trajectory length, which remains a parameter.
 //!
-//! Stan's estimated metric is worse than useless here, and the instruments say
-//! why rather than leaving it to be guessed. Its condition number reaches 1.2e3
-//! and 4.4e3 at the extreme, which is not curvature: the target is exactly
-//! invariant under permuting indistinguishable points and under rotating all of
-//! them, so its population covariance is isotropic by symmetry and every bit of
-//! that anisotropy is a finite-sample artefact of which structures the chain
-//! happened to visit. Under that mass matrix dual averaging cannot reach its
-//! target either, freezing at an acceptance of 0.934 against 0.800, the
-//! trajectory under-reaches at 1.35 against a target of 2.34, and the arm never
-//! leaves the icosahedral funnel: its deepest structure over 24 seeds is
-//! -173.134317, the second minimum, where every other arm reaches
-//! -173.928427 at least once. This is the case Stan cannot see coming, because
-//! Stan has no model of its target and therefore no way to know that the
-//! covariance it is estimating is a constant times the identity.
+//! Stan's estimated metric does harm. Its condition number
+//! ([`HopDiagnostics::metric_condition`]) averages 1.5e3 and reaches 5.2e3,
+//! which is not curvature: the target is invariant under
+//! permuting indistinguishable points and under rotating all of them, so its
+//! population covariance is isotropic and that anisotropy is a finite-sample
+//! artefact. The acceptance statistic is 0.911, the trajectory reaches
+//! 1.57 against a target of 2.34, and 13 of the 24 runs end above -173.134317,
+//! which no run of another arm in the table does.
 //!
-//! Divergences are rare and structurally exactly where the potential says they
-//! should be: 4.0e-4 of proposals under both working metrics, at a closest pair
-//! separation of 0.67 to 0.74 of the mean spacing. That is the `r^-12` wall.
-//! The sampler cannot traverse configurations with a pair inside about
-//! three quarters of a contact distance, which is a statement about the
-//! potential and not about the integrator, and it transfers to any potential
-//! with a hard core.
+//! Divergences are rare: 5e-4 of proposals under the two working metrics and
+//! 1.5e-3 under the diagonal. At a divergence the closest pair sits at 0.62
+//! (`M = I`) and 0.70 (model Hessian) of the mean spacing, on the `r^-12` wall.
 
-use ndarray::{Array1, ArrayView1};
+use ndarray::{Array1, ArrayView1, ArrayViewMut1};
 use rand::Rng;
 
-use crate::hmc::dual_average::{DualAverage, WarmupSchedule};
-use crate::hmc::metric::{Metric, MetricAdaptation, MetricKind};
+use eindir_sample::{
+    Chain, Draw, DualAverage, Error, Evaluation, NutsConfig, Setup, Tangent, Target,
+    WarmupSchedule, kinetic, sample_into,
+};
+
+use crate::error::InputError;
+use crate::hmc::metric::{Frozen, MetricAdaptation, MetricKind};
+use crate::hmc::{energy_cap, refused};
+use crate::input::argument;
 use crate::methods::cluster_hopping::Ledger;
 
-/// Hamiltonian change beyond which a trajectory is called divergent.
-///
-/// Stan's threshold, and it is not arbitrary here: on a Lennard-Jones surface a
-/// single pair at 0.4 of the mean spacing already contributes 6.1e4 to the
-/// energy, so a trajectory that has climbed the `r^-12` wall is over any
-/// threshold in this range by orders of magnitude and the exact number does not
-/// matter. What matters is that such a trajectory is counted and reported
-/// rather than quietly retried.
-pub const MAX_DELTA_H: f64 = 1000.0;
+/// Window of the step search.
+const STEP_WINDOW: (f64, f64) = (1e-12, 1e6);
 
 /// Settings for the Hamiltonian proposal. Shared and immutable across chains.
 #[derive(Debug, Clone)]
@@ -211,9 +205,10 @@ pub struct HopConfig {
     pub metric: MetricKind,
     /// Warmup hops, during which the step size and metric adapt.
     pub warmup_hops: usize,
-    /// Largest doubling depth; a trajectory holds at most `2^d - 1` leaves.
+    /// Largest doubling depth, at most 20. A trajectory holds at most
+    /// `2^d - 1` leaves, and a depth of 0 proposes the start itself.
     pub max_depth: u32,
-    /// Target acceptance statistic for dual averaging.
+    /// Target acceptance statistic for dual averaging, in `(0, 1)`.
     pub target_accept: f64,
     /// Half-width of the control displacement the reach is matched to.
     ///
@@ -270,28 +265,28 @@ impl HopConfig {
 
 /// One proposal and everything measured while making it.
 #[derive(Debug, Clone)]
-pub struct HopProposal {
+pub(crate) struct HopProposal {
     /// The trajectory endpoint, to be quenched by the caller.
-    pub x: Array1<f64>,
+    pub(crate) x: Array1<f64>,
     /// Mean Metropolis acceptance probability over the trajectory's leaves.
     ///
     /// This is the statistic dual averaging consumes, and it is *not* the
     /// chain's acceptance rate: the chain accepts on quenched energies.
-    pub accept_stat: f64,
+    pub(crate) accept_stat: f64,
     /// Doubling depth reached.
-    pub depth: u32,
+    pub(crate) depth: u32,
     /// Leapfrog leaves evaluated, which is what the ledger was charged.
-    pub leaves: usize,
+    pub(crate) leaves: usize,
     /// Whether the doubling stopped because it hit [`HopConfig::max_depth`].
-    pub capped: bool,
-    /// Whether any leaf exceeded [`MAX_DELTA_H`].
-    pub diverged: bool,
+    pub(crate) capped: bool,
+    /// Whether any leaf passed the energy cap or lost a finite energy.
+    pub(crate) diverged: bool,
     /// Smallest pair separation reached, in units of the mean spacing.
     ///
     /// The structural coordinate of a divergence: values below about 0.7 are on
     /// the repulsive wall, which is where an explicit integrator fails on this
     /// potential.
-    pub min_separation: f64,
+    pub(crate) min_separation: f64,
 }
 
 /// Per-arm counters, which are the result rather than an error path.
@@ -464,7 +459,35 @@ impl HopDiagnostics {
 /// One closure returns both because on a pairwise potential they share the pair
 /// loop, and splitting them doubles the charge for arithmetic already done.
 /// `None` means the ledger is spent.
-pub type Energy<'a> = &'a mut dyn FnMut(&mut Ledger, ArrayView1<f64>) -> Option<(f64, Array1<f64>)>;
+pub(crate) type Energy<'a> =
+    &'a mut dyn FnMut(&mut Ledger, ArrayView1<f64>) -> Option<(f64, Array1<f64>)>;
+
+/// The charged potential as the core's target.
+struct Charged<'a, 'b> {
+    ledger: &'a mut Ledger,
+    eval: &'a mut Energy<'b>,
+    dim: usize,
+}
+
+impl Target for Charged<'_, '_> {
+    fn dim(&self) -> usize {
+        self.dim
+    }
+
+    fn evaluate(&mut self, q: &[f64], gradient: &mut [f64]) -> Result<Evaluation, Error> {
+        let Some((energy, slope)) = (self.eval)(self.ledger, ArrayView1::from(q)) else {
+            return Ok(Evaluation::Exhausted);
+        };
+        if slope.len() != gradient.len() {
+            return Err(Error::Dimension {
+                expected: gradient.len(),
+                got: slope.len(),
+            });
+        }
+        ArrayViewMut1::from(gradient).assign(&slope);
+        Ok(Evaluation::Energy(energy))
+    }
+}
 
 /// One chain's adaptation state.
 ///
@@ -472,15 +495,18 @@ pub type Energy<'a> = &'a mut dyn FnMut(&mut Ledger, ArrayView1<f64>) -> Option<
 /// rung: a hot rung and a cold rung converge to different step sizes because
 /// they traverse differently conditioned regions, and a swap moves
 /// configurations between rungs while this stays with the temperature.
-pub struct HopChain {
-    /// Step-size adaptation.
-    pub step: DualAverage,
+pub(crate) struct HopChain {
+    /// Step-size adaptation, `None` when the next proposal has to search.
+    step: Option<DualAverage>,
     /// Metric estimation and the metric choice.
-    pub metric: MetricAdaptation,
+    metric: MetricAdaptation,
     /// Where the chain sits in Stan's warmup schedule.
-    pub schedule: WarmupSchedule,
+    schedule: WarmupSchedule,
+    /// The core's phase-space state.
+    chain: Chain,
+    tangent: Tangent,
     /// Counters.
-    pub diag: HopDiagnostics,
+    pub(crate) diag: HopDiagnostics,
     /// Energy the momentum draw injects, per degree of freedom.
     traj_temp: f64,
     /// Whether the caller pinned the trajectory temperature.
@@ -493,39 +519,37 @@ pub struct HopChain {
 
 impl HopChain {
     /// A fresh chain under `cfg`.
-    pub fn new(cfg: &HopConfig) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for a structure without points or a trajectory
+    /// temperature that is not finite and positive.
+    pub(crate) fn new(cfg: &HopConfig) -> Result<Self, InputError> {
+        let dim = 3 * cfg.n_points;
         // A shell one energy unit above the minimum, which for a pairwise
         // potential is a fraction of one well depth spread over every degree of
         // freedom. Cold enough that a first trajectory cannot diverge before
         // the adaptation has seen anything, and the adaptation is multiplicative
         // so it climbs from here geometrically.
-        let dim = (3 * cfg.n_points).max(1) as f64;
-        Self {
-            // The initial step is replaced by the reasonable-epsilon search on
-            // the first proposal, so this value only has to be positive.
-            step: DualAverage::new(0.05),
+        let traj_temp = cfg
+            .trajectory_temperature
+            .unwrap_or(2.0 / dim.max(1) as f64);
+        Ok(Self {
+            step: None,
             metric: MetricAdaptation::new(cfg.metric, cfg.n_points),
             schedule: WarmupSchedule::new(cfg.warmup_hops),
+            chain: Chain::from_energy(&vec![0.0; dim], 0.0, traj_temp).map_err(refused)?,
+            tangent: Tangent::free(dim).map_err(refused)?,
             diag: HopDiagnostics {
                 metric_condition: 1.0,
                 reach_target: cfg.reach(),
                 ..Default::default()
             },
-            traj_temp: cfg.trajectory_temperature.unwrap_or(2.0 / dim),
+            traj_temp,
             traj_temp_fixed: cfg.trajectory_temperature.is_some(),
             reach_updates: 0,
             since_drift: 0,
-        }
-    }
-
-    /// The step size the chain is integrating with.
-    pub fn epsilon(&self) -> f64 {
-        self.step.epsilon()
-    }
-
-    /// The energy the momentum draw injects, per degree of freedom.
-    pub fn trajectory_temperature(&self) -> f64 {
-        self.traj_temp
+        })
     }
 
     /// Folds one observed reach into the momentum scale.
@@ -563,9 +587,16 @@ impl HopChain {
     /// Draws one Hamiltonian proposal from `x`.
     ///
     /// `energy` is the potential at `x`, already paid for by the caller's
-    /// quench. Returns `None` when the ledger runs out mid-trajectory, which
-    /// leaves the chain where it was.
-    pub fn propose<R: Rng + ?Sized>(
+    /// quench. Returns `Ok(None)` when the ledger runs out, which leaves the
+    /// chain where it was. A divergence is an ordinary proposal with
+    /// [`HopProposal::diverged`] set.
+    ///
+    /// # Errors
+    ///
+    /// [`InputError::Argument`] for a start or a gradient of the wrong length,
+    /// for a start energy that is not finite, and for a metric or a setting
+    /// that the core refuses.
+    pub(crate) fn propose<R: Rng + ?Sized>(
         &mut self,
         cfg: &HopConfig,
         ledger: &mut Ledger,
@@ -573,53 +604,75 @@ impl HopChain {
         energy: f64,
         eval: &mut Energy<'_>,
         rng: &mut R,
-    ) -> Option<HopProposal> {
-        let n = cfg.n_points;
-        if x.len() != 3 * n || !energy.is_finite() {
-            return None;
+    ) -> Result<Option<HopProposal>, InputError> {
+        let dim = 3 * cfg.n_points;
+        if x.len() != dim {
+            return Err(argument(format!(
+                "a proposal needs {dim} coordinates, not {}",
+                x.len()
+            )));
         }
-        let temp = self.traj_temp;
+        if !energy.is_finite() {
+            return Err(argument(format!("the start energy is {energy}")));
+        }
+        let Some((_, slope)) = eval(ledger, x) else {
+            return Ok(None);
+        };
+        if slope.len() != dim {
+            return Err(argument(format!(
+                "the gradient has {} components for {dim} coordinates",
+                slope.len()
+            )));
+        }
 
         // The metric is built once here and held for the whole trajectory, so
         // the Hamiltonian stays separable and leapfrog stays symplectic.
         self.metric.observe(x);
-        let metric = self.metric.freeze(x);
+        let metric = self.metric.freeze(x).map_err(refused)?;
         // How much anisotropy the metric this arm runs actually carries, which
         // is the quantity the three-arm comparison turns on. Averaged over
         // proposals rather than taken once, since it is a property of the
         // structures the chain visits.
-        self.diag.metric_span_sum += metric.condition_bound();
+        self.diag.metric_span_sum += metric.span;
 
-        // The initial step comes from Hoffman and Gelman's reasonable-epsilon
-        // search rather than from a constant, and only on the first proposal.
-        if self.step.count() == 0 && !self.step.is_frozen() {
-            let eps0 = reasonable_epsilon(ledger, x, energy, temp, &metric, eval, rng)?;
-            self.step = DualAverage::new(eps0);
-            self.step.delta = cfg.target_accept;
-        }
-
-        let eps = self.step.epsilon();
-        let out = nuts(
-            ledger,
-            x,
-            energy,
-            temp,
-            eps,
-            &metric,
-            cfg.max_depth,
-            eval,
-            rng,
-        )?;
+        let out = if slope.iter().all(|g| g.is_finite()) {
+            let mut target = Charged { ledger, eval, dim };
+            self.chain
+                .set_temperature(self.traj_temp)
+                .map_err(refused)?;
+            self.chain
+                .reload(
+                    &mut target,
+                    &x.to_vec(),
+                    None,
+                    Some((energy, &slope.to_vec())),
+                )
+                .map_err(refused)?;
+            match self.trajectory(cfg, &mut target, &metric, rng) {
+                Ok(Some(out)) => out,
+                Ok(None) | Err(Error::Exhausted) => return Ok(None),
+                Err(err) => return Err(refused(err)),
+            }
+        } else {
+            // No trajectory can leave a point without a force. The proposal
+            // is the start itself, counted as divergent.
+            HopProposal {
+                x: x.to_owned(),
+                accept_stat: 0.0,
+                depth: 0,
+                leaves: 0,
+                capped: false,
+                diverged: true,
+                min_separation: min_separation(x, cfg.n_points),
+            }
+        };
 
         // How far the proposal actually moved the structure, with rigid motion
         // removed because the basin descriptor is invariant to it and a
         // trajectory that only translated the cluster has reached nothing.
-        let mut d = &out.x - &x.to_owned();
-        for z in &metric.rigid().z {
-            let c = d.dot(z);
-            d.scaled_add(-c, z);
-        }
-        let reach = d.dot(&d).sqrt();
+        let mut d = (&out.x - &x).to_vec();
+        metric.rigid.project_out(&mut d);
+        let reach = d.iter().map(|c| c * c).sum::<f64>().sqrt();
         self.diag.reach_sum += reach;
         // A divergent trajectory's endpoint is on the repulsive wall and its
         // displacement says nothing about what the momentum scale buys, so it
@@ -628,24 +681,30 @@ impl HopChain {
             self.learn_reach(cfg, reach);
         }
 
-        // Adaptation, then the schedule. Stan restarts the step-size recursion
-        // whenever the metric changes, because the step size that hits the
-        // target under one metric is not the one that hits it under another.
-        if self.schedule.warming() {
-            self.step.learn(out.accept_stat);
-            let closed = self.schedule.advance();
-            if closed {
-                self.metric.close_window();
-                self.diag.metric_condition = self.metric.condition();
-                self.step.restart();
-            }
-            if !self.schedule.warming() {
-                self.step.freeze();
-                self.metric.close_window();
-                self.diag.metric_condition = self.metric.condition();
-            }
+        // Adaptation, then the schedule. A start without a force teaches
+        // nothing to a chain that has yet to search for its step.
+        let warming = self.schedule.warming();
+        let closed = warming && self.schedule.advance();
+        let ended = warming && !self.schedule.warming();
+        if closed || ended {
+            self.metric.close_window();
+            self.diag.metric_condition = self.metric.condition();
         }
-        self.diag.epsilon_final = self.step.epsilon();
+        if let Some(step) = &mut self.step {
+            if warming {
+                step.learn(out.accept_stat);
+            }
+            if ended {
+                step.freeze();
+            }
+            self.diag.epsilon_final = step.epsilon();
+        }
+        // The step that hits the target under one metric is not the one that
+        // hits it under another, so a closed window asks for a new search. So
+        // does every proposal of a chain without warmup.
+        if closed || !warming {
+            self.step = self.step.take().filter(DualAverage::is_frozen);
+        }
 
         self.diag.proposals += 1;
         self.diag.leaves += out.leaves as u64;
@@ -669,145 +728,90 @@ impl HopChain {
         self.since_drift += 1;
         if self.since_drift >= cfg.drift_period.max(1) {
             self.since_drift = 0;
-            let end = self.metric.freeze(out.x.view());
-            let p = metric.sample(rng);
-            let a = metric.kinetic(p.view());
-            let b = end.kinetic(p.view());
-            if a > 0.0 && b.is_finite() {
-                self.diag.metric_drift_sum += ((b - a) / a).abs();
+            let drift = self
+                .metric
+                .freeze(out.x.view())
+                .and_then(|end| metric_drift(&metric, &end, dim, rng));
+            if let Ok(drift) = drift {
+                self.diag.metric_drift_sum += drift;
                 self.diag.metric_drift_count += 1;
             }
         }
 
-        Some(out)
+        Ok(Some(out))
     }
-}
 
-/// One leapfrog step under a frozen metric, on `U(x) = E(x) / temp`.
-///
-/// Kick, drift, kick. Each step is self-contained rather than sharing half
-/// kicks with its neighbour, which costs one extra gradient per trajectory and
-/// buys exact reversibility of a single step, the property the tests assert.
-fn leapfrog(
-    ledger: &mut Ledger,
-    x: ArrayView1<f64>,
-    g: ArrayView1<f64>,
-    p: ArrayView1<f64>,
-    eps: f64,
-    temp: f64,
-    metric: &Metric,
-    eval: &mut Energy<'_>,
-) -> Option<(Array1<f64>, Array1<f64>, Array1<f64>, f64)> {
-    let mut p_new = p.to_owned();
-    p_new.scaled_add(-0.5 * eps / temp, &g);
-    let v = metric.velocity(p_new.view());
-    let mut x_new = x.to_owned();
-    x_new.scaled_add(eps, &v);
-    let (e_new, g_new) = eval(ledger, x_new.view())?;
-    p_new.scaled_add(-0.5 * eps / temp, &g_new);
-    Some((x_new, p_new, g_new, e_new))
-}
-
-/// Hoffman and Gelman 2014, algorithm 4: double or halve the step until one
-/// leapfrog step crosses an acceptance of one half.
-///
-/// The point is that no constant is carried in. The search charges the ledger
-/// for the steps it takes, which is reported as part of the arm's cost.
-fn reasonable_epsilon<R: Rng + ?Sized>(
-    ledger: &mut Ledger,
-    x: ArrayView1<f64>,
-    energy: f64,
-    temp: f64,
-    metric: &Metric,
-    eval: &mut Energy<'_>,
-    rng: &mut R,
-) -> Option<f64> {
-    let (_, g0) = eval(ledger, x)?;
-    let p0 = metric.sample(rng);
-    let h0 = energy / temp + metric.kinetic(p0.view());
-    let mut eps = 1.0f64;
-    let mut direction = 0i32;
-    for _ in 0..40 {
-        let (_, p1, _, e1) = leapfrog(ledger, x, g0.view(), p0.view(), eps, temp, metric, eval)?;
-        let h1 = e1 / temp + metric.kinetic(p1.view());
-        let log_ratio = h0 - h1;
-        let d = if log_ratio > -rgsafemath_core::ln_certified(2.0f64) {
-            1
-        } else {
-            -1
+    /// The step search when one is due, then one no-U-turn trajectory. The
+    /// result is `None` when the budget ran out.
+    ///
+    /// The core moves in coordinates whitened by the temperature, so this
+    /// module's step is the core's times `sqrt(T_traj)`.
+    fn trajectory<R: Rng + ?Sized>(
+        &mut self,
+        cfg: &HopConfig,
+        target: &mut Charged<'_, '_>,
+        metric: &Frozen,
+        rng: &mut R,
+    ) -> Result<Option<HopProposal>, Error> {
+        let setup = Setup {
+            metric: &metric.core,
+            constraint: None,
+            tangent: &self.tangent,
         };
-        if direction == 0 {
-            direction = d;
-        } else if d != direction {
-            break;
+        let unit = self.traj_temp.sqrt();
+        let step = match &self.step {
+            Some(step) => step.epsilon(),
+            // Hoffman and Gelman's reasonable-epsilon search, so no step size
+            // is carried in as a constant.
+            None => {
+                let (lo, hi) = (STEP_WINDOW.0 / unit, STEP_WINDOW.1 / unit);
+                let (found, _) =
+                    self.chain
+                        .initial_step_from(target, &setup, rng, unit.recip(), lo, hi)?;
+                let step = DualAverage::new(found * unit)?.with_target(cfg.target_accept)?;
+                self.step.insert(step).epsilon()
+            }
+        };
+        // A target that accepts nothing drives the average below the smallest
+        // number, which the core refuses as a step.
+        let step = (step / unit).clamp(f64::MIN_POSITIVE, f64::MAX);
+        let config = NutsConfig::new(step, cfg.max_depth)?.with_energy_cap(energy_cap()?);
+        let drawing = self
+            .chain
+            .nuts(target, &setup, &config, config.step(), rng)?;
+        if drawing.exhausted {
+            return Ok(None);
         }
-        if !log_ratio.is_finite() {
-            eps *= 0.5;
-            direction = -1;
-            continue;
-        }
-        eps *= if direction > 0 { 2.0 } else { 0.5 };
-        if !(1e-12..=1e6).contains(&eps) {
-            break;
-        }
+        Ok(Some(HopProposal {
+            x: Array1::from(self.chain.position().to_vec()),
+            accept_stat: drawing.accept_stat,
+            depth: drawing.depth,
+            leaves: drawing.leaves as usize,
+            capped: drawing.capped,
+            diverged: drawing.divergence,
+            min_separation: if drawing.divergence {
+                min_separation(ArrayView1::from(&drawing.divergent_point), cfg.n_points)
+            } else {
+                0.0
+            },
+        }))
     }
-    Some(eps.clamp(1e-12, 1e6))
 }
 
-/// A leaf of the trajectory.
-#[derive(Clone)]
-struct Leaf {
-    x: Array1<f64>,
-    p: Array1<f64>,
-    g: Array1<f64>,
-}
-
-/// A doubling's worth of trajectory.
-struct SubTree {
-    left: Leaf,
-    right: Leaf,
-    candidate: Array1<f64>,
-    /// `log sum exp(-H)` over the leaves.
-    log_w: f64,
-    /// Sum of the momenta, the vector the U-turn criterion is taken against.
-    rho: Array1<f64>,
-    leaves: usize,
-    /// Sum over leaves of `min(1, exp(H0 - H))`, for the acceptance statistic.
-    accept_sum: f64,
-    turned: bool,
-    diverged: bool,
-    min_sep: f64,
-}
-
-#[inline]
-fn log_sum_exp(a: f64, b: f64) -> f64 {
-    if !a.is_finite() {
-        return b;
-    }
-    if !b.is_finite() {
-        return a;
-    }
-    rgsafemath_core::log_add_exp_certified(a, b)
-}
-
-/// Stan's generalised no-U-turn criterion.
-///
-/// Hoffman and Gelman's original test is `(x_plus - x_minus) . p < 0` at either
-/// end. Under a non-identity metric the vector conjugate to a displacement is
-/// the velocity `M^-1 p`, not the momentum, so the products are taken against
-/// velocities; and the displacement is replaced by `rho`, the sum of the
-/// momenta over the trajectory, which is the same quantity to leading order and
-/// is what Stan accumulates. Betancourt, "A Conceptual Introduction to
-/// Hamiltonian Monte Carlo", arXiv:1701.02434, appendix A.4.
-///
-/// The extra sub-trajectory checks Stan added later are not implemented. Their
-/// absence costs gradients rather than correctness: a trajectory that makes a
-/// U-turn strictly inside a subtree runs to the end of that doubling instead of
-/// stopping at it.
-fn turned(metric: &Metric, left: &Leaf, right: &Leaf, rho: &Array1<f64>) -> bool {
-    let vl = metric.velocity(left.p.view());
-    let vr = metric.velocity(right.p.view());
-    vl.dot(rho) <= 0.0 || vr.dot(rho) <= 0.0
+/// Relative change of the kinetic form between the metrics at the two ends of
+/// a trajectory, for one momentum drawn at its start.
+fn metric_drift<R: Rng + ?Sized>(
+    start: &Frozen,
+    end: &Frozen,
+    dim: usize,
+    rng: &mut R,
+) -> Result<f64, Error> {
+    let (mut v, mut p) = (vec![0.0; dim], vec![0.0; dim]);
+    sample_into(Draw::Gaussian, 1.0, &mut v, rng)?;
+    let before = kinetic(Draw::Gaussian, &v, 1.0)?;
+    start.core.apply_inverse_transpose(&v, &mut p)?;
+    end.core.apply_transpose(&p, &mut v)?;
+    Ok(((kinetic(Draw::Gaussian, &v, 1.0)? - before) / before).abs())
 }
 
 /// Smallest pair separation in units of the mean nearest-neighbour spacing.
@@ -834,241 +838,13 @@ fn min_separation(x: ArrayView1<f64>, n: usize) -> f64 {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_tree<R: Rng + ?Sized>(
-    ledger: &mut Ledger,
-    from: &Leaf,
-    h0: f64,
-    depth: u32,
-    sign: f64,
-    eps: f64,
-    temp: f64,
-    metric: &Metric,
-    n: usize,
-    eval: &mut Energy<'_>,
-    rng: &mut R,
-) -> Option<SubTree> {
-    if depth == 0 {
-        let (x1, p1, g1, e1) = leapfrog(
-            ledger,
-            from.x.view(),
-            from.g.view(),
-            from.p.view(),
-            sign * eps,
-            temp,
-            metric,
-            eval,
-        )?;
-        let h = e1 / temp + metric.kinetic(p1.view());
-        let dh = h0 - h;
-        let diverged = !h.is_finite() || (h - h0).abs() > MAX_DELTA_H;
-        let leaf = Leaf {
-            x: x1,
-            p: p1,
-            g: g1,
-        };
-        let rho = leaf.p.clone();
-        let sep = if diverged {
-            min_separation(leaf.x.view(), n)
-        } else {
-            f64::INFINITY
-        };
-        return Some(SubTree {
-            candidate: leaf.x.clone(),
-            log_w: if h.is_finite() { -h } else { f64::NEG_INFINITY },
-            rho,
-            leaves: 1,
-            accept_sum: if dh.is_finite() {
-                rgsafemath_core::exp_certified(dh).min(1.0)
-            } else {
-                0.0
-            },
-            turned: diverged,
-            diverged,
-            min_sep: sep,
-            left: leaf.clone(),
-            right: leaf,
-        });
-    }
-    let a = build_tree(
-        ledger,
-        from,
-        h0,
-        depth - 1,
-        sign,
-        eps,
-        temp,
-        metric,
-        n,
-        eval,
-        rng,
-    )?;
-    if a.turned || a.diverged {
-        return Some(a);
-    }
-    let start = if sign < 0.0 { &a.left } else { &a.right };
-    let b = build_tree(
-        ledger,
-        start,
-        h0,
-        depth - 1,
-        sign,
-        eps,
-        temp,
-        metric,
-        n,
-        eval,
-        rng,
-    )?;
-    let (left, right) = if sign < 0.0 {
-        (b.left.clone(), a.right.clone())
-    } else {
-        (a.left.clone(), b.right.clone())
-    };
-    let log_w = log_sum_exp(a.log_w, b.log_w);
-    // Progressive multinomial within the doubling: the new half is taken with
-    // probability equal to its share of the weight.
-    let pick = rgsafemath_core::exp_certified(b.log_w - log_w);
-    let candidate = if rng.random::<f64>() < pick {
-        b.candidate.clone()
-    } else {
-        a.candidate.clone()
-    };
-    let mut rho = a.rho.clone();
-    rho += &b.rho;
-    let turned = a.turned || b.turned || turned(metric, &left, &right, &rho);
-    Some(SubTree {
-        left,
-        right,
-        candidate,
-        log_w,
-        rho,
-        leaves: a.leaves + b.leaves,
-        accept_sum: a.accept_sum + b.accept_sum,
-        turned,
-        diverged: a.diverged || b.diverged,
-        min_sep: a.min_sep.min(b.min_sep),
-    })
-}
-
-/// One no-U-turn trajectory.
-#[allow(clippy::too_many_arguments)]
-fn nuts<R: Rng + ?Sized>(
-    ledger: &mut Ledger,
-    x: ArrayView1<f64>,
-    energy: f64,
-    temp: f64,
-    eps: f64,
-    metric: &Metric,
-    max_depth: u32,
-    eval: &mut Energy<'_>,
-    rng: &mut R,
-) -> Option<HopProposal> {
-    let n = x.len() / 3;
-    let (_, g0) = eval(ledger, x)?;
-    let p0 = metric.sample(rng);
-    let h0 = energy / temp + metric.kinetic(p0.view());
-    let root = Leaf {
-        x: x.to_owned(),
-        p: p0,
-        g: g0,
-    };
-    let mut left = root.clone();
-    let mut right = root.clone();
-    let mut rho = root.p.clone();
-    let mut candidate = root.x.clone();
-    let mut log_w = -h0;
-    let mut leaves = 0usize;
-    let mut accept_sum = 0.0;
-    let mut depth = 0u32;
-    let mut diverged = false;
-    let mut min_sep = f64::INFINITY;
-    let mut capped = false;
-
-    loop {
-        if depth >= max_depth {
-            capped = true;
-            break;
-        }
-        let sign = if rng.random::<f64>() < 0.5 { -1.0 } else { 1.0 };
-        let from = if sign < 0.0 { &left } else { &right };
-        let sub = build_tree(
-            ledger, from, h0, depth, sign, eps, temp, metric, n, eval, rng,
-        )?;
-        leaves += sub.leaves;
-        accept_sum += sub.accept_sum;
-        min_sep = min_sep.min(sub.min_sep);
-        if sub.diverged {
-            diverged = true;
-            depth += 1;
-            break;
-        }
-        if !sub.turned {
-            // Biased progressive sampling across doublings: the new half is
-            // taken with probability min(1, w_new / w_old), which pushes the
-            // draw away from the starting point and is what Stan does.
-            let pick = rgsafemath_core::exp_certified(sub.log_w - log_w).min(1.0);
-            if rng.random::<f64>() < pick {
-                candidate = sub.candidate.clone();
-            }
-        }
-        log_w = log_sum_exp(log_w, sub.log_w);
-        if sign < 0.0 {
-            left = sub.left;
-        } else {
-            right = sub.right;
-        }
-        rho += &sub.rho;
-        depth += 1;
-        if sub.turned || turned(metric, &left, &right, &rho) {
-            break;
-        }
-    }
-
-    let accept_stat = if leaves == 0 {
-        0.0
-    } else {
-        accept_sum / leaves as f64
-    };
-    Some(HopProposal {
-        x: candidate,
-        accept_stat,
-        depth,
-        leaves,
-        capped,
-        diverged,
-        min_separation: if min_sep.is_finite() { min_sep } else { 0.0 },
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::hmc::metric::RigidModes;
-    use ndarray::Array1;
+    use eindir_sample::{EnergyCap, EnergySide, FnTarget, HmcConfig};
     use rand::SeedableRng;
     use rand::rngs::StdRng;
-
-    /// An anisotropic quadratic: `U = 1/2 sum k_i x_i^2` with the stiffnesses
-    /// spread over three decades. Everything the integrator has to satisfy is
-    /// checkable in closed form here.
-    struct Quad {
-        k: Array1<f64>,
-    }
-
-    impl Quad {
-        fn spread(dim: usize, ratio: f64) -> Self {
-            let k =
-                Array1::from_iter((0..dim).map(|i| ratio.powf(i as f64 / (dim.max(2) - 1) as f64)));
-            Self { k }
-        }
-        fn value(&self, x: ArrayView1<f64>) -> f64 {
-            0.5 * (0..x.len()).map(|i| self.k[i] * x[i] * x[i]).sum::<f64>()
-        }
-        fn grad(&self, x: ArrayView1<f64>) -> Array1<f64> {
-            Array1::from_iter((0..x.len()).map(|i| self.k[i] * x[i]))
-        }
-    }
 
     fn lj(x: ArrayView1<f64>) -> (f64, Array1<f64>) {
         let n = x.len() / 3;
@@ -1106,117 +882,11 @@ mod tests {
         x
     }
 
-    /// Runs `steps` leapfrog steps, ignoring the ledger.
-    fn run_steps(
-        q: &Quad,
-        x0: &Array1<f64>,
-        p0: &Array1<f64>,
-        eps: f64,
-        steps: usize,
-        metric: &Metric,
-    ) -> (Array1<f64>, Array1<f64>) {
-        let mut led = Ledger::new(usize::MAX);
-        let mut x = x0.clone();
-        let mut p = p0.clone();
-        let mut g = q.grad(x.view());
-        let mut ev = |l: &mut Ledger, v: ArrayView1<f64>| {
-            l.charge();
-            Some((q.value(v), q.grad(v)))
-        };
-        let mut e: Energy<'_> = &mut ev;
-        for _ in 0..steps {
-            let (x1, p1, g1, _) = leapfrog(
-                &mut led,
-                x.view(),
-                g.view(),
-                p.view(),
-                eps,
-                1.0,
-                metric,
-                &mut e,
-            )
-            .unwrap();
-            x = x1;
-            p = p1;
-            g = g1;
-        }
-        (x, p)
-    }
-
-    /// The property that makes the proposal valid, asserted rather than argued:
-    /// integrating forward, negating the momentum and integrating the same
-    /// number of steps returns the starting point.
-    ///
-    /// Checked under every metric, because a metric that is not symmetric
-    /// positive definite breaks reversibility and nothing else in the pipeline
-    /// would notice.
-    #[test]
-    fn the_integrator_is_time_reversible() {
-        let n = 6;
-        let dim = 3 * n;
-        let x0 = blob(n);
-        let q = Quad::spread(dim, 100.0);
-        for kind in [
-            MetricKind::Identity,
-            MetricKind::Diagonal,
-            MetricKind::ModelHessian,
-        ] {
-            let ad = MetricAdaptation::new(kind, n);
-            let metric = ad.freeze(x0.view());
-            let mut rng = StdRng::seed_from_u64(4);
-            let p0 = metric.sample(&mut rng);
-            let steps = 24;
-            let eps = 0.01;
-            let (x1, p1) = run_steps(&q, &x0, &p0, eps, steps, &metric);
-            let (x2, p2) = run_steps(&q, &x1, &(-&p1), eps, steps, &metric);
-            let dx = (0..dim)
-                .map(|i| (x2[i] - x0[i]).abs())
-                .fold(0.0f64, f64::max);
-            let dp = (0..dim)
-                .map(|i| (p2[i] + p0[i]).abs())
-                .fold(0.0f64, f64::max);
-            let scale = p0.iter().fold(0.0f64, |a, v| a.max(v.abs())).max(1.0);
-            assert!(
-                dx < 1e-10,
-                "{}: the return missed the start by {dx}",
-                kind.name()
-            );
-            assert!(
-                dp < 1e-10 * scale,
-                "{}: the returned momentum missed by {dp}",
-                kind.name()
-            );
-        }
-    }
-
-    /// The Hamiltonian error of a Strang splitting is second order in the step,
-    /// so halving the step at fixed trajectory length has to cut the drift by
-    /// about four. A first-order integrator would give two, and an
-    /// implementation with a misplaced half kick gives one.
-    #[test]
-    fn the_energy_error_falls_as_the_square_of_the_step() {
-        let n = 6;
-        let dim = 3 * n;
-        let x0 = blob(n);
-        let q = Quad::spread(dim, 25.0);
-        let ad = MetricAdaptation::new(MetricKind::Identity, n);
-        let metric = ad.freeze(x0.view());
-        let mut rng = StdRng::seed_from_u64(17);
-        let p0 = metric.sample(&mut rng);
-        let h0 = q.value(x0.view()) + metric.kinetic(p0.view());
-        let drift = |eps: f64, steps: usize| -> f64 {
-            let (x, p) = run_steps(&q, &x0, &p0, eps, steps, &metric);
-            (q.value(x.view()) + metric.kinetic(p.view()) - h0).abs()
-        };
-        // Fixed trajectory length: the step halves and the count doubles.
-        let coarse = drift(0.02, 40);
-        let fine = drift(0.01, 80);
-        let ratio = coarse / fine;
-        assert!(
-            (3.0..5.0).contains(&ratio),
-            "halving the step cut the drift by {ratio}, wanted about four \
-             (coarse {coarse:.3e}, fine {fine:.3e})"
-        );
+    /// Core step that takes `eps` in the units of the metric at `kT = 1`.
+    fn fixed(eps: f64, steps: usize) -> HmcConfig {
+        HmcConfig::new(eps, steps)
+            .unwrap()
+            .with_energy_cap(EnergyCap::new(f64::INFINITY, EnergySide::Absolute).unwrap())
     }
 
     /// Steepest descent with a backtracking step, so a test can start from a
@@ -1247,67 +917,53 @@ mod tests {
     /// trajectories of `steps` leaves at step `eps`.
     fn distance_and_drift(
         x0: &Array1<f64>,
-        metric: &Metric,
-        rigid: &RigidModes,
+        metric: &Frozen,
         eps: f64,
         steps: usize,
         draws: usize,
         seed: u64,
     ) -> (f64, f64) {
-        let mut led = Ledger::new(usize::MAX);
-        let mut ev = |l: &mut Ledger, v: ArrayView1<f64>| {
-            l.charge();
-            Some(lj(v))
+        let dim = x0.len();
+        let mut target = FnTarget::new(dim, |q: &[f64], gradient: &mut [f64]| {
+            let (energy, slope) = lj(ArrayView1::from(q));
+            gradient.copy_from_slice(slope.as_slice().unwrap());
+            Ok(Evaluation::Energy(energy))
+        })
+        .unwrap();
+        let tangent = Tangent::free(dim).unwrap();
+        let setup = Setup {
+            metric: &metric.core,
+            constraint: None,
+            tangent: &tangent,
         };
-        let mut e: Energy<'_> = &mut ev;
         let mut rng = StdRng::seed_from_u64(seed);
         let (e0, g0) = lj(x0.view());
+        let start = x0.as_slice().unwrap();
+        let mut chain = Chain::from_energy(start, e0, 1.0).unwrap();
         let mut dist_sum = 0.0;
         let mut drift_sum = 0.0;
         for _ in 0..draws {
-            let p0 = metric.sample(&mut rng);
-            let h0 = e0 + metric.kinetic(p0.view());
-            let mut x = x0.clone();
-            let mut p = p0;
-            let mut g = g0.clone();
-            let mut energy = e0;
-            let mut broke = false;
-            for _ in 0..steps {
-                match leapfrog(
-                    &mut led,
-                    x.view(),
-                    g.view(),
-                    p.view(),
-                    eps,
-                    1.0,
-                    metric,
-                    &mut e,
-                ) {
-                    Some((x1, p1, g1, e1)) => {
-                        x = x1;
-                        p = p1;
-                        g = g1;
-                        energy = e1;
-                    }
-                    None => {
-                        broke = true;
-                        break;
-                    }
-                }
-            }
-            if broke || !energy.is_finite() {
+            let known = Some((e0, g0.as_slice().unwrap()));
+            chain.reload(&mut target, start, None, known).unwrap();
+            let drawing = chain
+                .hmc(&mut target, &setup, &fixed(eps, steps), eps, &mut rng)
+                .unwrap();
+            if drawing.divergence {
                 drift_sum += 1e9;
                 continue;
             }
-            drift_sum += (energy + metric.kinetic(p.view()) - h0).abs();
-            let mut d = &x - x0;
+            drift_sum += drawing.energy_error.abs();
             // Rigid motion is not distance covered: the basin descriptor is
-            // invariant to it, so it must not be counted as reach.
-            for z in &rigid.z {
-                let c = d.dot(z);
-                d.scaled_add(-c, z);
-            }
-            dist_sum += d.dot(&d).sqrt();
+            // invariant to it, so it must not be counted as reach. A rejected
+            // endpoint counts as no distance.
+            let mut d: Vec<f64> = chain
+                .position()
+                .iter()
+                .zip(start)
+                .map(|(a, b)| a - b)
+                .collect();
+            metric.rigid.project_out(&mut d);
+            dist_sum += d.iter().map(|c| c * c).sum::<f64>().sqrt();
         }
         (dist_sum / draws as f64, drift_sum / draws as f64)
     }
@@ -1316,18 +972,12 @@ mod tests {
     /// geometric scan. Each metric gets its own, which is the whole reason dual
     /// averaging exists: the step that hits a given acceptance under one metric
     /// is not the one that hits it under another.
-    fn eps_for_drift(
-        x0: &Array1<f64>,
-        metric: &Metric,
-        rigid: &RigidModes,
-        steps: usize,
-        target: f64,
-    ) -> f64 {
+    fn eps_for_drift(x0: &Array1<f64>, metric: &Frozen, steps: usize, target: f64) -> f64 {
         let mut lo = 1e-6f64;
         let mut hi = 1.0f64;
         for _ in 0..40 {
             let mid = (lo * hi).sqrt();
-            let (_, drift) = distance_and_drift(x0, metric, rigid, mid, steps, 12, 101);
+            let (_, drift) = distance_and_drift(x0, metric, mid, steps, 12, 101);
             if drift > target {
                 hi = mid;
             } else {
@@ -1360,14 +1010,13 @@ mod tests {
     fn the_model_hessian_metric_buys_distance_per_unit_drift() {
         let n = 13;
         let x0 = descend(blob(n), 4000);
-        let rigid = RigidModes::at(x0.view(), n);
         let steps = 24;
         let target = 0.05;
         let mut reach = Vec::new();
         for kind in [MetricKind::Identity, MetricKind::ModelHessian] {
-            let metric = MetricAdaptation::new(kind, n).freeze(x0.view());
-            let eps = eps_for_drift(&x0, &metric, &rigid, steps, target);
-            let (dist, drift) = distance_and_drift(&x0, &metric, &rigid, eps, steps, 64, 777);
+            let metric = MetricAdaptation::new(kind, n).freeze(x0.view()).unwrap();
+            let eps = eps_for_drift(&x0, &metric, steps, target);
+            let (dist, drift) = distance_and_drift(&x0, &metric, eps, steps, 64, 777);
             reach.push((kind, eps, dist, drift));
         }
         for (kind, eps, dist, drift) in &reach {
@@ -1398,31 +1047,19 @@ mod tests {
     fn a_trajectory_into_the_wall_is_reported_divergent() {
         let n = 8;
         let x0 = blob(n);
-        let mut led = Ledger::new(100_000);
-        let ad = MetricAdaptation::new(MetricKind::Identity, n);
-        let metric = ad.freeze(x0.view());
-        let mut ev = |l: &mut Ledger, v: ArrayView1<f64>| {
-            if !l.charge() {
-                return None;
-            }
-            Some(lj(v))
-        };
-        let mut e: Energy<'_> = &mut ev;
-        let (e0, _) = lj(x0.view());
-        let mut rng = StdRng::seed_from_u64(31);
+        let cfg = HopConfig::new(n, MetricKind::Identity);
+        let mut chain = HopChain::new(&cfg).unwrap();
         // A step far past any stability limit for this potential.
-        let out = nuts(
-            &mut led,
-            x0.view(),
-            e0,
-            0.05,
-            5.0,
-            &metric,
-            4,
-            &mut e,
-            &mut rng,
-        )
-        .unwrap();
+        chain.step = Some(DualAverage::new(5.0).unwrap());
+        let mut led = Ledger::new(100_000);
+        let mut ev = charged_lj;
+        let mut e: Energy<'_> = &mut ev;
+        let mut rng = StdRng::seed_from_u64(31);
+        let energy = lj(x0.view()).0;
+        let out = chain
+            .propose(&cfg, &mut led, x0.view(), energy, &mut e, &mut rng)
+            .unwrap()
+            .unwrap();
         assert!(out.diverged, "a step of 5 did not diverge on LJ");
         assert!(
             out.min_separation < 1.0,
@@ -1430,6 +1067,141 @@ mod tests {
              which is not on the wall",
             out.min_separation
         );
+        assert_eq!(chain.diag.divergences, 1);
+    }
+
+    fn charged_lj(l: &mut Ledger, v: ArrayView1<f64>) -> Option<(f64, Array1<f64>)> {
+        l.charge().then(|| lj(v))
+    }
+
+    /// One proposal from `blob(8)` with `eval` on a budget of `budget`.
+    fn one_proposal(
+        chain: &mut HopChain,
+        cfg: &HopConfig,
+        budget: usize,
+        mut eval: impl FnMut(&mut Ledger, ArrayView1<f64>) -> Option<(f64, Array1<f64>)>,
+    ) -> (Result<Option<HopProposal>, InputError>, usize) {
+        let x0 = blob(8);
+        let mut led = Ledger::new(budget);
+        let mut e: Energy<'_> = &mut eval;
+        let mut rng = StdRng::seed_from_u64(3);
+        let energy = lj(x0.view()).0;
+        let out = chain.propose(cfg, &mut led, x0.view(), energy, &mut e, &mut rng);
+        (out, led.spent())
+    }
+
+    /// The budget can run out at the start gradient, inside the step search
+    /// and inside the tree. Each is a normal stop and not an error.
+    #[test]
+    fn a_budget_that_runs_out_is_a_normal_stop_everywhere() {
+        let cfg = HopConfig::new(8, MetricKind::Identity);
+        let fresh = || HopChain::new(&cfg).unwrap();
+        let mut chain = fresh();
+        let (out, whole) = one_proposal(&mut chain, &cfg, 10_000, charged_lj);
+        let leaves = out.unwrap().unwrap().leaves;
+        // One charge is the start gradient and `leaves` are the tree.
+        let search = whole - 1 - leaves;
+        assert!(search > 1 && leaves > 1, "search {search}, leaves {leaves}");
+        for budget in [0, 1, search, search + 1, whole - 1] {
+            let mut chain = fresh();
+            let (out, spent) = one_proposal(&mut chain, &cfg, budget, charged_lj);
+            assert!(out.unwrap().is_none(), "budget {budget}");
+            assert_eq!(spent, budget);
+            assert_eq!(chain.diag.proposals, 0);
+            assert_eq!(chain.step.is_some(), budget > search);
+        }
+        assert!(
+            one_proposal(&mut fresh(), &cfg, whole, charged_lj)
+                .0
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    /// A start or a gradient that no proposal can use is an error, and it is
+    /// not read as a spent budget.
+    #[test]
+    fn an_unusable_start_or_gradient_is_an_error() {
+        let cfg = HopConfig::new(8, MetricKind::Identity);
+        let fresh = || HopChain::new(&cfg).unwrap();
+        let short = |l: &mut Ledger, _: ArrayView1<f64>| {
+            l.charge();
+            Some((0.0, Array1::zeros(23)))
+        };
+        let (out, _) = one_proposal(&mut fresh(), &cfg, 100, short);
+        assert_eq!(
+            out.unwrap_err().to_string(),
+            "the gradient has 23 components for 24 coordinates"
+        );
+        let mut calls = 0;
+        let later = |l: &mut Ledger, v: ArrayView1<f64>| {
+            calls += 1;
+            let (energy, slope) = charged_lj(l, v)?;
+            Some((energy, if calls > 3 { Array1::zeros(25) } else { slope }))
+        };
+        let (out, _) = one_proposal(&mut fresh(), &cfg, 100, later);
+        assert_eq!(out.unwrap_err().to_string(), "expected length 24, found 25");
+
+        let mut led = Ledger::new(10);
+        let mut ev = charged_lj;
+        let mut e: Energy<'_> = &mut ev;
+        let mut rng = StdRng::seed_from_u64(3);
+        for (n, energy) in [(7, 0.0), (8, f64::NAN), (8, f64::INFINITY)] {
+            let x = blob(n);
+            let out = fresh().propose(&cfg, &mut led, x.view(), energy, &mut e, &mut rng);
+            assert!(out.is_err(), "{n} points at {energy}");
+        }
+        assert_eq!(led.spent(), 0);
+        assert!(HopChain::new(&HopConfig::new(0, MetricKind::Identity)).is_err());
+    }
+
+    /// A start without a finite force is a divergence the counters see. It
+    /// leaves the chain where it was and does not end the run.
+    #[test]
+    fn a_start_without_a_force_is_a_counted_divergence() {
+        let mut cfg = HopConfig::new(8, MetricKind::Identity);
+        cfg.warmup_hops = 20;
+        let mut chain = HopChain::new(&cfg).unwrap();
+        let forceless =
+            |l: &mut Ledger, v: ArrayView1<f64>| Some((0.0, l.charge().then(|| &v * f64::NAN)?));
+        for hop in 1..=2 {
+            let (out, spent) = one_proposal(&mut chain, &cfg, 100, forceless);
+            let out = out.unwrap().unwrap();
+            assert!(out.diverged && out.min_separation > 0.0);
+            assert_eq!(out.x, blob(8));
+            assert_eq!((out.leaves, out.depth, spent), (0, 0, 1));
+            assert_eq!((chain.diag.proposals, chain.diag.divergences), (hop, hop));
+            assert!(chain.step.is_none(), "nothing was searched");
+        }
+        let (out, _) = one_proposal(&mut chain, &cfg, 1000, charged_lj);
+        assert!(out.unwrap().unwrap().leaves > 0);
+        let step = chain.step.as_ref().unwrap();
+        assert_eq!(step.count(), 1, "the search ran on the first usable start");
+        let held = step.epsilon();
+        let (out, _) = one_proposal(&mut chain, &cfg, 100, forceless);
+        assert!(out.unwrap().unwrap().diverged);
+        assert!(chain.step.as_ref().unwrap().epsilon() < held);
+    }
+
+    /// A window that closes changes the metric, so the next proposal searches
+    /// again. The step is fixed once warmup is over.
+    #[test]
+    fn the_step_is_searched_again_after_a_window_and_then_kept() {
+        let mut cfg = HopConfig::new(8, MetricKind::Diagonal);
+        cfg.warmup_hops = 10;
+        cfg.max_depth = 2;
+        let mut chain = HopChain::new(&cfg).unwrap();
+        let mut searched = Vec::new();
+        for hop in 0..14 {
+            if chain.step.is_none() {
+                searched.push(hop);
+            }
+            let (out, _) = one_proposal(&mut chain, &cfg, 10_000, charged_lj);
+            out.unwrap().unwrap();
+        }
+        assert_eq!(searched.first(), Some(&0));
+        assert_eq!(searched.len(), 2, "searched before proposals {searched:?}");
+        assert!(chain.step.as_ref().unwrap().is_frozen());
     }
 
     /// Dual averaging has to drive the acceptance statistic to the target on a
@@ -1441,21 +1213,18 @@ mod tests {
         let mut cfg = HopConfig::new(n, MetricKind::Identity);
         cfg.warmup_hops = 120;
         cfg.max_depth = 3;
-        let mut chain = HopChain::new(&cfg);
+        let mut chain = HopChain::new(&cfg).unwrap();
         let mut led = Ledger::new(400_000);
         let mut rng = StdRng::seed_from_u64(2);
         let mut x = x0.clone();
-        let mut ev = |l: &mut Ledger, v: ArrayView1<f64>| {
-            if !l.charge() {
-                return None;
-            }
-            Some(lj(v))
-        };
+        let mut ev = charged_lj;
         let mut e: Energy<'_> = &mut ev;
         let mut late = Vec::new();
         for hop in 0..300 {
             let (energy, _) = lj(x.view());
-            let Some(out) = chain.propose(&cfg, &mut led, x.view(), energy, &mut e, &mut rng)
+            let Some(out) = chain
+                .propose(&cfg, &mut led, x.view(), energy, &mut e, &mut rng)
+                .unwrap()
             else {
                 break;
             };
@@ -1466,7 +1235,8 @@ mod tests {
                 late.push(out.accept_stat);
             }
         }
-        assert!(chain.step.is_frozen(), "warmup never ended");
+        let step = chain.step.as_ref().unwrap();
+        assert!(step.is_frozen(), "warmup never ended");
         assert!(!late.is_empty(), "no post-warmup proposals were made");
         let mean = late.iter().sum::<f64>() / late.len() as f64;
         assert!(
@@ -1475,9 +1245,9 @@ mod tests {
             cfg.target_accept
         );
         assert!(
-            chain.epsilon() > 0.0 && chain.epsilon().is_finite(),
+            step.epsilon() > 0.0 && step.epsilon().is_finite(),
             "the adapted step is {}",
-            chain.epsilon()
+            step.epsilon()
         );
     }
 
@@ -1527,33 +1297,26 @@ mod tests {
         let mut cfg = HopConfig::new(n, MetricKind::Identity);
         cfg.warmup_hops = 400;
         cfg.max_depth = 4;
-        let mut chain = HopChain::new(&cfg);
+        let mut chain = HopChain::new(&cfg).unwrap();
         let mut led = Ledger::new(2_000_000);
         let mut rng = StdRng::seed_from_u64(19);
-        let mut ev = |l: &mut Ledger, v: ArrayView1<f64>| {
-            if !l.charge() {
-                return None;
-            }
-            Some(lj(v))
-        };
+        let mut ev = charged_lj;
         let mut e: Energy<'_> = &mut ev;
         // Held at one structure, so what is measured is the adaptation and not
         // the chain wandering to a different part of the landscape.
         let mut late = Vec::new();
         for hop in 0..600 {
             let (energy, _) = lj(x0.view());
-            let Some(out) = chain.propose(&cfg, &mut led, x0.view(), energy, &mut e, &mut rng)
+            let Some(out) = chain
+                .propose(&cfg, &mut led, x0.view(), energy, &mut e, &mut rng)
+                .unwrap()
             else {
                 break;
             };
             if hop >= 400 && !out.diverged {
-                let mut d = &out.x - &x0;
-                let rigid = crate::hmc::metric::RigidModes::at(x0.view(), n);
-                for z in &rigid.z {
-                    let c = d.dot(z);
-                    d.scaled_add(-c, z);
-                }
-                late.push(d.dot(&d).sqrt());
+                let mut d = (&out.x - &x0).to_vec();
+                RigidModes::at(x0.view(), n).project_out(&mut d);
+                late.push(d.iter().map(|c| c * c).sum::<f64>().sqrt());
             }
         }
         assert!(!late.is_empty(), "no post-warmup proposals were made");
@@ -1563,7 +1326,7 @@ mod tests {
             (mean / target).abs() > 0.4 && (mean / target) < 2.5,
             "the adapted reach settled at {mean:.4} against a control reach of \
              {target:.4} (T_traj {:.3e})",
-            chain.trajectory_temperature()
+            chain.traj_temp
         );
     }
 
@@ -1577,27 +1340,27 @@ mod tests {
         let mut cfg = HopConfig::new(n, MetricKind::Identity);
         cfg.max_depth = 1;
         cfg.warmup_hops = 20;
-        let mut chain = HopChain::new(&cfg);
+        let mut chain = HopChain::new(&cfg).unwrap();
         let mut led = Ledger::new(60_000);
         let mut rng = StdRng::seed_from_u64(12);
-        let mut ev = |l: &mut Ledger, v: ArrayView1<f64>| {
-            if !l.charge() {
-                return None;
-            }
-            Some(lj(v))
-        };
+        let mut ev = charged_lj;
         let mut e: Energy<'_> = &mut ev;
         let mut x = x0.clone();
+        let mut capped = 0;
         for _ in 0..60 {
             let (energy, _) = lj(x.view());
-            let Some(out) = chain.propose(&cfg, &mut led, x.view(), energy, &mut e, &mut rng)
+            let Some(out) = chain
+                .propose(&cfg, &mut led, x.view(), energy, &mut e, &mut rng)
+                .unwrap()
             else {
                 break;
             };
+            capped += u64::from(out.capped);
             if !out.diverged {
                 x = out.x;
             }
         }
+        assert_eq!(chain.diag.depth_capped, capped);
         assert!(
             chain.diag.cap_rate() > 0.5,
             "a depth cap of 1 bound on only {:.2} of proposals",

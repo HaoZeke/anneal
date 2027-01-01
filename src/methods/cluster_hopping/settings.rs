@@ -289,7 +289,7 @@ impl Config {
             ));
         }
         if let Some(hmc) = &self.hmc {
-            numbers.push(Number("hmc target_accept", hmc.target_accept, RATE, NUMBER));
+            numbers.push(Number("hmc target_accept", hmc.target_accept, RATE, RATE));
             numbers.push(Number(
                 "hmc control_step",
                 hmc.control_step,
@@ -350,6 +350,17 @@ impl Config {
             counts.push(("hmc drift_period", hmc.drift_period));
         }
         counts
+    }
+
+    /// Refuse a no-U-turn tree deeper than the sampler grows one.
+    fn check_tree_depth(&self) -> Result<(), InvalidConfig> {
+        let deepest = eindir_sample::DEPTH_GROWTH_BOUND;
+        if self.hmc.as_ref().is_some_and(|hmc| hmc.max_depth > deepest) {
+            return Err(InvalidConfig(format!(
+                "hmc max_depth must be at most {deepest}"
+            )));
+        }
+        Ok(())
     }
 
     /// The parts of the configuration that name points of the cluster.
@@ -425,6 +436,7 @@ impl Config {
                 return Err(InvalidConfig(format!("{name} must be at least 1")));
             }
         }
+        self.check_tree_depth()?;
         self.check_points_named()
     }
 
@@ -458,6 +470,7 @@ impl Config {
                 return Err(documented.refusal(name));
             }
         }
+        self.check_tree_depth()?;
         self.check_points_named()
     }
 
