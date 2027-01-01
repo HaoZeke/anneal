@@ -125,7 +125,7 @@ impl SuttonChen {
         )?;
         // Bulk nearest-neighbour distance at lattice constant a = 1 is 1/sqrt(2).
         let nn = std::f64::consts::FRAC_1_SQRT_2;
-        let extent = BOX_EXTENT * nn * (n_points as f64).cbrt();
+        let extent = BOX_EXTENT * nn * rgsafemath_core::cbrt_certified(n_points as f64);
         Ok(Self {
             n_points,
             family,

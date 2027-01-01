@@ -946,8 +946,8 @@ fn hole_on_sphere<R: Rng + ?Sized>(
         for v in u.iter_mut() {
             let a: f64 = rng.random();
             let b: f64 = rng.random();
-            let r = (-2.0 * a.max(1e-15).ln()).sqrt();
-            *v = r * (2.0 * std::f64::consts::PI * b).cos();
+            let r = (-2.0 * rgsafemath_core::ln_certified(a.max(1e-15))).sqrt();
+            *v = r * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * b);
         }
         let nn = u.iter().map(|z| z * z).sum::<f64>().sqrt();
         if nn < 1e-15 {
@@ -1211,8 +1211,8 @@ fn packing_kick<R: Rng + ?Sized>(
     for v in u.iter_mut() {
         let a: f64 = rng.random();
         let b: f64 = rng.random();
-        let r = (-2.0 * a.max(1e-15).ln()).sqrt();
-        *v = r * (2.0 * std::f64::consts::PI * b).cos();
+        let r = (-2.0 * rgsafemath_core::ln_certified(a.max(1e-15))).sqrt();
+        *v = r * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * b);
     }
     for b in &basis {
         let p = u.iter().zip(b.iter()).map(|(a, c)| a * c).sum::<f64>();

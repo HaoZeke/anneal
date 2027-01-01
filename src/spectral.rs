@@ -724,14 +724,14 @@ impl<F: Fingerprint> Bias for SpectralBias<F> {
             .iter()
             .map(|(c, h)| {
                 let d2: f64 = c.iter().zip(s.iter()).map(|(a, b)| (a - b) * (a - b)).sum();
-                h * (-d2 / two_sigma2).exp()
+                h * rgsafemath_core::exp_certified(-d2 / two_sigma2)
             })
             .sum()
     }
 
     fn deposit(&mut self, s: ArrayView1<f64>, temp: f64) {
         let denom = (self.gamma - 1.0) * temp;
-        let w = self.w0 * (-self.potential(s) / denom).exp();
+        let w = self.w0 * rgsafemath_core::exp_certified(-self.potential(s) / denom);
         self.hills.push((s.to_owned(), w));
     }
 }
@@ -1055,8 +1055,9 @@ impl DiffusionDirection {
         for i in 0..m {
             let mut row = 0.0;
             for j in 0..m {
-                let v = (-euclid(&anchors[i], &anchors[j]).powi(2) / (2.0 * bandwidth * bandwidth))
-                    .exp();
+                let v = rgsafemath_core::exp_certified(
+                    -euclid(&anchors[i], &anchors[j]).powi(2) / (2.0 * bandwidth * bandwidth),
+                );
                 k[i][j] = v;
                 row += v;
             }
@@ -1065,7 +1066,9 @@ impl DiffusionDirection {
             }
         }
         // Power iteration deflated against the trivial constant eigenvector.
-        let mut psi: Vec<f64> = (0..m).map(|i| (i as f64).sin() + 0.01).collect();
+        let mut psi: Vec<f64> = (0..m)
+            .map(|i| rgsafemath_core::sin_certified(i as f64) + 0.01)
+            .collect();
         for _ in 0..200 {
             let mean = psi.iter().sum::<f64>() / m as f64;
             for v in psi.iter_mut() {
@@ -1097,7 +1100,9 @@ impl DiffusionDirection {
         let mut num = 0.0;
         let mut den = 0.0;
         for (a, p) in self.anchors.iter().zip(self.psi.iter()) {
-            let w = (-euclid(&s, a).powi(2) / (2.0 * self.bandwidth * self.bandwidth)).exp();
+            let w = rgsafemath_core::exp_certified(
+                -euclid(&s, a).powi(2) / (2.0 * self.bandwidth * self.bandwidth),
+            );
             num += w * p;
             den += w;
         }

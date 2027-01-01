@@ -2738,7 +2738,7 @@ impl Config {
             // 0.63, and the literature's 2.5 N^(1/3) is sized for a method
             container: LennardJonesPreset::CONTAINER_RADIUS
                 * length_scale
-                * (n_points as f64).cbrt(),
+                * rgsafemath_core::cbrt_certified(n_points as f64),
             pair_range: None,
             min_separation: LennardJonesPreset::MIN_SEPARATION * length_scale,
             call_floor: None,
@@ -2802,7 +2802,7 @@ impl Config {
         cfg.record_gradient = 1.0e-3;
         cfg.neighbour_cutoff = 3.5;
         cfg.min_separation = 2.70;
-        cfg.container = 3.5 * 2.75 * (n_molecules as f64).cbrt();
+        cfg.container = 3.5 * 2.75 * rgsafemath_core::cbrt_certified(n_molecules as f64);
         cfg.soap_mode = SoapProposalMode::Off;
         cfg.angular_moves = false;
         cfg.allocate_moves = true;
@@ -2846,7 +2846,7 @@ impl Config {
             let span = LennardJonesPreset::CONTAINER_RADIUS
                 * self.length_scale
                 * max_sigma
-                * (self.n_points as f64).cbrt();
+                * rgsafemath_core::cbrt_certified(self.n_points as f64);
             if span > self.container {
                 self.container = span;
             }
@@ -2929,7 +2929,9 @@ impl Config {
             relocate: true,
         };
         let contact = 4.0 * reach;
-        let span = LennardJonesPreset::CONTAINER_RADIUS * contact * (self.n_points as f64).cbrt();
+        let span = LennardJonesPreset::CONTAINER_RADIUS
+            * contact
+            * rgsafemath_core::cbrt_certified(self.n_points as f64);
         if span > self.container {
             self.container = span;
         }

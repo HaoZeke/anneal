@@ -164,7 +164,7 @@ where
             return false;
         }
 
-        let alpha = (-result.delta_h).exp().min(1.0);
+        let alpha = rgsafemath_core::exp_certified(-result.delta_h).min(1.0);
         let u: f64 = rng.random();
         if u < alpha {
             let new_val = obj.eval(result.x.view());

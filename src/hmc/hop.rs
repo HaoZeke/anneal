@@ -550,8 +550,13 @@ impl HopChain {
         let target = cfg.reach();
         self.reach_updates += 1;
         let gain = 1.0 / (self.reach_updates as f64 + 8.0);
-        let step = (2.0 * (target / reach).ln() * gain).clamp(-(2.0f64).ln(), (2.0f64).ln());
-        self.traj_temp = (self.traj_temp.ln() + step).exp().clamp(1e-12, 1e6);
+        let step = (2.0 * rgsafemath_core::ln_certified(target / reach) * gain).clamp(
+            -rgsafemath_core::ln_certified(2.0f64),
+            rgsafemath_core::ln_certified(2.0f64),
+        );
+        self.traj_temp =
+            rgsafemath_core::exp_certified(rgsafemath_core::ln_certified(self.traj_temp) + step)
+                .clamp(1e-12, 1e6);
         self.diag.trajectory_temperature = self.traj_temp;
     }
 
@@ -726,7 +731,11 @@ fn reasonable_epsilon<R: Rng + ?Sized>(
         let (_, p1, _, e1) = leapfrog(ledger, x, g0.view(), p0.view(), eps, temp, metric, eval)?;
         let h1 = e1 / temp + metric.kinetic(p1.view());
         let log_ratio = h0 - h1;
-        let d = if log_ratio > -(2.0f64).ln() { 1 } else { -1 };
+        let d = if log_ratio > -rgsafemath_core::ln_certified(2.0f64) {
+            1
+        } else {
+            -1
+        };
         if direction == 0 {
             direction = d;
         } else if d != direction {
@@ -870,7 +879,7 @@ fn build_tree<R: Rng + ?Sized>(
             rho,
             leaves: 1,
             accept_sum: if dh.is_finite() {
-                dh.exp().min(1.0)
+                rgsafemath_core::exp_certified(dh).min(1.0)
             } else {
                 0.0
             },
@@ -919,7 +928,7 @@ fn build_tree<R: Rng + ?Sized>(
     let log_w = log_sum_exp(a.log_w, b.log_w);
     // Progressive multinomial within the doubling: the new half is taken with
     // probability equal to its share of the weight.
-    let pick = (b.log_w - log_w).exp();
+    let pick = rgsafemath_core::exp_certified(b.log_w - log_w);
     let candidate = if rng.random::<f64>() < pick {
         b.candidate.clone()
     } else {
@@ -998,7 +1007,7 @@ fn nuts<R: Rng + ?Sized>(
             // Biased progressive sampling across doublings: the new half is
             // taken with probability min(1, w_new / w_old), which pushes the
             // draw away from the starting point and is what Stan does.
-            let pick = (sub.log_w - log_w).exp().min(1.0);
+            let pick = rgsafemath_core::exp_certified(sub.log_w - log_w).min(1.0);
             if rng.random::<f64>() < pick {
                 candidate = sub.candidate.clone();
             }

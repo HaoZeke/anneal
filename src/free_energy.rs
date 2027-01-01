@@ -11,9 +11,9 @@
 /// Fermi function `f(x) = 1 / (1 + exp(x))`, numerically stable.
 fn fermi(x: f64) -> f64 {
     if x >= 0.0 {
-        1.0 / (1.0 + x.exp())
+        1.0 / (1.0 + rgsafemath_core::exp_certified(x))
     } else {
-        let e = x.exp();
+        let e = rgsafemath_core::exp_certified(x);
         1.0 - e / (1.0 + e)
     }
 }
@@ -107,7 +107,7 @@ impl BarEstimator {
             }
         }
         let c = 0.5 * (lo + hi);
-        let delta_f = c - (n_a as f64 / n_b as f64).ln();
+        let delta_f = c - rgsafemath_core::ln_certified(n_a as f64 / n_b as f64);
         (c, delta_f)
     }
 

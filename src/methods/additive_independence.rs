@@ -110,7 +110,7 @@ pub fn additive_independence_sa<O: Objective<f64>>(
             break;
         }
         let frac = epoch as f64 / (n_epochs.max(2) - 1) as f64;
-        let temperature = t_hi * (t_lo / t_hi).powf(frac);
+        let temperature = t_hi * rgsafemath_core::pow_certified(t_lo / t_hi, frac);
         let n_block = block.min(max_fevals - n_evals);
         let n_local = (local_frac * n_block as f64).round() as usize;
         let n_global = n_block.saturating_sub(n_local);
@@ -136,7 +136,8 @@ pub fn additive_independence_sa<O: Objective<f64>>(
         for cand in candidates {
             let fy = obj.eval(cand.view());
             n_evals += 1;
-            let accept = fy <= fx || rng.random::<f64>() < (-(fy - fx) / temperature).exp();
+            let accept = fy <= fx
+                || rng.random::<f64>() < rgsafemath_core::exp_certified(-(fy - fx) / temperature);
             if accept {
                 x = cand.clone();
                 fx = fy;

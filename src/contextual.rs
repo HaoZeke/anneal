@@ -275,7 +275,8 @@ fn solve(a: ndarray::ArrayView2<f64>, b: ArrayView1<f64>) -> Option<Array1<f64>>
 fn standard_normal<R: Rng + ?Sized>(rng: &mut R) -> f64 {
     let u1: f64 = rng.random::<f64>().max(1e-12);
     let u2: f64 = rng.random::<f64>();
-    (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+    (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+        * rgsafemath_core::cos_certified(std::f64::consts::TAU * u2)
 }
 
 #[cfg(test)]

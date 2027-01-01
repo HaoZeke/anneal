@@ -120,7 +120,7 @@ impl Terminator {
                 {
                     // Welford on the log ratio: a multiplicative process is
                     // additive there, and the variance means something.
-                    let lr = (d / pd).ln();
+                    let lr = rgsafemath_core::ln_certified(d / pd);
                     if lr.is_finite() {
                         self.ratios += 1;
                         let delta = lr - self.log_mean;
@@ -147,7 +147,7 @@ impl Terminator {
         let d = self.last_decrement?;
         let var = self.log_m2 / (self.ratios as f64 - 1.0);
         let sd = var.max(0.0).sqrt();
-        let r = self.log_mean.exp();
+        let r = rgsafemath_core::exp_certified(self.log_mean);
         if !(r < 1.0) || !r.is_finite() {
             return None;
         }

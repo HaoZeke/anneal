@@ -1132,7 +1132,7 @@ pub fn localized_cartesian_mode(
             .iter()
             .map(|component| component * component)
             .sum::<f64>();
-        let weight = (-0.5 * distance_squared / radius_squared).exp();
+        let weight = rgsafemath_core::exp_certified(-0.5 * distance_squared / radius_squared);
         for axis in 0..3 {
             mode[3 * atom + axis] *= weight;
         }

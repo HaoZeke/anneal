@@ -94,8 +94,8 @@ impl BinaryLennardJones {
         }
         let extent = 4.0
             * sigma_aa.max(sigma_bb).max(sigma_ab)
-            * 2.0_f64.powf(1.0 / 6.0)
-            * (n as f64).cbrt();
+            * rgsafemath_core::pow_certified(2.0_f64, 1.0 / 6.0)
+            * rgsafemath_core::cbrt_certified(n as f64);
         Ok(Self {
             n_a,
             n_b,

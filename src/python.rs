@@ -3412,7 +3412,7 @@ fn cluster_gradient_scale(
         return Ok(1.0);
     }
 
-    let step = f64::EPSILON.cbrt() * (1.0 + probe[index].abs());
+    let step = rgsafemath_core::cbrt_certified(f64::EPSILON) * (1.0 + probe[index].abs());
     let mut plus = probe.to_vec();
     let mut minus = probe.to_vec();
     plus[index] += step;
@@ -3441,7 +3441,10 @@ fn cluster_gradient_scale(
 }
 
 fn cluster_bounds(n: usize, dim: usize, length_scale: f64) -> Bounds<f64> {
-    let extent = 4.0 * 2.0_f64.powf(1.0 / 6.0) * (n as f64).cbrt() * length_scale;
+    let extent = 4.0
+        * rgsafemath_core::pow_certified(2.0_f64, 1.0 / 6.0)
+        * rgsafemath_core::cbrt_certified(n as f64)
+        * length_scale;
     Bounds::new(
         Array1::from_elem(dim, -extent),
         Array1::from_elem(dim, extent),
@@ -3747,9 +3750,10 @@ fn rigid_probe(
     } else {
         for i in 0..n {
             let angle = i as f64 * 2.399963229728653;
-            let radius = cfg.container.max(1.0) * ((i as f64 + 0.5) / n as f64).cbrt();
-            block[3 * i] = radius * angle.cos();
-            block[3 * i + 1] = radius * angle.sin();
+            let radius = cfg.container.max(1.0)
+                * rgsafemath_core::cbrt_certified((i as f64 + 0.5) / n as f64);
+            block[3 * i] = radius * rgsafemath_core::cos_certified(angle);
+            block[3 * i + 1] = radius * rgsafemath_core::sin_certified(angle);
         }
     }
     for i in 0..n {

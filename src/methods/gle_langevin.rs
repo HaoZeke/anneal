@@ -298,7 +298,7 @@ where
     if !min_width.is_finite() || min_width <= 0.0 {
         return unit_gle_preconditioner(dim, fallback);
     }
-    let step = (f64::EPSILON.cbrt() * min_width).max(f64::EPSILON.sqrt());
+    let step = (rgsafemath_core::cbrt_certified(f64::EPSILON) * min_width).max(f64::EPSILON.sqrt());
     let mut curvature_sum = Array1::<f64>::zeros(dim);
     let mut used = 0usize;
     let mut n_grads = 0usize;
@@ -385,7 +385,7 @@ where
     let low = &bounds.low;
     let high = &bounds.high;
     let center = (low + high) * 0.5;
-    let rel_step = f64::EPSILON.cbrt();
+    let rel_step = rgsafemath_core::cbrt_certified(f64::EPSILON);
     let min_step = f64::EPSILON.sqrt();
     let mut frequencies = Vec::with_capacity(dim);
     let mut n_grads = 0;
@@ -540,7 +540,7 @@ where
             break;
         }
         let frac = epoch as f64 / (n_epochs.max(2) - 1) as f64;
-        let temperature = t_hi * (t_lo / t_hi).powf(frac);
+        let temperature = t_hi * rgsafemath_core::pow_certified(t_lo / t_hi, frac);
         stepper.set_temperature(temperature);
         for _ in 0..steps {
             if crate::caller_stop::raised() {

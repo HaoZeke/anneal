@@ -13,7 +13,7 @@ exclude = ["vendor/nng", "vendor/nng-sys", "vendor/metatensor-sys"]
 
 # The one handwritten package version. Member crates inherit it.
 [workspace.package]
-version = "0.17.2"
+version = "0.18.0"
 rust-version = "1.91.1"
 
 [package]
@@ -171,7 +171,7 @@ rgconf = { version = "0.10.0", optional = true }
 # The Thomson cover is pinned to one bit pattern. The `arch` feature
 # switches sqrt and fma to the host, so both targets use the soft path.
 libm = { version = "0.2.16", default-features = false }
-rgsafemath-core = "0.20.7"
+rgsafemath-core = "0.25"
 rgpot-pair = "4.1.1"
 
 [dev-dependencies]
@@ -282,6 +282,9 @@ harness = false
 [[example]]
 name = "h2h_sc"
 required-features = ["rgpot-ex"]
+
+[lints.clippy]
+disallowed_methods = "allow"
 
 [[example]]
 name = "h2h_covalent"

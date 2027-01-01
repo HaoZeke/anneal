@@ -51,7 +51,7 @@ impl PopulationAnneal {
             step: 0.38,
             quench_reserve_per_walker: 500,
             quench_steps: 3000,
-            radius: 2.5 * (n as f64).cbrt(),
+            radius: 2.5 * rgsafemath_core::cbrt_certified(n as f64),
             min_separation: 0.9,
         }
     }
@@ -109,7 +109,7 @@ fn effective_sample_size(shifted: &[f64], dbeta: f64) -> f64 {
     let mut total = 0.0;
     let mut weights = Vec::with_capacity(shifted.len());
     for energy in shifted {
-        let weight = (-dbeta * energy).exp();
+        let weight = rgsafemath_core::exp_certified(-dbeta * energy);
         if !weight.is_finite() {
             return 0.0;
         }
@@ -197,7 +197,8 @@ where
                 continue;
             };
             let accept = proposed <= *energy
-                || rng.random::<f64>() < (-(proposed - *energy) / temperature).exp();
+                || rng.random::<f64>()
+                    < rgsafemath_core::exp_certified(-(proposed - *energy) / temperature);
             if accept {
                 trial_states.push(proposal);
                 trial_energies.push(proposed);
@@ -217,7 +218,7 @@ where
             let floor = energies.iter().copied().fold(f64::INFINITY, f64::min);
             let weights: Vec<f64> = energies
                 .iter()
-                .map(|energy| (-(beta - previous) * (energy - floor)).exp())
+                .map(|energy| rgsafemath_core::exp_certified(-(beta - previous) * (energy - floor)))
                 .collect();
             let index = draw_indices(&weights, states.len(), rng);
             let next_states: Vec<Array1<f64>> = index.iter().map(|i| states[*i].clone()).collect();

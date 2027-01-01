@@ -153,37 +153,6 @@ impl MoveKernel<f64> for Cauchy {
     }
 }
 
-/// `ln Gamma(x)` for real `x > 0`: the Lanczos approximation (g = 7, n = 9,
-/// accurate to ~1e-13) summed in logarithms, so it stays finite where
-/// `Gamma(x)` itself overflows (`x` beyond about 171). Near `q_v = 1` the
-/// visiting scale needs `ln Gamma(1 / (q_v - 1) - 1/2)` for arguments in the
-/// thousands.
-fn ln_gamma(x: f64) -> f64 {
-    const G: f64 = 7.0;
-    const C: [f64; 9] = [
-        0.999_999_999_999_809_9,
-        676.520_368_121_885_1,
-        -1_259.139_216_722_402_8,
-        771.323_428_777_653_1,
-        -176.615_029_162_140_6,
-        12.507_343_278_686_905,
-        -0.138_571_095_265_720_12,
-        9.984_369_578_019_572e-6,
-        1.505_632_735_149_311_6e-7,
-    ];
-    if x < 0.5 {
-        let pi = std::f64::consts::PI;
-        return pi.ln() - (pi * x).sin().abs().ln() - ln_gamma(1.0 - x);
-    }
-    let x = x - 1.0;
-    let mut a = C[0];
-    let t = x + G + 0.5;
-    for (i, &c) in C.iter().enumerate().skip(1) {
-        a += c / (x + i as f64);
-    }
-    0.5 * (2.0 * std::f64::consts::PI).ln() + (x + 0.5) * t.ln() - t + a.ln()
-}
-
 /// Generalized (Tsallis) simulated-annealing visiting kernel
 /// (doi:10.1016/S0378-4371(96)00271-3), tail index `q_v in (1, 3)`.
 ///
@@ -251,14 +220,17 @@ impl TsallisVisit {
     fn log_sigma(&self, t: f64) -> f64 {
         let qv = self.q_v;
         // SciPy dual_annealing VisitingDistribution constants (qv-dependent).
-        let ln_factor2 = (4.0 - qv) * (qv - 1.0).ln();
+        let ln_factor2 = (4.0 - qv) * rgsafemath_core::ln_certified(qv - 1.0);
         let ln_factor3 = (2.0 - qv) / (qv - 1.0) * std::f64::consts::LN_2;
-        let ln_factor4_p =
-            0.5 * std::f64::consts::PI.ln() + ln_factor2 - ln_factor3 - (3.0 - qv).ln();
+        let ln_factor4_p = 0.5 * rgsafemath_core::ln_certified(std::f64::consts::PI) + ln_factor2
+            - ln_factor3
+            - rgsafemath_core::ln_certified(3.0 - qv);
         // factor6 = pi (1-f5) / sin(pi(1-f5)) / Gamma(2-f5) = Gamma(f5) by Euler reflection.
         let factor5 = 1.0 / (qv - 1.0) - 0.5;
-        let ln_factor6 = ln_gamma(factor5);
-        let ln_factor1 = t.ln() / (qv - 1.0);
+        // It is positive for q_v in (1, 3) and reaches 1e4 at q_v = 1.0001,
+        // where Gamma(f5) overflows and its logarithm does not.
+        let ln_factor6 = rgsafemath_core::ln_gamma_certified(factor5);
+        let ln_factor1 = rgsafemath_core::ln_certified(t) / (qv - 1.0);
         let exponent = (qv - 1.0) / (3.0 - qv);
         exponent * (ln_factor4_p + ln_factor1 - ln_factor6)
     }
@@ -268,7 +240,7 @@ impl TsallisVisit {
         let exponent = (self.q_v - 1.0) / (3.0 - self.q_v);
         let ln_sigma = self.log_sigma(t);
         let scale = if ln_sigma.is_finite() {
-            ln_sigma.exp()
+            rgsafemath_core::exp_certified(ln_sigma)
         } else {
             0.0
         };
@@ -284,14 +256,15 @@ impl MoveKernel<f64> for TsallisVisit {
     fn propose<R: Rng + ?Sized>(&self, i: ArrayView1<f64>, t: f64, rng: &mut R) -> Array1<f64> {
         let parameters = self.parameters(t);
         let ln_sigma = self.log_sigma(t);
-        let ln_tail = VISIT_TAIL_LIMIT.ln();
+        let ln_tail = rgsafemath_core::ln_certified(VISIT_TAIL_LIMIT);
         let normal = NormalDist::new(0.0, 1.0).unwrap_or_else(|err| panic!("std normal: {err}"));
         Array1::from_iter(i.iter().map(|&xi| {
             let x: f64 = normal.sample(rng);
             let y: f64 = normal.sample(rng);
             // The prepared scale and exponent are the visiting step. The
             // logarithm is the same product when that form underflows.
-            let direct = parameters.scale * x / y.abs().powf(parameters.exponent);
+            let direct =
+                parameters.scale * x / rgsafemath_core::pow_certified(y.abs(), parameters.exponent);
             let step = if parameters.scale.is_finite()
                 && parameters.scale > 0.0
                 && direct.is_finite()
@@ -299,11 +272,12 @@ impl MoveKernel<f64> for TsallisVisit {
             {
                 direct
             } else {
-                let ln_v = ln_sigma + x.abs().ln() - parameters.exponent * y.abs().ln();
+                let ln_v = ln_sigma + rgsafemath_core::ln_certified(x.abs())
+                    - parameters.exponent * rgsafemath_core::ln_certified(y.abs());
                 let magnitude = if ln_v.is_nan() || ln_v > ln_tail {
                     VISIT_TAIL_LIMIT * rng.random::<f64>()
                 } else {
-                    ln_v.exp()
+                    rgsafemath_core::exp_certified(ln_v)
                 };
                 magnitude.copysign(x)
             };
@@ -648,6 +622,24 @@ mod tests {
     }
 
     #[test]
+    fn visiting_scale_matches_reference_values() {
+        // sigma(T = 1) from mpmath at 60 digits.
+        for &(q_v, expected) in &[
+            (1.0001_f64, 0.011_644_693_014_878_239_f64),
+            (1.5, 0.490_280_458_905_48),
+            (2.0, 1.0),
+            (2.62, 5.157_609_336_655_199),
+            (2.9, 230.651_223_872_862_1),
+        ] {
+            let got = TsallisVisit::new(q_v).parameters(1.0).scale;
+            assert!(
+                ((got - expected) / expected).abs() < 1e-13,
+                "sigma at q_v = {q_v} is {got:e}, expected {expected:e}"
+            );
+        }
+    }
+
+    #[test]
     fn ln_gamma_matches_gamma_and_survives_overflow() {
         // Reference values of ln Gamma(x) from libm's lgamma.
         let reference = [
@@ -661,7 +653,7 @@ mod tests {
             (2000.0, 13198.923448054265),
         ];
         for (x, expected) in reference {
-            let got = ln_gamma(x);
+            let got = rgsafemath_core::ln_gamma_certified(x);
             assert!(
                 (got - expected).abs() < 1e-10 * (1.0 + expected.abs()),
                 "ln_gamma({x}) = {got}, expected {expected}"

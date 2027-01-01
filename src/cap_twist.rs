@@ -96,7 +96,7 @@ fn turn(
         .min_by(f64::total_cmp)?;
     let cut = 0.5 * layer * scale;
     let sign = if forward { 1.0 } else { -1.0 };
-    let (s, c) = (sign * std::f64::consts::PI / order as f64).sin_cos();
+    let (s, c) = rgsafemath_core::sincos_certified(sign * std::f64::consts::PI / order as f64);
     let mut out = x.to_owned();
     let mut moved = 0usize;
     for j in 0..n {
@@ -158,7 +158,7 @@ fn local_axis(shell: &[[f64; 3]]) -> Option<([f64; 3], usize)> {
         let axis = scaled(raw, 1.0 / norm);
         for order in ORDERS {
             let angle = 2.0 * std::f64::consts::PI / order as f64;
-            let (s, c) = angle.sin_cos();
+            let (s, c) = rgsafemath_core::sincos_certified(angle);
             let rotated: Vec<[f64; 3]> = shell.iter().map(|q| rotate(*q, axis, s, c)).collect();
             let Some(score) = bijective_misfit(&rotated, shell, AXIS_MISFIT) else {
                 continue;

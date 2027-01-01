@@ -25,7 +25,8 @@ impl Temperatures {
             .as_ref()
             .map_or(1.0, AdaptiveHeight::gap_estimate)
             .max(1e-12);
-        scale * 5.0 * std::f64::consts::LN_2 / (generation as f64 + 1.0).ln().max(1e-12)
+        scale * 5.0 * std::f64::consts::LN_2
+            / rgsafemath_core::ln_certified(generation as f64 + 1.0).max(1e-12)
     }
 
     /// One finite raw excursion supplies evidence, including rejected trials.

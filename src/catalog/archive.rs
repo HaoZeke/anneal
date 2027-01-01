@@ -339,7 +339,7 @@ fn sample_gamma<R: Rng + ?Sized>(shape: f64, rng: &mut R) -> f64 {
     if shape < 1.0 {
         let boosted = sample_gamma(shape + 1.0, rng);
         let u: f64 = rng.random::<f64>().max(f64::MIN_POSITIVE);
-        return boosted * u.powf(1.0 / shape);
+        return boosted * rgsafemath_core::pow_certified(u, 1.0 / shape);
     }
     let d = shape - 1.0 / 3.0;
     let c = 1.0 / (9.0 * d).sqrt();
@@ -347,14 +347,17 @@ fn sample_gamma<R: Rng + ?Sized>(shape: f64, rng: &mut R) -> f64 {
         // Box-Muller for the standard normal the method needs.
         let u1: f64 = rng.random::<f64>().max(f64::MIN_POSITIVE);
         let u2: f64 = rng.random::<f64>();
-        let normal = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+        let normal = (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+            * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * u2);
         let v = 1.0 + c * normal;
         if v <= 0.0 {
             continue;
         }
         let v = v * v * v;
         let u: f64 = rng.random::<f64>().max(f64::MIN_POSITIVE);
-        if u.ln() < 0.5 * normal * normal + d - d * v + d * v.ln() {
+        if rgsafemath_core::ln_certified(u)
+            < 0.5 * normal * normal + d - d * v + d * rgsafemath_core::ln_certified(v)
+        {
             return d * v;
         }
     }

@@ -214,7 +214,11 @@ fn residual_start<R: Rng + ?Sized>(
             let th = rng.random::<f64>() * std::f64::consts::TAU;
             let ct = 2.0 * rng.random::<f64>() - 1.0;
             let st = (1.0 - ct * ct).sqrt();
-            let new_c = [r * st * th.cos(), r * st * th.sin(), r * ct];
+            let new_c = [
+                r * st * rgsafemath_core::cos_certified(th),
+                r * st * rgsafemath_core::sin_certified(th),
+                r * ct,
+            ];
             let n = atoms.len() as f64;
             let mut com = [0.0; 3];
             for &i in atoms {

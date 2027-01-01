@@ -26,5 +26,5 @@ python = []
 graphkey = ["anneal-core/graphkey"]
 
 [dependencies]
-anneal-core = { version = "0.17.2", path = "../..", default-features = false, features = ["python-host"] }
+anneal-core = { version = "0.18.0", path = "../..", default-features = false, features = ["python-host"] }
 pyo3 = { version = "0.26", features = ["extension-module", "abi3-py310"] }

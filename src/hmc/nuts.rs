@@ -187,7 +187,7 @@ where
     };
     let log_w_sum = log_sum_exp(sub1.log_w_sum, sub2.log_w_sum);
     // Progressive multinomial: pick sub2's candidate with prob exp(lw2 - log_w_sum).
-    let p_pick_sub2 = (sub2.log_w_sum - log_w_sum).exp();
+    let p_pick_sub2 = rgsafemath_core::exp_certified(sub2.log_w_sum - log_w_sum);
     let u: f64 = rng.random();
     let candidate = if u < p_pick_sub2 {
         sub2.candidate
@@ -257,7 +257,7 @@ where
             break;
         }
         // Progressive multinomial across the doubling.
-        let p_pick_new = (sub.log_w_sum - log_w_sum).exp().min(1.0);
+        let p_pick_new = rgsafemath_core::exp_certified(sub.log_w_sum - log_w_sum).min(1.0);
         let u_pick: f64 = rng.random();
         if u_pick < p_pick_new {
             candidate = sub.candidate.clone();

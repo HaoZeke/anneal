@@ -142,7 +142,8 @@ pub(super) fn walk_armed_rigid_archive(
             branch_best = quenched;
         }
         let rise = (quenched - side_energy) / cfg.temperature.max(1e-12);
-        let accept = rise <= 0.0 || side_rng.random::<f64>() < (-rise).exp();
+        let accept =
+            rise <= 0.0 || side_rng.random::<f64>() < rgsafemath_core::exp_certified(-rise);
         bandit.update(arm, improved);
         if accept {
             side_energy = quenched;

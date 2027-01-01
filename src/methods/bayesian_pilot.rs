@@ -135,12 +135,14 @@ pub fn empirical_prior_from_observations(
         let min = finite_best.iter().copied().fold(f64::INFINITY, f64::min);
         (max, (max - min).max(1e-12))
     };
-    let target_logit = (TARGET_ACCEPT_RATE / (1.0 - TARGET_ACCEPT_RATE)).ln();
+    let target_logit =
+        rgsafemath_core::ln_certified(TARGET_ACCEPT_RATE / (1.0 - TARGET_ACCEPT_RATE));
     let mut scored: Vec<(f64, &PilotObservation)> = observations
         .iter()
         .map(|o| {
             let a = o.accept_rate.clamp(1e-6, 1.0 - 1e-6);
-            let accept_score = ((a / (1.0 - a)).ln() - target_logit).powi(2);
+            let accept_score =
+                (rgsafemath_core::ln_certified(a / (1.0 - a)) - target_logit).powi(2);
             let improvement_score = if o.best_val.is_finite() {
                 let normalized = (best_max - o.best_val) / best_range;
                 (1.0 - normalized).powi(2)
@@ -166,7 +168,7 @@ pub fn empirical_prior_from_observations(
     let (log_t_mean, log_t_sd) = moments(
         selected
             .iter()
-            .map(|(_, o)| o.t_init.max(1e-12).ln())
+            .map(|(_, o)| rgsafemath_core::ln_certified(o.t_init.max(1e-12)))
             .collect(),
         fallback.log_t_init_mean,
         fallback.log_t_init_sd,
@@ -174,7 +176,7 @@ pub fn empirical_prior_from_observations(
     let (log_sigma_mean, log_sigma_sd) = moments(
         selected
             .iter()
-            .map(|(_, o)| o.sigma.max(1e-12).ln())
+            .map(|(_, o)| rgsafemath_core::ln_certified(o.sigma.max(1e-12)))
             .collect(),
         fallback.log_sigma_mean,
         fallback.log_sigma_sd,
@@ -199,10 +201,12 @@ fn sample_prior(prior: &PilotPrior, rng: &mut StdRng) -> (f64, f64, f64) {
     // Box-Muller for two log-Normals
     let u1: f64 = rng.random();
     let u2: f64 = rng.random();
-    let z1 = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+    let z1 = (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+        * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * u2);
     let u3: f64 = rng.random();
     let u4: f64 = rng.random();
-    let z2 = (-2.0 * u3.ln()).sqrt() * (2.0 * std::f64::consts::PI * u4).cos();
+    let z2 = (-2.0 * rgsafemath_core::ln_certified(u3)).sqrt()
+        * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * u4);
     let log_t = prior.log_t_init_mean + prior.log_t_init_sd * z1;
     let log_s = prior.log_sigma_mean + prior.log_sigma_sd * z2;
 
@@ -211,14 +215,19 @@ fn sample_prior(prior: &PilotPrior, rng: &mut StdRng) -> (f64, f64, f64) {
     loop {
         let u5: f64 = rng.random();
         let u6: f64 = rng.random();
-        let z3 = (-2.0 * u5.ln()).sqrt() * (2.0 * std::f64::consts::PI * u6).cos();
+        let z3 = (-2.0 * rgsafemath_core::ln_certified(u5)).sqrt()
+            * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * u6);
         q_v = prior.q_v_mean + prior.q_v_sd * z3;
         if q_v > Q_V_MIN && q_v < Q_V_MAX {
             break;
         }
     }
 
-    (log_t.exp(), log_s.exp(), q_v)
+    (
+        rgsafemath_core::exp_certified(log_t),
+        rgsafemath_core::exp_certified(log_s),
+        q_v,
+    )
 }
 
 /// Negative log-posterior on `(log T_0, log sigma, q_v)` given pilot
@@ -249,16 +258,17 @@ fn neg_log_posterior(
     let mut total_weight = 0.0;
     let mut weighted_accept = 0.0;
     let mut weighted_improve = 0.0;
-    let logit_target = (TARGET_ACCEPT_RATE).ln() - (1.0 - TARGET_ACCEPT_RATE).ln();
+    let logit_target = rgsafemath_core::ln_certified(TARGET_ACCEPT_RATE)
+        - rgsafemath_core::ln_certified(1.0 - TARGET_ACCEPT_RATE);
     for o in obs {
-        let dx = log_t_init - o.t_init.ln();
-        let dy = log_sigma - o.sigma.ln();
+        let dx = log_t_init - rgsafemath_core::ln_certified(o.t_init);
+        let dy = log_sigma - rgsafemath_core::ln_certified(o.sigma);
         let dz = (q_v - o.q_v) / 0.5; // q_v bandwidth = 0.5 (linear scale)
         let dist2 = dx * dx + dy * dy + dz * dz;
-        let w = (-0.5 * dist2 / 0.5).exp(); // bandwidth 0.5 in (log T, log sigma, scaled q_v)
+        let w = rgsafemath_core::exp_certified(-0.5 * dist2 / 0.5); // bandwidth 0.5 in (log T, log sigma, scaled q_v)
         total_weight += w;
         let a = o.accept_rate.clamp(1e-6, 1.0 - 1e-6);
-        let logit_r = a.ln() - (1.0 - a).ln();
+        let logit_r = rgsafemath_core::ln_certified(a) - rgsafemath_core::ln_certified(1.0 - a);
         weighted_accept += w * (logit_r - logit_target).powi(2);
         let norm_improve = (best_val_ref - o.best_val) / bv_range;
         weighted_improve += w * (1.0 - norm_improve).powi(2);
@@ -342,8 +352,8 @@ pub fn fit_laplace(obs: &[PilotObservation], prior: &PilotPrior) -> LaplacePoste
     };
 
     LaplacePosterior {
-        t_init_map: best.0.exp(),
-        sigma_map: best.1.exp(),
+        t_init_map: rgsafemath_core::exp_certified(best.0),
+        sigma_map: rgsafemath_core::exp_certified(best.1),
         q_v_map: best.2,
         log_t_init_sd,
         log_sigma_sd,
@@ -364,8 +374,8 @@ pub fn fit_laplace_skew_corrected(
         .fold(f64::NEG_INFINITY, f64::max);
     let h = 1e-3;
     let mut params = [
-        posterior.t_init_map.ln(),
-        posterior.sigma_map.ln(),
+        rgsafemath_core::ln_certified(posterior.t_init_map),
+        rgsafemath_core::ln_certified(posterior.sigma_map),
         posterior.q_v_map,
     ];
     let curvatures = [
@@ -397,8 +407,8 @@ pub fn fit_laplace_skew_corrected(
         }
     }
     params[2] = params[2].clamp(Q_V_MIN + 1e-9, Q_V_MAX - 1e-9);
-    posterior.t_init_map = params[0].exp();
-    posterior.sigma_map = params[1].exp();
+    posterior.t_init_map = rgsafemath_core::exp_certified(params[0]);
+    posterior.sigma_map = rgsafemath_core::exp_certified(params[1]);
     posterior.q_v_map = params[2];
     posterior.neg_log_post_map =
         neg_log_posterior(params[0], params[1], params[2], obs, prior, best_val_ref);
@@ -451,7 +461,11 @@ pub fn pilot_draws_qmc(prior: &PilotPrior, n_pilot: usize, seed: u64) -> Vec<(f6
             let log_t = prior.log_t_init_mean + prior.log_t_init_sd * (-3.0 + 6.0 * u0);
             let log_sigma = prior.log_sigma_mean + prior.log_sigma_sd * (-3.0 + 6.0 * u1);
             let q_v = q_lo + (q_hi - q_lo) * u2;
-            (log_t.exp(), log_sigma.exp(), q_v)
+            (
+                rgsafemath_core::exp_certified(log_t),
+                rgsafemath_core::exp_certified(log_sigma),
+                q_v,
+            )
         })
         .collect()
 }

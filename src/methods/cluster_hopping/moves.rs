@@ -1150,7 +1150,7 @@ pub fn turn_bond(x: &mut Array1<f64>, bond: &RotatableBond, angle: f64) {
     for v in axis.iter_mut() {
         *v /= norm;
     }
-    let (sa, ca) = angle.sin_cos();
+    let (sa, ca) = rgsafemath_core::sincos_certified(angle);
     for &a in bond.side.iter().filter(|&&a| a != bond.pivot) {
         let p = [
             x[3 * a] - origin[0],
@@ -1462,7 +1462,7 @@ pub(super) fn group_relocate<R: Rng + ?Sized>(
     // and keeps the code free of quaternion machinery.
     let axis = dir;
     let angle = rng.random::<f64>() * std::f64::consts::TAU;
-    let (sa, ca) = angle.sin_cos();
+    let (sa, ca) = rgsafemath_core::sincos_certified(angle);
     for &a in atoms {
         if a >= n {
             continue;
@@ -2164,7 +2164,7 @@ impl ClusterMove {
                 // A modest rotation, half a radian at most, so the shake stays
                 // a shake rather than a relocation.
                 let angle = rng.random::<f64>() - 0.5;
-                let (sa, ca) = angle.sin_cos();
+                let (sa, ca) = rgsafemath_core::sincos_certified(angle);
                 let n = x.len() / 3;
                 for &a in atoms {
                     if a >= n {
@@ -2503,7 +2503,7 @@ impl ClusterMove {
                         ];
                         for spoke in 0..8 {
                             let angle = spoke as f64 * std::f64::consts::TAU / 8.0;
-                            let (s, c) = angle.sin_cos();
+                            let (s, c) = rgsafemath_core::sincos_certified(angle);
                             let candidate = [
                                 centres[anchor][0]
                                     + (outward[0] * 0.35
@@ -2769,7 +2769,7 @@ fn random_unit_vector<R: Rng + ?Sized>(rng: &mut R) -> [f64; 3] {
     let z = rng.random::<f64>().mul_add(2.0, -1.0);
     let phi = rng.random::<f64>() * std::f64::consts::TAU;
     let radial = (1.0 - z * z).max(0.0).sqrt();
-    let (s, c) = phi.sin_cos();
+    let (s, c) = rgsafemath_core::sincos_certified(phi);
     [radial * c, radial * s, z]
 }
 
@@ -2836,7 +2836,7 @@ fn quat_to_aa(qin: [f64; 4]) -> [f64; 3] {
             *component /= norm;
         }
     }
-    let theta = 2.0 * q[0].clamp(-1.0, 1.0).acos();
+    let theta = 2.0 * rgsafemath_core::acos_certified(q[0].clamp(-1.0, 1.0));
     let s = (1.0 - q[0] * q[0]).max(0.0).sqrt();
     if s < 1.0e-6 {
         [2.0 * q[1], 2.0 * q[2], 2.0 * q[3]]
@@ -2856,7 +2856,7 @@ fn orientation_increment_angle(before: [f64; 3], after: [f64; 3]) -> f64 {
     let q_after = aa_to_quat([-after[0], -after[1], -after[2]]);
     let conj = [q_before[0], -q_before[1], -q_before[2], -q_before[3]];
     let relative = quat_mul(q_after, conj);
-    2.0 * relative[0].abs().clamp(0.0, 1.0).acos()
+    2.0 * rgsafemath_core::acos_certified(relative[0].abs().clamp(0.0, 1.0))
 }
 
 fn haar_rotation<R: Rng + ?Sized>(rng: &mut R) -> [[f64; 3]; 3] {
@@ -2865,8 +2865,8 @@ fn haar_rotation<R: Rng + ?Sized>(rng: &mut R) -> [[f64; 3]; 3] {
     let u3 = rng.random::<f64>() * std::f64::consts::TAU;
     let a = (1.0 - u1).sqrt();
     let b = u1.sqrt();
-    let (s2, c2) = u2.sin_cos();
-    let (s3, c3) = u3.sin_cos();
+    let (s2, c2) = rgsafemath_core::sincos_certified(u2);
+    let (s3, c3) = rgsafemath_core::sincos_certified(u3);
     let (x, y, z, w) = (a * s2, a * c2, b * s3, b * c3);
     [
         [
@@ -2906,7 +2906,8 @@ pub(crate) fn plane_rearrangement<R: Rng + ?Sized>(
     for component in &mut normal {
         let u: f64 = rng.random::<f64>().max(1e-12);
         let v: f64 = rng.random();
-        *component = (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos();
+        *component = (-2.0 * rgsafemath_core::ln_certified(u)).sqrt()
+            * rgsafemath_core::cos_certified(std::f64::consts::TAU * v);
     }
     let norm = (normal.iter().map(|value| value * value).sum::<f64>()).sqrt();
     if norm < 1e-12 {
@@ -3029,7 +3030,8 @@ pub(crate) fn plane_cuts<R: Rng + ?Sized>(
     for component in &mut normal {
         let u: f64 = rng.random::<f64>().max(1e-12);
         let v: f64 = rng.random();
-        *component = (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos();
+        *component = (-2.0 * rgsafemath_core::ln_certified(u)).sqrt()
+            * rgsafemath_core::cos_certified(std::f64::consts::TAU * v);
     }
     let norm = (normal.iter().map(|value| value * value).sum::<f64>()).sqrt();
     if norm < 1e-12 {
@@ -3118,7 +3120,7 @@ fn plane_cut(
             }
         }
     } else {
-        let (sine, cosine) = angle.sin_cos();
+        let (sine, cosine) = rgsafemath_core::sincos_certified(angle);
         let mut pivot = [0.0_f64; 3];
         for &index in &chosen {
             for axis in 0..3 {

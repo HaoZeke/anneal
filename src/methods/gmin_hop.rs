@@ -174,7 +174,7 @@ impl Config {
             pool_tol: 1e-3,
             patience: 300,
             reseed_every: 1,
-            container: 1.45 * (n as f64 / 0.6).cbrt() + 4.0,
+            container: 1.45 * rgsafemath_core::cbrt_certified(n as f64 / 0.6) + 4.0,
             min_sep: 2.4,
         }
     }
@@ -182,7 +182,7 @@ impl Config {
 
 /// Radius of a close-packed sphere of `n` unit-diameter atoms.
 fn compact_radius(n: usize) -> f64 {
-    0.5 * (n as f64 / 0.74).cbrt()
+    0.5 * rgsafemath_core::cbrt_certified(n as f64 / 0.74)
 }
 
 /// Random atoms in a compact sphere, no two closer than 0.8.
@@ -347,7 +347,8 @@ where
         }
         let accept = inside
             && (e_new <= energy
-                || rng.random::<f64>() < (-(e_new - energy) / cfg.temperature).exp());
+                || rng.random::<f64>()
+                    < rgsafemath_core::exp_certified(-(e_new - energy) / cfg.temperature));
         if proposal == Proposal::Kick {
             kick_window.0 += 1;
             kick_window.1 += usize::from(accept);
@@ -830,10 +831,10 @@ fn random_rotation<R: Rng + ?Sized>(rng: &mut R) -> [[f64; 3]; 3] {
     let tau = std::f64::consts::TAU;
     let (a, b) = ((1.0 - u1).sqrt(), u1.sqrt());
     let (w, x, y, z) = (
-        b * (tau * u3).cos(),
-        a * (tau * u2).sin(),
-        a * (tau * u2).cos(),
-        b * (tau * u3).sin(),
+        b * rgsafemath_core::cos_certified(tau * u3),
+        a * rgsafemath_core::sin_certified(tau * u2),
+        a * rgsafemath_core::cos_certified(tau * u2),
+        b * rgsafemath_core::sin_certified(tau * u3),
     );
     [
         [

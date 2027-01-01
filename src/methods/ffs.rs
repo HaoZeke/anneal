@@ -133,7 +133,8 @@ pub fn ffs_descent(
                     continue;
                 }
                 let draw = crate::allocate::beta_draw(s.a, s.b, &mut rng);
-                let score = draw.max(1e-12).ln() - (s.e - best) / cfg.temperature;
+                let score =
+                    rgsafemath_core::ln_certified(draw.max(1e-12)) - (s.e - best) / cfg.temperature;
                 if score > best_score {
                     best_score = score;
                     best_key = Some(*k);

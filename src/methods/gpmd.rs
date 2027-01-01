@@ -57,7 +57,8 @@ fn work(n_evals: usize, n_grads: usize) -> usize {
 fn gaussian<R: Rng>(rng: &mut R) -> f64 {
     let u1 = rng.random::<f64>().max(1e-12);
     let u2 = rng.random::<f64>();
-    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    (-2.0 * rgsafemath_core::ln_certified(u1)).sqrt()
+        * rgsafemath_core::cos_certified(2.0 * std::f64::consts::PI * u2)
 }
 
 /// Temperature law (A1): T = θ⋆ · max(f − f_best, ε) / d.
@@ -165,7 +166,7 @@ where
         }
         width_mean = (width_mean / dim as f64).max(1e-12);
         let sigma0 = (0.2 * width_mean / (dim as f64).sqrt()).max(SIGMA_FLOOR_FRAC * width_mean);
-        let sigma = (sigma0 * log_scale.exp()).max(1e-14);
+        let sigma = (sigma0 * rgsafemath_core::exp_certified(log_scale)).max(1e-14);
 
         // Draw proposal: isotropic until enough observations, else cov.
         let mut y = x.clone();
@@ -206,7 +207,7 @@ where
             true
         } else {
             let t_use = t.max(1e-300);
-            rng.random::<f64>() < (-delta / t_use).exp()
+            rng.random::<f64>() < rgsafemath_core::exp_certified(-delta / t_use)
         };
         // Robbins–Monro on log scale toward ALPHA_TARGET.
         rm_n += 1;

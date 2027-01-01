@@ -289,7 +289,7 @@ pub fn spread_of(samples: &[Descent], alpha: f64, floor: f64, iters: usize) -> O
         .map(|s| {
             let p = depth_with(s.x.view(), s.n(), s.gradient.view(), iters, shape);
             if p > 0.0 && p.is_finite() {
-                Some(p.ln() - s.observed.ln())
+                Some(rgsafemath_core::ln_certified(p) - rgsafemath_core::ln_certified(s.observed))
             } else {
                 None
             }
@@ -305,7 +305,7 @@ pub fn spread_of(samples: &[Descent], alpha: f64, floor: f64, iters: usize) -> O
     let deviations: Vec<f64> = logs.iter().map(|l| (l - mu).abs()).collect();
     Some(Calibration {
         params: ModelParams {
-            k0: mu.exp(),
+            k0: rgsafemath_core::exp_certified(mu),
             alpha,
             floor,
         },
@@ -341,8 +341,14 @@ pub fn calibrate(samples: &[Descent], iters: usize) -> Option<Calibration> {
         spread_of(samples, alpha, floor, iters).map_or(f64::INFINITY, |c| c.spread)
     };
 
-    let (la, lb) = (ALPHA_LO.ln(), ALPHA_HI.ln());
-    let (lf, lg) = (FLOOR_LO.ln(), FLOOR_HI.ln());
+    let (la, lb) = (
+        rgsafemath_core::ln_certified(ALPHA_LO),
+        rgsafemath_core::ln_certified(ALPHA_HI),
+    );
+    let (lf, lg) = (
+        rgsafemath_core::ln_certified(FLOOR_LO),
+        rgsafemath_core::ln_certified(FLOOR_HI),
+    );
     let (mut a0, mut a1) = (la, lb);
     let (mut f0, mut f1) = (lf, lg);
     let mut best = (f64::INFINITY, ALPHA_LO, FLOOR_LO);
@@ -352,8 +358,10 @@ pub fn calibrate(samples: &[Descent], iters: usize) -> Option<Calibration> {
         let level: Vec<(f64, f64, f64)> = (0..GRID * GRID)
             .into_par_iter()
             .map(|k| {
-                let alpha = (a0 + (a1 - a0) * (k / GRID) as f64 / step).exp();
-                let floor = (f0 + (f1 - f0) * (k % GRID) as f64 / step).exp();
+                let alpha =
+                    rgsafemath_core::exp_certified(a0 + (a1 - a0) * (k / GRID) as f64 / step);
+                let floor =
+                    rgsafemath_core::exp_certified(f0 + (f1 - f0) * (k % GRID) as f64 / step);
                 (objective(alpha, floor), alpha, floor)
             })
             .collect();
@@ -369,10 +377,10 @@ pub fn calibrate(samples: &[Descent], iters: usize) -> Option<Calibration> {
         // are physical in, so a minimum sitting on a face stays reachable.
         let half_a = (a1 - a0) / step;
         let half_f = (f1 - f0) / step;
-        a0 = (best.1.ln() - half_a).max(la);
-        a1 = (best.1.ln() + half_a).min(lb);
-        f0 = (best.2.ln() - half_f).max(lf);
-        f1 = (best.2.ln() + half_f).min(lg);
+        a0 = (rgsafemath_core::ln_certified(best.1) - half_a).max(la);
+        a1 = (rgsafemath_core::ln_certified(best.1) + half_a).min(lb);
+        f0 = (rgsafemath_core::ln_certified(best.2) - half_f).max(lf);
+        f1 = (rgsafemath_core::ln_certified(best.2) + half_f).min(lg);
     }
 
     // The floor is flat over decades when the sample's gradients do not excite

@@ -1,5 +1,7 @@
 #![warn(missing_docs)]
 #![cfg_attr(doc, deny(missing_docs))]
+#![cfg_attr(not(test), deny(clippy::disallowed_methods))]
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
 // Fixed-axis tensor contractions are written with index notation so each loop
 // follows the corresponding equation and preserves its bounds visibly.
 #![allow(clippy::needless_range_loop)]

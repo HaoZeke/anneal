@@ -150,7 +150,8 @@ pub fn arm_leave_free(
         wells.push(Well {
             packing_mean: packing_mean(coords.view()),
             coords,
-            entropy: temperature.max(0.0) * f64::from(reference.visits.max(1)).ln(),
+            entropy: temperature.max(0.0)
+                * rgsafemath_core::ln_certified(f64::from(reference.visits.max(1))),
             deposit: reference.deposit.max(0.0),
         });
     }
@@ -183,7 +184,8 @@ pub fn arm_leave_free(
     });
     if let Some(first) = wells.first_mut() {
         if let Some(origin_visits) = origin_visits {
-            first.entropy = temperature.max(0.0) * f64::from(origin_visits.max(1)).ln();
+            first.entropy = temperature.max(0.0)
+                * rgsafemath_core::ln_certified(f64::from(origin_visits.max(1)));
         }
         if let Some(own) = own {
             first.deposit = own.deposit.max(0.0);
@@ -619,11 +621,12 @@ fn apply_packing_modes(armed: &mut Armed, energy: f64, grad: Array1<f64>) -> (f6
         }
         let standing = armed.wells.get(*well).map_or(0.0, |held| held.deposit);
         let tempered = if delta_t > 1e-12 {
-            free * (-standing / delta_t).exp()
+            free * rgsafemath_core::exp_certified(-standing / delta_t)
         } else {
             free
         };
-        let gauss = (-0.5 * (r_phi / sigma_phi) * (r_phi / sigma_phi)).exp();
+        let gauss =
+            rgsafemath_core::exp_certified(-0.5 * (r_phi / sigma_phi) * (r_phi / sigma_phi));
         potential += tempered * gauss;
         let scale = -tempered * gauss * r_phi / (sigma_phi * sigma_phi) * p_norm;
         for (g, pk) in grad.iter_mut().zip(p.iter()) {
@@ -732,11 +735,12 @@ fn transform_packing(
         // pile converges instead of growing without bound.
         let standing = armed.wells.get(*well).map_or(0.0, |held| held.deposit);
         let tempered = if delta_t > 1e-12 {
-            free * (-standing / delta_t).exp()
+            free * rgsafemath_core::exp_certified(-standing / delta_t)
         } else {
             free
         };
-        let gauss = (-0.5 * (r_phi / sigma_phi) * (r_phi / sigma_phi)).exp();
+        let gauss =
+            rgsafemath_core::exp_certified(-0.5 * (r_phi / sigma_phi) * (r_phi / sigma_phi));
         potential += tempered * gauss;
         // ∇_x r_φ = P_unnorm = ||P|| P̂. dV/dr_φ = −A gauss r_φ / σ².
         let scale = -tempered * gauss * r_phi / (sigma_phi * sigma_phi) * p_norm;
@@ -861,7 +865,7 @@ fn transform_cartesian(
         if rmsd < 1e-12 {
             continue;
         }
-        let gauss = (-0.5 * (rmsd / sigma) * (rmsd / sigma)).exp();
+        let gauss = rgsafemath_core::exp_certified(-0.5 * (rmsd / sigma) * (rmsd / sigma));
         potential += amplitude * gauss;
         let scale = -amplitude * gauss / (n_at * sigma * sigma);
         for (g, d) in grad.iter_mut().zip(delta.iter()) {
@@ -904,7 +908,7 @@ fn householder_packing(
             continue;
         }
         let weight = if sigma_phi > 1e-12 {
-            (-0.5 * (r_phi / sigma_phi) * (r_phi / sigma_phi)).exp()
+            rgsafemath_core::exp_certified(-0.5 * (r_phi / sigma_phi) * (r_phi / sigma_phi))
         } else {
             1.0
         };
@@ -1948,7 +1952,9 @@ where
             best = Some((energy, landed.clone(), hop));
         }
         let delta = energy - current_energy;
-        let take = delta <= 0.0 || rng.random::<f64>() < (-delta / LEAVE_WALK_TEMPERATURE).exp();
+        let take = delta <= 0.0
+            || rng.random::<f64>()
+                < rgsafemath_core::exp_certified(-delta / LEAVE_WALK_TEMPERATURE);
         if take {
             current = landed;
             current_energy = energy;

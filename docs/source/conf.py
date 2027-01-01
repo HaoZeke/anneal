@@ -61,4 +61,7 @@ html_theme_options = {
     "globaltoc_expand_depth": 1,
 }
 
+meerkat_site_description = (
+    "Typed simulated-annealing components in Rust, Python, and C."
+)
 meerkat_programming_languages = ["Rust", "Python", "C"]

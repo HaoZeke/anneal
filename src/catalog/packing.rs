@@ -1283,12 +1283,12 @@ impl PackingPave {
         };
         let arrivals = self.visits.get(index).copied().unwrap_or(0);
         let entropy = if temp > 0.0 && arrivals > 0 {
-            temp * (arrivals as f64).ln()
+            temp * rgsafemath_core::ln_certified(arrivals as f64)
         } else {
             0.0
         };
         let taper = if gamma > 1.0 && temp > 0.0 {
-            (-standing / ((gamma - 1.0) * temp)).exp()
+            rgsafemath_core::exp_certified(-standing / ((gamma - 1.0) * temp))
         } else {
             1.0
         };

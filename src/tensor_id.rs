@@ -215,7 +215,7 @@ pub fn kernel_matrix(x: ArrayView1<f64>, n_points: usize, sigma: f64) -> Array2<
             let dx = x[3 * i] - x[3 * j];
             let dy = x[3 * i + 1] - x[3 * j + 1];
             let dz = x[3 * i + 2] - x[3 * j + 2];
-            let v = (-(dx * dx + dy * dy + dz * dz) * inv).exp();
+            let v = rgsafemath_core::exp_certified(-(dx * dx + dy * dy + dz * dz) * inv);
             a[[i, j]] = v;
             a[[j, i]] = v;
         }

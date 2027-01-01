@@ -97,7 +97,7 @@ pub fn decahedral_cut<R: Rng + ?Sized>(n: usize, scale: f64, rng: &mut R) -> Arr
     if n == 0 {
         return Array1::zeros(0);
     }
-    let radius_unit = 1.0 / (2.0 * (PI / 5.0).sin());
+    let radius_unit = 1.0 / (2.0 * rgsafemath_core::sin_certified(PI / 5.0));
     let mut sites: Vec<[f64; 3]> = vec![[0.0, 0.0, 0.0]];
     for shell in 1i32..10 {
         if sites.len() >= n + 40 {
@@ -115,7 +115,11 @@ pub fn decahedral_cut<R: Rng + ?Sized>(n: usize, scale: f64, rng: &mut R) -> Arr
             let rad = m as f64 * radius_unit;
             for k in 0..5 {
                 let angle = 2.0 * PI * (k as f64) / 5.0;
-                let point = [rad * angle.cos(), rad * angle.sin(), z as f64];
+                let point = [
+                    rad * rgsafemath_core::cos_certified(angle),
+                    rad * rgsafemath_core::sin_certified(angle),
+                    z as f64,
+                ];
                 if sites.iter().all(|old| sq(old, &point) > 0.04) {
                     sites.push(point);
                 }
@@ -153,12 +157,16 @@ pub fn decahedral_cut<R: Rng + ?Sized>(n: usize, scale: f64, rng: &mut R) -> Arr
 /// shorter, which is the strain of a fivefold axis rather than a fitted
 /// global minimum.
 fn pentagonal_shell() -> Vec<[f64; 3]> {
-    let radius = 1.0 / (2.0 * (PI / 5.0).sin());
+    let radius = 1.0 / (2.0 * rgsafemath_core::sin_certified(PI / 5.0));
     let height = (1.0 - radius * radius).max(0.05).sqrt();
     let mut shell = Vec::with_capacity(7);
     for k in 0..5 {
         let angle = 2.0 * PI * (k as f64) / 5.0;
-        shell.push([radius * angle.cos(), radius * angle.sin(), 0.0]);
+        shell.push([
+            radius * rgsafemath_core::cos_certified(angle),
+            radius * rgsafemath_core::sin_certified(angle),
+            0.0,
+        ]);
     }
     shell.push([0.0, 0.0, height]);
     shell.push([0.0, 0.0, -height]);
@@ -472,10 +480,10 @@ fn random_rotation<R: Rng + ?Sized>(rng: &mut R) -> [[f64; 3]; 3] {
         rng.random::<f64>(),
     );
     let (x, y, z, w) = (
-        (1.0 - u1).sqrt() * (2.0 * PI * u2).sin(),
-        (1.0 - u1).sqrt() * (2.0 * PI * u2).cos(),
-        u1.sqrt() * (2.0 * PI * u3).sin(),
-        u1.sqrt() * (2.0 * PI * u3).cos(),
+        (1.0 - u1).sqrt() * rgsafemath_core::sin_certified(2.0 * PI * u2),
+        (1.0 - u1).sqrt() * rgsafemath_core::cos_certified(2.0 * PI * u2),
+        u1.sqrt() * rgsafemath_core::sin_certified(2.0 * PI * u3),
+        u1.sqrt() * rgsafemath_core::cos_certified(2.0 * PI * u3),
     );
     [
         [
@@ -536,7 +544,12 @@ fn observed_contact_graph(x: ArrayView1<f64>) -> Vec<Vec<usize>> {
 }
 
 fn basis_is_well_conditioned(basis: &[[f64; 3]; 3]) -> bool {
-    let norms = basis.map(|vector| vector[0].hypot(vector[1]).hypot(vector[2]));
+    let norms = basis.map(|vector| {
+        rgsafemath_core::hypot_certified(
+            rgsafemath_core::hypot_certified(vector[0], vector[1]),
+            vector[2],
+        )
+    });
     if norms.iter().any(|norm| !norm.is_finite() || *norm == 0.0) {
         return false;
     }
