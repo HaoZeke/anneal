@@ -68,7 +68,13 @@ static CITED_MASK: AtomicU64 = AtomicU64::new(ALWAYS_MASK);
 
 pub fn cite(key: CiteKey) {
     let bit = 1u64 << (key as usize);
-    CITED_MASK.fetch_or(bit, Ordering::Relaxed);
+    if (CITED_MASK.load(Ordering::Relaxed) & bit) == 0 {
+        CITED_MASK.fetch_or(bit, Ordering::Relaxed);
+    }
+}
+
+pub fn please_cite(key: CiteKey) {
+    cite(key);
 }
 
 pub fn reset() {
