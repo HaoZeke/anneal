@@ -16,6 +16,8 @@ release = package_version()
 version = release
 html_logo = "../../branding/logo/anneal_logo.png"
 html_favicon = "_static/favicon.png"
+# The sitemap joins this address with the name of each page, so it ends with a slash.
+html_baseurl = "https://anneal.rgoswami.me/"
 
 extensions = [
     "sphinx.ext.autodoc",
