@@ -75,7 +75,8 @@ def _inject_sota_head(app, pagename, templatename, context, doctree):
     if 'name="color-scheme"' not in metatags:
         metatags += '<meta name="color-scheme" content="light dark">\n'
     if 'type="text/markdown"' not in metatags:
-        metatags += '<link rel="alternate" type="text/markdown" href="/llms.txt" title="LLMs summary">\n'
+        address = context["pathto"]("llms.txt", 1)
+        metatags += f'<link rel="alternate" type="text/markdown" href="{address}" title="LLMs summary">\n'
     context["metatags"] = metatags
 
 
