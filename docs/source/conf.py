@@ -66,7 +66,7 @@ meerkat_site_description = (
 )
 meerkat_programming_languages = ["Rust", "Python", "C"]
 
-html_extra_path = ["_headers", "_routes.json"]
+html_extra_path = ["_headers"]
 html_js_files = [("js/webmcp.js", {"defer": "defer"})]
 
 
